@@ -1,0 +1,35 @@
+Country Trait Metric locationID N_measured N_filtered N_retained
+Australia FvFm ED50 Chicken 60 0 60
+Australia NDVI ED50 Chicken 60 1 59
+Australia FvFm ED50 Davies 51 5 46
+Australia NDVI ED50 Davies 53 2 51
+Australia FvFm ED50 Fitzroy Island 55 4 51
+Australia NDVI ED50 Fitzroy Island 60 1 59
+Australia FvFm ED50 Fitzroy Reef 59 3 56
+Australia NDVI ED50 Fitzroy Reef 61 9 52
+Australia FvFm ED50 Heron 56 3 53
+Australia NDVI ED50 Heron 60 13 47
+Australia RedInt ED50 Ile Verte 24 1 23
+Australia RedInt ED50 Ilot Contrariété 24 0 24
+Australia RedInt ED50 Ilot Deverd 24 1 23
+Australia FvFm ED50 Kelso 38 8 30
+Australia NDVI ED50 Kelso 44 1 43
+Australia RedInt ED50 Koniene 24 0 24
+Australia FvFm ED50 Lady Musgrave 58 2 56
+Australia NDVI ED50 Lady Musgrave 58 5 53
+Australia FvFm ED50 Mackay 57 0 57
+Australia NDVI ED50 Mackay 60 6 54
+Australia FvFm ED50 Martin 55 0 55
+Australia NDVI ED50 Martin 59 0 59
+Australia FvFm ED50 Moore 43 2 41
+Australia NDVI ED50 Moore 44 22 22
+Australia FvFm ED50 No Name 50 7 43
+Australia NDVI ED50 No Name 53 26 27
+Australia FvFm ED50 North Direction 51 5 46
+Australia NDVI ED50 North Direction 52 5 47
+Australia FvFm ED50 Pelorus East 43 0 43
+Australia NDVI ED50 Pelorus East 45 0 45
+Australia RedInt ED50 Poum 24 0 24
+Australia RedInt ED50 Recif de Prony 17 0 17
+Australia RedInt ED50 Recif Mara 24 2 22
+Australia RedInt ED50 Recif Snark 21 2 19

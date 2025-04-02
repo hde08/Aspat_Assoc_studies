@@ -1,0 +1,823 @@
+---
+title: "Genome_scans_plots"
+author: "Hugo DENIS"
+date: "2025-03-12"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(qvalue)
+library(vegan)
+library(cowplot)
+```
+
+###1. Plot results of the WZA method (Kendall thay correlations)
+
+#Load the data
+```{r}
+path="C:/Users/Hugo/Documents/Data/Genomics/Assoc_studies/WZA/"
+figpath="C:/Users/Hugo/Documents/Figures/Genomics/Assoc_studies/Genome_scans/"
+
+wza=intersect(list.files(path,"WZA",full.names=T),list.files(path,"Kendall",full.names=T)) %>% lapply(function(x)read.csv(x,header=T) %>% mutate(Var=sub(".*thau_","",sub("_Group.*","",basename(x))),Group=paste0("Group",sub(".*Group","",sub("_GQ.*","",basename(x)))),GQ=paste0("GQ",sub(".*GQ","",sub("_WZA.*","",basename(x)))))) %>% bind_rows()
+
+#Add the windows coordinates to the file 
+bed=read.table(paste0(path,"Amil_scaffolds_final_v3_windows_10000bp.bed"),col.names=c("chr","start","end","windows_name"))
+
+chr_size=bed  %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>% arrange(chr_num) %>% group_by(chr_num) %>% summarise(size=max(end)-min(start)) %>% mutate(cumsize=cumsum(size)) %>% mutate(mid_point=round(cumsize-size/2))
+chr_size$cumsize_prev=c(0,chr_size$cumsize[1:13])
+
+wza = wza %>% merge(bed,by.x="gene",by.y="windows_name") %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr)))
+wza$end=as.numeric(wza$end)
+
+# Step 1: Compute cumulative positions for SNPs
+wza <- wza %>%
+  arrange(chr_num, end) %>%
+  left_join(chr_size, by = "chr_num") %>%
+  mutate(
+    cumpos =end+cumsize_prev) %>%
+  ungroup()
+
+#Some p values have NA thus we remove them 
+wza = wza  %>% subset(!is.na(Z_pVal))
+sum(wza$Z_pVal==0)
+
+#Set 0 value to minimum pVal found for now -> check this effect
+wza$Z_pVal[wza$Z_pVal==0]=min(wza$Z_pVal[wza$Z_pVal!=0])
+```
+
+
+#Make plots for each of the variables (pvalue)
+
+#The pvalue significance threshold can be set using the permutation method (see Fuller & Selmnoni papers)
+#Here we use a standard bonferroni correction for now 
+```{r}
+chr_colors <- rep(c("grey60", "lightblue"), length.out = length(unique(wza$chr)))
+chr_colors=c(chr_colors,"red")
+
+
+
+
+for(v in unique(wza$Var)){
+  wza_sub=wza %>% subset(Var==v)
+  
+  thres_bonff <- 0.01/length(wza_sub$Z_pVal)
+  
+  wza_sub$chr_num=ifelse(wza_sub$Z_pVal < thres_bonff, 15, wza_sub$chr_num)
+  
+  manhattan_plot=wza_sub  %>%  ggplot(aes(y=-log10(Z_pVal),x=cumpos,color=factor(chr_num)))+
+  geom_point(alpha = 0.8, size = 2)  + theme_minimal() +  # Scatter plot
+  scale_color_manual(values = chr_colors) +  # Alternating grey & light blue
+  geom_hline(yintercept = -log10(thres_bonff), linetype = "dashed", color = "black") +
+  scale_x_continuous(breaks=chr_size$mid_point,labels=chr_size$chr_num) + theme(title=element_text(size=30,colour="black"),axis.text.x = element_text(size=30,colour="black"),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm")) + labs(x="Chromosome #",y = expression(-log[10](P)),title=paste0("Association with ",v,", ",unique(wza$GQ),", ",unique(wza$Group))) +theme(legend.position="none",plot.background = element_rect(fill="white")) 
+  
+  ggsave(manhattan_plot,filename=paste0(figpath,"Kendall_thau_WZA_",unique(wza$Group),"_",unique(wza$GQ),"_",v,"_pvalues_bonfferoni.png"),width=16,height=10,dpi=320)
+}
+ 
+```
+
+
+#Transform pvalues to qvalues and do similar plot 
+#Plot FDR with qvqlue 
+```{r}
+chr_colors <- rep(c("grey60", "lightblue"), length.out = length(unique(wza$chr)))
+chr_colors=c(chr_colors,"red")
+
+for(v in unique(wza$Var)){
+  wza_sub = wza %>% subset(Var==v) %>% subset(!is.na(Z_pVal))
+  wza_sub$Z_qval=p.adjust(wza_sub$Z_pVal,method="BH")
+  wza_sub$chr_num=ifelse(wza_sub$Z_qval < 0.01, 15, wza_sub$chr_num)
+  
+  manhattan_plot=wza_sub %>%  ggplot(aes(y=-log10(Z_qval),x=cumpos,color=factor(chr_num)))+
+  geom_point(alpha = 0.8, size = 2)  + theme_minimal() +  # Scatter plot
+  scale_color_manual(values = chr_colors) +  # Alternating grey & light blue
+  geom_hline(yintercept = -log10(0.01), linetype = "dashed", color = "black") +
+  scale_x_continuous(breaks=chr_size$mid_point,labels=chr_size$chr_num) + theme(title=element_text(size=30,colour="black"),axis.text.x = element_text(size=30,colour="black"),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm")) + labs(x="Chromosome #",y = expression(-log[10](q.value)),title=paste0("Association with ",v,", ",unique(wza$GQ),", ",unique(wza$Group))) +theme(legend.position="none",plot.background = element_rect(fill="white")) 
+  
+  ggsave(manhattan_plot,filename=paste0(figpath,"Kendall_thau_WZA_",unique(wza$Group),"_",unique(wza$GQ),"_",v,"_qvalues.png"),width=16,height=10,dpi=320)
+}
+ 
+```
+
+#On a single plot BH and Bonferroni corrections 
+```{r}
+chr_colors <- rep(c("grey60", "lightblue"), length.out = length(unique(wza$chr)))
+chr_colors=c(chr_colors,"red","orange")
+
+for(v in unique(wza$Var)){
+  wza_sub = wza %>% subset(Var==v) %>% subset(!is.na(Z_pVal))
+  
+  #Color points significant with FDR correciton
+  wza_sub$Z_qval=p.adjust(wza_sub$Z_pVal,method="BH")
+  wza_sub$chr_num=ifelse(wza_sub$Z_qval < 0.01, 16, wza_sub$chr_num)
+  
+  #Convert back the qvalue to the pvalue
+  target_q <- 0.01
+  p_corresponding <- wza_sub$Z_pVal[which.min(abs(wza_sub$Z_qval - target_q))] 
+  
+  #Color points significant with Bonferoni correction
+  thres_bonff <- 0.01/length(wza_sub$Z_pVal)
+  wza_sub$chr_num=ifelse(wza_sub$Z_pVal < thres_bonff, 15, wza_sub$chr_num)
+  
+  manhattan_plot=wza_sub %>%  ggplot(aes(y=-log10(Z_pVal),x=cumpos,color=factor(chr_num)))+
+  geom_point(alpha = 0.8, size = 2)  + theme_minimal() +  # Scatter plot
+  scale_color_manual(values = chr_colors) +  # Alternating grey & light blue
+  geom_hline(yintercept = -log10(p_corresponding), linetype = "dashed", color = "black") +  # Alternating grey & light blue
+  geom_hline(yintercept = -log10(thres_bonff), linetype = "dashed", color = "black") +
+  scale_x_continuous(breaks=chr_size$mid_point,labels=chr_size$chr_num) + theme(title=element_text(size=30,colour="black"),axis.text.x = element_text(size=30,colour="black"),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm")) + labs(x="Chromosome #",y = expression(-log[10](P)),title=paste0("Association with ",v,", ",unique(wza$GQ),", ",unique(wza$Group))) +theme(legend.position="none",plot.background = element_rect(fill="white"))
+  ggsave(manhattan_plot,filename=paste0(figpath,"Kendall_thau_WZA_",unique(wza$Group),"_",unique(wza$GQ),"_",v,"_bothcorrections.png"),width=16,height=10,dpi=320)
+}
+ 
+```
+
+#Check effect of N SNPs on windows on significance of test and top candidate p 
+```{r}
+library(ggpubr)
+
+wza_sub_outliers=data.frame()
+for(v in unique(wza$Var)){
+  wza_sub = wza %>% subset(Var==v) %>% subset(!is.na(Z_pVal))
+  
+  #Color points significant with Bonferoni correction
+  thres_bonff <- 0.01/length(wza_sub$Z_pVal)
+  wza_sub_outliers=rbind(wza_sub_outliers,wza_sub %>% subset(Z_pVal<thres_bonff))
+  
+}
+
+corplot=wza_sub_outliers %>%  ggplot(aes(y=-log10(Z_pVal),x=as.numeric(SNPs)))+
+  geom_point(alpha = 0.8, size = 2)  + theme_minimal() +  # Scatter plot
+  scale_color_manual(values = chr_colors)  + theme(title=element_text(size=30,colour="black"),axis.text.x = element_text(size=30,colour="black"),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),strip.text = element_text(size = 20)) + labs(x="N SNPs in windows",y = expression(-log[10](P)),title="") +theme(legend.position="none",plot.background = element_rect(fill="white"))+ 
+  geom_smooth(method='lm', formula= y~x,size=1.5,colour="black")+ stat_cor(method="spearman",label.x.npc="left",color="black",size=8,digits=3,cor.coef.name = "rho",aes(label = paste(..r.label..,
+                      if_else(readr::parse_number(..p.label..) < 0.001, 
+                              paste0("italic('p')~'< 0.001'"), ..p.label..), sep = "~`,   `~")))+ facet_wrap(~Var,scales="free") 
+ 
+ ggsave(corplot,filename=paste0(figpath,"Kendall_thau_WZA_",unique(wza$Group),"_",unique(wza$GQ),"_",v,"_Correlation_ZpVal_NSNPS_Bonff.png"),width=16,height=10,dpi=320)
+```
+
+#Check distribution of pvalues in significant windows 
+```{r}
+Kendall_raw_values=read.csv(paste0(path,"Kendall_thau_correlation_MMM_5km_Group1_GQ15_WZA_format.csv")) 
+
+thres_bonff <- 0.01/nrow(Kendall_raw_values)
+
+Kendall_raw_values=Kendall_raw_values%>% subset(window_names %in% wza_sub_outliers$gene)
+
+Kendall_raw_values=Kendall_raw_values %>% merge(wza_sub_outliers %>% subset(Var==unique(Kendall_raw_values$env)) %>% dplyr::select(c(Z_pVal,gene,SNPs)),by.x="window_names",by.y="gene") %>% arrange(-log10(Z_pVal))
+
+Kendall_raw_values$window_names=factor(Kendall_raw_values$window_names,levels=unique(Kendall_raw_values$window_names))
+
+boxplot=Kendall_raw_values %>%  ggplot(aes(y=-log10(pVal),x=window_names,group=window_names,fill=log(SNPs))) + geom_boxplot()+
+  geom_point(alpha = 0.8, size = 2) +  # Alternating grey & light blue
+  geom_hline(yintercept = -log10(thres_bonff), linetype = "dashed", color = "black") +  # Alternating grey & light blue
+  geom_hline(yintercept = -log10(0.05), linetype = "dashed", color = "black") + theme_minimal() +  # Scatter plot
+  scale_color_manual(values = chr_colors)  + theme(title=element_text(size=30,colour="black"),axis.text.x = element_text(size=30,colour="black",angle=45,hjust=1,vjust=1),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),strip.text = element_text(size = 20)) + labs(x="N SNPs in windows",y = expression(-log[10](P)),title="Distribution of p.values among SNPs in windows") +theme(legend.position="right",plot.background = element_rect(fill="white"),plot.margin=margin(l=5,r=2,unit="cm"))
+ 
+ ggsave(boxplot,filename=paste0(figpath,"Kendall_thau_WZA_",unique(wza$Group),"_",unique(wza$GQ),"_",v,"_Boxplot.png"),width=16,height=10,dpi=320)
+
+```
+
+
+###2. Plot changes in pairwise nucleotide diversity (Pi) across the genome 
+
+```{r}
+GQ="20"
+path="C:/Users/Hugo/Documents/Data/Genomics/Assoc_studies/Pi/"
+figpath="C:/Users/Hugo/Documents/Figures/Genomics/Assoc_studies/Genome_scans/"
+
+pi=read.table(paste0(path,"pixy_pi_Group1_GQ20.txt"),header=T)
+
+bed=read.table(paste0("C:/Users/Hugo/Documents/Data/Genomics/Assoc_studies/WZA/","Amil_scaffolds_final_v3_windows_10000bp.bed"),col.names=c("chr","start","end","windows_name"))
+
+chr_size=bed  %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>% arrange(chr_num) %>% group_by(chr_num) %>% summarise(size=max(end)-min(start)) %>% mutate(cumsize=cumsum(size)) %>% mutate(mid_point=round(cumsize-size/2))
+chr_size$cumsize_prev=c(0,chr_size$cumsize[1:13])
+
+
+# Step 1: Compute cumulative positions for SNPs
+pi <- pi %>% mutate(chr_num=as.numeric(sub("scaffold_","",chromosome))) %>%
+  arrange(chr_num, window_pos_2) %>%
+  left_join(chr_size, by = "chr_num") %>%
+  mutate(
+    cumpos =window_pos_2+cumsize_prev) %>%
+  ungroup()
+
+#Plot Pi across the genome 
+pi_plot=pi %>%  ggplot(aes(y=avg_pi,x=cumpos))+
+  geom_point(alpha = 0.8, size = 1.5,color="grey")  + theme_minimal() +
+  scale_x_continuous(breaks=chr_size$mid_point,labels=chr_size$chr_num) + theme(title=element_text(size=30,colour="black"),axis.text.x = element_text(size=30,colour="black"),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm")) + labs(x="Chromosome #",y ='\u03C0/bp') +theme(legend.position="none",plot.background = element_rect(fill="white")) + geom_smooth(method ="loess",se=F,colour="#00A86B",span=0.25)
+
+ ggsave(pi_plot,filename=paste0(figpath,"Pi_variation_",unique(wza$Group),"_GQ",GQ,".png"),width=16,height=10,dpi=320)
+ 
+#Check correlation between pi and no_sites
+ pi_cor=pi %>% subset(no_sites<1000) %>%  ggplot(aes(y=avg_pi,x=no_sites))+
+  geom_point(alpha = 0.8, size = 1.5,color="black")  + theme_minimal()+ theme(title=element_text(size=30,colour="black"),axis.text.x = element_text(size=30,colour="black"),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm")) + labs(x="Number of sites in window",y ='\u03C0/bp (10kb window average)') +theme(legend.position="none",plot.background = element_rect(fill="white")) + geom_smooth(method ="loess",se=F,colour="#00A86B",span=0.25)
+ 
+ ggsave(pi_cor,filename=paste0(figpath,"Pi_correlation_nsites_inf1000_",unique(wza$Group),"_GQ",GQ,".png"),width=16,height=10,dpi=320)
+
+```
+
+
+
+###3. Plot RDA results
+
+```{r}
+path="C:/Users/Hugo/Documents/Data/Genomics/Assoc_studies/RDA/"
+figpath="C:/Users/Hugo/Documents/Figures/Genomics/Assoc_studies/Genome_scans/"
+
+GQ="15"
+Group="1"
+
+rda=intersect(intersect(list.files(path,"adaptvalues",full.names=T),list.files(path,GQ,full.names=T)),list.files(path,".txt",full.names=T)) %>% lapply(function(x)read.table(x,header=T) %>% mutate(Group=paste0("Group",sub(".*Group","",sub("_GQ.*","",basename(x)))),GQ=paste0("GQ",sub(".*GQ","",sub(".txt","",basename(x)))),Structcorrec=if_else(grepl("nocorrec",basename(x)),"No","Yes"))) %>% bind_rows()
+rda$chr_num=as.numeric(sub(".*_","",sub("\\:.*","",rda$locus)))
+rda$pos=as.numeric(sub(".*:","",sub("\\[.*","",rda$locus)))
+
+#Compute cumulative SNPs position for plotting 
+rda <- rda %>%
+  arrange(chr_num, pos) %>%
+  left_join(chr_size, by = "chr_num") %>%
+  mutate(
+    cumpos =pos+cumsize_prev) %>%
+  ungroup()
+
+#Plot Manhattan plots of RDA results (both bonferroni and FDR correction as for the univariate test )
+chr_colors <- rep(c("grey60", "lightblue"), length.out = length(unique(rda$chr)))
+chr_colors=c(chr_colors,"red","orange")
+
+for(s in unique(rda$Structcorrec)){
+  rda_sub = rda %>% subset(Structcorrec==s)
+  rda_sub$chr_num=ifelse(rda_sub$q.values < 0.01, 16, rda_sub$chr_num)
+  
+  target_q <- 0.01
+  p_corresponding <- rda_sub$p.values[which.min(abs(rda_sub$q.values - target_q))] 
+  
+  thres_bonff <- 0.01/length(rda_sub$p.values)
+  rda_sub$chr_num=ifelse(rda_sub$p.values < thres_bonff, 15, rda_sub$chr_num)
+  
+  manhattan_plot=rda_sub %>%  ggplot(aes(y=-log10(p.values),x=cumpos,color=factor(chr_num)))+
+  geom_point(alpha = 0.8, size = 2)  + theme_minimal() +  # Scatter plot
+  scale_color_manual(values = chr_colors) +  # Alternating grey & light blue
+  geom_hline(yintercept = -log10(p_corresponding), linetype = "dashed", color = "black") +  # Alternating grey & light blue
+  geom_hline(yintercept = -log10(thres_bonff), linetype = "dashed", color = "black") +
+  scale_x_continuous(breaks=chr_size$mid_point,labels=chr_size$chr_num) + theme(title=element_text(size=25,colour="black"),axis.text.x = element_text(size=30,colour="black"),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm")) + labs(x="Chromosome #",y = expression(-log[10](P)),title=paste0("RDA, Structure correc:",s,", ",GQ,", ",unique(rda$Group))) +theme(legend.position="none",plot.background = element_rect(fill="white")) 
+  
+  ggsave(manhattan_plot,filename=paste0(figpath,"RDA_",s,"structcorrect",unique(rda$Group),"_",GQ,"_bothcorrections.png"),width=16,height=10,dpi=320)
+}
+
+
+#Plot outliers loci in RDA space (bonferroni correction)
+for(G in c("Group3","Group4")){
+  correc=c("nocorrec")
+  for(s in correc){
+    rda_model=readRDS(paste0(path,"RDA_reducedmodel_",s,"_",G,"_GQ",GQ,".rds"))
+    
+    if(s=="nocorrec"){
+      rda_sub = rda %>% filter(Structcorrec=="No" & Group==G)
+    } else{
+      rda_sub = rda%>% filter(Structcorrec=="Yes" & Group==G)
+    }
+    
+    thres_bonff <- 0.01/length(rda_sub$p.values)
+    
+    outliers1=rda_sub$locus[rda_sub$q.values < 0.01]
+    outliers2=rda_sub$locus[rda_sub$p.values < thres_bonff]
+    
+    ## Formatting table for ggplot
+    locus_scores <- scores(rda_model, choices=c(1:2), display="species", scaling="none")
+    TAB_loci <- data.frame(names = row.names(locus_scores), locus_scores)
+    TAB_loci$type <- "neutral"
+    TAB_loci$type[TAB_loci$names%in%outliers1] <- "outlier1"
+    TAB_loci$type[TAB_loci$names%in%outliers2] <- "outlier2"
+    
+    TAB_loci$type <- factor(TAB_loci$type, levels = c("neutral", "outlier1","outlier2"))
+    TAB_loci <- TAB_loci[order(TAB_loci$type),]
+    TAB_var <- as.data.frame(scores(rda_model, choices=c(1,2), display="bp")) # pull the biplot scores
+    
+    #Percentage of constrained variance explained by first axes
+    eigenvalues <- rda_model$CCA$eig
+    # Calculate the percentage of variance explained by each axis
+    variance_explained <- eigenvalues / sum(eigenvalues) * 100
+    RDA1_percent <- round(variance_explained[1], 1)
+    RDA2_percent <- round(variance_explained[2], 1)
+    
+    #Scale the size of arrows on the plot 
+    scale1=abs(min(TAB_loci$RDA1)*20)
+    
+    coeff=3*scale1/max(abs(TAB_var$RDA1))
+    
+    rda_biplot=ggplot() +
+    geom_hline(yintercept=0, linetype="dashed", color = gray(.80), size=0.6) +
+    geom_vline(xintercept=0, linetype="dashed", color = gray(.80), size=0.6) +
+    geom_point(data = TAB_loci, aes(x=RDA1*20, y=RDA2*20, colour = type), size = 2) +
+    scale_color_manual(values = c("gray90","orange", "red")) +
+    geom_segment(data = TAB_var, aes(xend=coeff*RDA1, yend=coeff*RDA2, x=0, y=0), colour="black", size=0.7, linetype=1, arrow=arrow(length = unit(0.02, "npc"))) +
+    geom_text(data = TAB_var, aes(x=coeff*1.1*RDA1, y=coeff*1.1*RDA2, label = row.names(TAB_var)), size = 5) +
+    xlab(paste0("RDA1 (",as.character(RDA1_percent),"%)")) + ylab(paste0("RDA2 (",as.character(RDA2_percent),"%)")) +
+    guides(color=guide_legend(title="Locus type"))+theme_minimal()+ theme(title=element_text(size=25,colour="black"),axis.text.x = element_text(size=25,colour="black"),axis.text.y = element_text(size=25,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),plot.background =element_rect(fill="white")) + theme(legend.position="none")
+    
+    ggsave(rda_biplot,filename=paste0(figpath,"RDA_",s,"_",G,"_",GQ,"_bothcorrections.png"),width=16,height=10,dpi=320)
+  }
+}
+ 
+#Plot outliers loci in RDA space (FDR correction)
+
+correc=c("nocorrec","structcorrec")
+for(s in correc){
+  rda_model=readRDS(paste0(path,"RDA_reducedmodel_",s,"_Group",Group,"_GQ",GQ,".rds"))
+  
+  if(s=="nocorrec"){
+    rda_sub = rda %>% subset(Structcorrec=="No")
+  } else{
+    rda_sub = rda %>% subset(Structcorrec=="Yes")
+  }
+  
+  thres_bonff <- 0.01/length(rda_sub$p.values)
+  outliers=rda_sub$locus[rda_sub$p.values < thres_bonff]
+  rda_sub$chr_num=ifelse(rda_sub$p.values < thres_bonff, 15, rda_sub$chr_num)
+  
+  ## Formatting table for ggplot
+  locus_scores <- scores(rda_model, choices=c(1:2), display="species", scaling="none")
+  TAB_loci <- data.frame(names = row.names(locus_scores), locus_scores)
+  TAB_loci$type <- "neutral"
+  TAB_loci$type[TAB_loci$names%in%outliers] <- "outlier"
+  
+  TAB_loci$type <- factor(TAB_loci$type, levels = c("neutral", "outlier"))
+  TAB_loci <- TAB_loci[order(TAB_loci$type),]
+  TAB_var <- as.data.frame(scores(rda_model, choices=c(1,2), display="bp")) # pull the biplot scores
+  
+  #Percentage of constrained variance explained by first axes
+  eigenvalues <- rda_model$CCA$eig
+  # Calculate the percentage of variance explained by each axis
+  variance_explained <- eigenvalues / sum(eigenvalues) * 100
+  RDA1_percent <- round(variance_explained[1], 1)
+  RDA2_percent <- round(variance_explained[2], 1)
+  
+  rda_biplot=ggplot() +
+  geom_hline(yintercept=0, linetype="dashed", color = gray(.80), size=0.6) +
+  geom_vline(xintercept=0, linetype="dashed", color = gray(.80), size=0.6) +
+  geom_point(data = TAB_loci, aes(x=RDA1*20, y=RDA2*20, colour = type), size = 2) +
+  scale_color_manual(values = c("gray90", "red")) +
+  geom_segment(data = TAB_var, aes(xend=RDA1, yend=RDA2, x=0, y=0), colour="black", size=0.7, linetype=1, arrow=arrow(length = unit(0.02, "npc"))) +
+  geom_text(data = TAB_var, aes(x=1.1*RDA1, y=1.1*RDA2, label = row.names(TAB_var)), size = 5) +
+  xlab(paste0("RDA1 (",as.character(RDA1_percent),"%)")) + ylab(paste0("RDA2 (",as.character(RDA2_percent),"%)")) +
+  guides(color=guide_legend(title="Locus type"))+theme_minimal()+ theme(title=element_text(size=25,colour="black"),axis.text.x = element_text(size=25,colour="black"),axis.text.y = element_text(size=25,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),plot.background =element_rect(fill="white")) + theme(legend.position="none")
+  
+  ggsave(rda_biplot,filename=paste0(figpath,"RDA_",s,"_Group",Group,"_",GQ,"_pvalues_bonferroni.png"),width=16,height=10,dpi=320)
+}
+
+
+#Plot RDA results aggregated in windows using the WZA method 
+GQ="15"
+outliers_rda_BH=data.frame()
+for(Group in c("1","3","4")){
+  
+  rda_window=read.csv(paste0("C:/Users/Hugo/Documents/Data/Genomics/Assoc_studies/RDA/RDA_reducedmodel_adaptvalues_nocorrec_Group",Group,"_GQ",GQ,"_WZA.csv"),sep=",")
+  
+  
+  rda_window = rda_window %>% merge(bed,by.x="gene",by.y="windows_name") %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr)))
+  rda_window$end=as.numeric(rda_window$end)
+  
+  # Step 1: Compute cumulative positions for SNPs
+  rda_window <- rda_window %>%
+    arrange(chr_num, end) %>%
+    left_join(chr_size, by = "chr_num") %>%
+    mutate(
+      cumpos =end+cumsize_prev) %>%
+    ungroup()
+  
+  #Some p values have NA thus we remove them 
+  rda_window = rda_window  %>% subset(!is.na(Z_pVal))
+  sum(rda_window$Z_pVal==0)
+  
+  rda_window$Z_pVal[rda_window$Z_pVal==0]=min(rda_window$Z_pVal[rda_window$Z_pVal!=0])
+  
+  chr_colors <- rep(c("grey60", "lightblue"), length.out = length(unique(rda_window $chr)))
+  chr_colors=c(chr_colors,"red","orange")
+  
+    
+    
+  #Color points significant with FDR correciton
+  rda_window$Z_qval=p.adjust(rda_window$Z_pVal,method="BH")
+  rda_window$chr_num=ifelse(rda_window$Z_qval < 0.01, 16, wza_sub$chr_num)
+    
+  #Convert back the qvalue to the pvalue
+  target_q <- 0.01
+  p_corresponding <- rda_window$Z_pVal[which.min(abs(rda_window$Z_qval - target_q))]
+    
+  #Color points significant with Bonferoni correction
+  thres_bonff <- 0.01/length(rda_window$Z_pVal)
+  rda_window$chr_num=ifelse(rda_window$Z_pVal < thres_bonff, 15, rda_window$chr_num)
+  
+  outliers_rda_BH=rbind(outliers_rda_BH,rda_window %>% subset(Z_qval<0.01) %>% mutate(Group=Group))
+    
+  manhattan_plot=rda_window %>%  ggplot(aes(y=-log10(Z_pVal),x=cumpos,color=factor(chr_num)))+
+      geom_point(alpha = 0.8, size = 2)  + theme_minimal() +  # Scatter plot
+      scale_color_manual(values = chr_colors) +  # Alternating grey & light blue
+      geom_hline(yintercept = -log10(p_corresponding), linetype = "dashed", color = "black") +  # Alternating grey & light blue
+      geom_hline(yintercept = -log10(thres_bonff), linetype = "dashed", color = "black") +
+      scale_x_continuous(breaks=chr_size$mid_point,labels=chr_size$chr_num) + theme(title=element_text(size=30,colour="black"),axis.text.x = element_text(size=30,colour="black"),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm")) + labs(x="Chromosome #",y = expression(-log[10](P)),title=paste0("RDA hits, GQ",unique(GQ),", Group",unique(Group))) +theme(legend.position="none",plot.background = element_rect(fill="white"))
+  
+  ggsave(manhattan_plot,filename=paste0(figpath,"RDA_WZA_Group",unique(Group),"_GQ",unique(GQ),"_bothcorrections.png"),width=16,height=10,dpi=320)
+
+}
+
+ 
+
+
+
+
+```
+
+### 4. Find common SNPs between methods 
+```{r}
+library(VennDiagram)
+
+#1. Using the FDR method 
+outliers_df_BH=data.frame()
+outliers_df_Bonff=data.frame()
+for(v in unique(wza$Var)){
+  
+  wza_sub = wza %>% subset(Var==v) %>% subset(!is.na(Z_pVal))
+  wza_sub$Z_qval=p.adjust(wza_sub$Z_pVal,method="BH")
+  
+   thres_bonff <- 0.01/length(wza_sub$Z_pVal)
+  wza_sub$chr_num=ifelse(wza_sub$Z_pVal < thres_bonff, 15, wza_sub$chr_num)
+  
+  outliers_df_BH=rbind(outliers_df_BH,data.frame(Var=v,window=wza_sub$gene[wza_sub$Z_qval < 0.01],Z_pVal=wza_sub$Z_pVal[wza_sub$Z_qval < 0.01],Z_qVal=wza_sub$Z_qval[wza_sub$Z_qval < 0.01]))
+  
+  outliers_df_Bonff=rbind(outliers_df_Bonff,data.frame(Var=v,window=wza_sub$gene[wza_sub$Z_pVal < thres_bonff],Z_pVal=wza_sub$Z_pVal[wza_sub$Z_pVal < thres_bonff],Z_qVal=wza_sub$Z_qval[wza_sub$Z_pVal < thres_bonff]))
+  
+}
+
+outliers_common_BH=outliers_df_BH %>% group_by(window) %>% dplyr::summarize(mean_pval=mean(Z_pVal),mean_qval=mean(Z_qVal),n=n_distinct(Var),Var=paste(unique(Var), collapse = ", ") ) %>% subset(n>1) %>% arrange(mean_qval) %>% merge(bed,by.x="window",by.y="windows_name") %>% arrange(mean_pval)
+
+outliers_common_Bonff=outliers_df_Bonff %>% group_by(window) %>% dplyr::summarize(mean_pval=mean(Z_pVal),mean_qval=mean(Z_qVal),n=n_distinct(Var),Var=paste(unique(Var), collapse = ", ") ) %>% subset(n>1) %>% arrange(mean_qval) %>% merge(bed,by.x="window",by.y="windows_name") %>% arrange(mean_pval)
+
+
+#Create a Venn diagram
+venn.diagram(
+  x = list(outliers_df_BH$window[outliers_df_BH$Var=="DHW_avg_5km"],outliers_df_BH$window[outliers_df_BH$Var=="MMM_5km"],outliers_df_BH$window[outliers_df_BH$Var=="SST_AR"],outliers_df_BH$window[outliers_df_BH$Var=="SSTmean_change"]),
+  category.names = c("DHW_avg","MMM","SST AR","SSTmean change"),  # Variable names as categories
+  filename =paste0(figpath,"Venn_diagram_WZA_Group",Group,"_GQ",GQ,"_BH.png"),  # Save directly to the plot, don't use a file yet
+  output = TRUE,  # Output as an object
+  main = "",
+  main.cex = 2,
+  cat.cex = 1.5,
+  cex = 1.5,
+  fill = c("lightblue", "lightgreen","lightpink","lightyellow"),  # Custom fill colors
+  cat.dist = 0.1,  # Adjust category distance
+ cat.default.pos="outer"
+)
+
+venn.diagram(
+  x = list(outliers_df_Bonff$window[outliers_df_Bonff$Var=="DHW_avg_5km"],outliers_df_Bonff$window[outliers_df_Bonff$Var=="MMM_5km"],outliers_df_Bonff$window[outliers_df_Bonff$Var=="SST_AR"],outliers_df_Bonff$window[outliers_df_Bonff$Var=="SSTmean_change"]),
+  category.names = c("DHW_avg","MMM","SST AR","SSTmean change"),  # Variable names as categories
+  filename =paste0(figpath,"Venn_diagram_WZA_Group",Group,"_GQ",GQ,"_Bonff.png"),  # Save directly to the plot, don't use a file yet
+  output = TRUE,  # Output as an object
+  main = "",
+  main.cex = 2,
+  cat.cex = 1.5,
+  cex = 1.5,
+  fill = c("lightblue", "lightgreen","lightpink","lightyellow"),  # Custom fill colors
+  cat.dist = 0.1,  # Adjust category distance
+ cat.default.pos="outer"
+)
+
+#Save tables of SNPs found in common between variables 
+write.table(outliers_common_BH,paste0(path,"WZA_Common_outliers_Group",Group,"_GQ",GQ,"_BH.txt"),quote=F,row.names=F,sep="\t")
+
+write.table(outliers_common_Bonff,paste0(path,"WZA_Common_outliers_Group",Group,"_GQ",GQ,"_Bonff.txt"),quote=F,row.names=F,sep="\t")
+
+```
+
+#Find common SNPs RDA and GEA 
+```{r}
+outliers_rda_window_BH=data.frame(window=rda_window$gene[rda_window$Z_qval < 0.01],Z_pVal=rda_window$Z_pVal[rda_window$Z_qval < 0.01],Z_qVal=rda_window$Z_qval[rda_window$Z_qval < 0.01])
+
+venn.diagram(
+  x = list(outliers_df_BH$window[outliers_df_BH$Var=="DHW_avg_5km"],outliers_df_BH$window[outliers_df_BH$Var=="MMM_5km"],outliers_df_BH$window[outliers_df_BH$Var=="SST_AR"],outliers_df_BH$window[outliers_df_BH$Var=="SSTmean_change"],outliers_rda_window_BH$window),
+  category.names = c("DHW_avg","MMM","SST AR","SSTmean change","RDA"),  # Variable names as categories
+  filename =paste0(figpath,"Venn_diagram_WZA_RDA_Kendall_Group",Group,"_GQ",GQ,"_BH.png"),  # Save directly to the plot, don't use a file yet
+  output = TRUE,  # Output as an object
+  main = "",
+  main.cex = 2,
+  cat.cex = 1.5,
+  cex = 1.5,
+  fill = c("lightblue", "lightgreen","lightpink","lightyellow","#FF6666"),  # Custom fill colors
+  cat.dist = 0.1,  # Adjust category distance
+ cat.default.pos="outer"
+)
+```
+
+#Find common SNPs among genomic clusters using RDA 
+```{r}
+venn.diagram(
+  x = list(outliers_rda_BH$gene[outliers_rda_BH$Group=="1"],outliers_rda_BH$gene[outliers_rda_BH$Group=="3"],outliers_rda_BH$gene[outliers_rda_BH$Group=="4"]),
+  category.names = c("GBR C/N","NC","CB"),  # Variable names as categories
+  filename =paste0(figpath,"Venn_diagram_WZA_RDA_Groups_GQ",GQ,"_BH.png"),  # Save directly to the plot, don't use a file yet
+  output = TRUE,  # Output as an object
+  main = "",
+  main.cex = 2,
+  cat.cex = 1.5,
+  cex = 1.5,
+  fill = c("lightblue", "lightgreen","lightpink"),  # Custom fill colors
+  cat.dist = 0.1,  # Adjust category distance
+ cat.default.pos="outer"
+)
+
+```
+
+#Find windowz in common using PicMin methodology
+```{r}
+library(PicMin)
+library(poolr)
+library(tidyverse)
+library(cowplot)
+
+#1. Prepare dataset 
+
+GQ="15"
+df_list=list()
+for(Group in c("1","3","4")){
+  
+  rda_window=read.csv(paste0("C:/Users/Hugo/Documents/Data/Genomics/Assoc_studies/RDA/RDA_reducedmodel_adaptvalues_nocorrec_Group",Group,"_GQ",GQ,"_WZA.csv"),sep=",")
+  
+  #Check distribution of pvalues
+  print(hist(rda_window$Z_pVal))
+  title(paste0("Group",Group,", ZpVal"))
+  
+  #Convert WZA Zscore into empirical pvalues
+  rda_window$emp_p <- PicMin:::EmpiricalPs(rda_window$Z_pVal, large_i_small_p=FALSE)
+  rda_window$name=rda_window$gene
+  
+  #Check distribution after transformation of pvalues 
+  hist(rda_window$emp_p)
+  title(paste0("Group",Group,", Empirical pvalues"))
+  
+  #Create a datagrame with the required structure for PicMin
+  lin_1_m=min_lin(rda_window,paste0("Group",Group))
+  
+  df_list=append(df_list,list(lin_1_m))
+}
+
+#Merge all dataframes in a single list 
+all_lins <- df_list %>% reduce(full_join, by='window')
+rownames(all_lins)=all_lins$window
+# remove the column named "window"
+all_lins_p <- all_lins[ , !(names(all_lins) %in% c("window"))]
+
+head(all_lins_p,n=50)
+
+
+#2. Run the PicMin analysis 
+#2.1 Construct correlation matrix 
+
+nLins = 3
+n = 3 # corresponds to the number of lineages present (i.e. no missing data)
+
+# Run 10,000 replicate simulations of this situation and build the correlation matrix for the order statistics from them
+emp_p_null_dat <- t(replicate(40000, PicMin:::GenerateNullData(1.0, n, 0.5, 3, 30000)))
+
+# Calculate the order statistics' p-values for each simulation
+emp_p_null_dat_unscaled <- t(apply(emp_p_null_dat ,1, PicMin:::orderStatsPValues))
+
+# Take a look at the p-values - aren't they nice?
+head(emp_p_null_dat_unscaled)
+
+# Use those p-values to construct the correlation matrix
+null_pMax_cor_unscaled <- cor( emp_p_null_dat_unscaled )
+null_pMax_cor_unscaled
+
+#2.2 Analyze windows that are present in the 3 lineages
+lins_p_3 <-  as.matrix(all_lins_p[rowSums(is.na(all_lins_p)) == nLins-n,])
+
+# Make some containers for the PicMin results
+resulting_p <- rep(-1,
+             nrow(lins_p_3))
+resulting_n <- rep(-1,
+             nrow(lins_p_3))
+
+numReps = 100000 # This is an important parameter - the larger the better, but larger values mean longer run times.
+
+# For each of the lines in the dataframe, perform PicMin
+for (i in seq(nrow(lins_p_3)) ){
+    test_result <- PicMin:::PicMin(na.omit(lins_p_3[i,]),
+                                   null_pMax_cor_unscaled, 
+                                   numReps = numReps)
+    # Store the p-value
+    resulting_p[i] <- test_result$p
+    resulting_n[i] <- test_result$config_est
+}
+
+
+lins_p_3_result = data.frame(numLin = n ,
+                                p = resulting_p,
+                                q = p.adjust(resulting_p, method = "BH"),
+                                n_est = resulting_n,
+                                locus = row.names(lins_p_3) )
+
+#Add details of windows positions on the genome 
+picMin_results= lins_p_3_result%>% merge(bed,by.x="locus",by.y="windows_name") %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr)))
+picMin_results$end=as.numeric(picMin_results$end)
+
+# Step 1: Compute cumulative positions for SNPs
+picMin_results <- picMin_results %>%
+  arrange(chr_num, end) %>%
+  left_join(chr_size, by = "chr_num") %>%
+  mutate(
+    cumpos =end+cumsize_prev) %>%
+  ungroup()
+
+
+
+#Make Manhattan plot for PicMin results 
+
+col_pal <- c("#CC791E","#016765","#079CEF")
+
+picMin_results$chr=sub("scaffold_","chromosome ",picMin_results$chr)
+picMin_results$chr=factor(picMin_results$chr,levels=unique(picMin_results$chr))
+picmin_plot=ggplot(data = picMin_results,
+       aes(x = cumpos/1e6,
+           y = -log10(q),
+           fill = factor(n_est)))+
+  geom_point(shape = 21,
+             size = 4)+
+  geom_hline(aes(yintercept = -log10(0.05)),
+             lty=2)+
+  facet_wrap(~chr,
+             ncol = 4,
+             scales = "free_x")+
+  scale_fill_manual("Number of\nLineages\n",values = col_pal)+
+  scale_y_continuous(expression(-log[10]*"(q-value)"))+
+  scale_x_continuous("Position in Scaffold (Mbp)")+
+  theme_minimal() +
+  theme(strip.background = element_blank())+
+  background_grid()+ theme(title=element_text(size=30,colour="black"),axis.text.x = element_text(size=20,colour="black"),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),plot.background = element_rect(fill="white"),strip.text.x = element_text(size=20,colour="black"))
+  
+ggsave(picmin_plot,filename=paste0(figpath,"PicMin_RDA_Group134","_GQ",GQ,".png"),width=16,height=10,dpi=320)
+```
+
+#Find regions possibly underlying repeated adaptation as identified by PicMin 
+```{r}
+outpath="C:/Users/Hugo/Documents/Data/Genomics/Assoc_studies/PicMin/"
+
+target_windows=picMin_results %>% subset(q<0.05)
+
+write.table(target_windows,paste0(outpath,"PicMin_target_windows_Group134.txt"),quote=F,row.names = F)
+
+target_windows=read.table(paste0(outpath,"PicMin_target_windows_Group134.txt"),sep=" ",header=T,row.names=NULL)
+
+write.table(picMin_results,paste0(outpath,"PicMin_results_Group134.txt"),quote=F,row.names = F)
+```
+
+#Plot pi in these regions 
+```{r}
+
+```
+
+#Look at SNPs with the most significant hits in the windows and the type of genotypes associated with each thermal metric and each group
+```{r}
+rda_repet_windows=rda %>% subset(Structcorrec=="No") %>% subset(chr_num %in% unique(target_windows$chr_num))
+
+SNPs_repet_window=data.frame()
+for(c in unique(target_windows$chr_num)){
+  minselect=min(target_windows$start[target_windows$chr_num==c])
+  maxselect=max(target_windows$end[target_windows$chr_num==c])
+  
+  SNPs_repet_window=rbind(SNPs_repet_window,rda_repet_windows %>% subset(chr_num==c & pos>(minselect-70000) & pos<(maxselect+70000)) %>% mutate(window_start=minselect,window_end=maxselect))
+  
+}
+
+
+#Plot distribution of SNPs qvalues in the window 
+col_pal <- c("#CC791E","#016765","#079CEF")
+names(col_pal)=c("Group1","Group3","Group4")
+
+SNPs_repet_window$chr=paste0("chromosome ",SNPs_repet_window$chr_num)
+
+target_windows_plot=ggplot(data = SNPs_repet_window,
+       aes(x = pos/1e6,
+           y = -log10(q.values)))+
+  geom_point(aes(fill = factor(Group)),shape = 21,
+             size = 4)+
+  geom_hline(aes(yintercept = -log10(0.05)),
+             lty=2)+
+  geom_vline(data = target_windows,
+             aes(xintercept = start / 1e6),
+             linetype = "dashed",
+             size = 0.5,
+             colour = "black")+
+  geom_vline(data = target_windows,
+             aes(xintercept = end / 1e6),
+             linetype = "dashed",
+             size = 0.5,
+             colour = "black")+
+  facet_wrap(~chr,
+             ncol = 2,
+             scales = "free_x")+
+  scale_fill_manual("Population",values = col_pal)+
+  scale_y_continuous(expression(-log[10]*"(q-value)"))+
+  scale_x_continuous("Position in Scaffold (Mbp)")+
+  theme_minimal() +
+  theme(strip.background = element_blank())+
+  background_grid()+ theme(title=element_text(size=30,colour="black"),axis.text.x = element_text(size=20,colour="black"),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),plot.background = element_rect(fill="white"),strip.text.x = element_text(size=20,colour="black"))+
+  
+  # General LOESS curve (no grouping)
+  geom_smooth(method = "loess", se = FALSE, colour = "black", size = 1.2,span=0.4)
+
+
+ggsave(target_windows_plot,filename=paste0(figpath,"PicMin_RDA_Group134_SNPS_windows","_GQ",GQ,".png"),width=16,height=10,dpi=320)
+```
+
+#Look at genotypes association with environmental gradients in each population
+```{r}
+top_hit=target_windows %>% subset(n_est==3)
+top_hit$window=top_hit$locus
+
+SNPs_top_hits=SNPs_repet_window %>% merge(top_hit %>% dplyr::select(window,start),by.x="window_start",by.y="start") %>% subset(pos>=window_start & pos<=window_end) %>% group_by(Group,window) %>% arrange(q.values) %>% slice_head(n=30)
+
+SNPs_top_hits %>% group_by(Group,window) %>% dplyr::summarise(N_SNPs=n_distinct(locus))
+
+#Are there specific SNPs in common between the groups
+SNPs_top_hits=SNPs_top_hits %>% group_by(locus) %>%  mutate(N_group=n_distinct(Group))
+```
+
+#Look at genotypes are clocated along environmental gradients in each group
+```{r}
+genotypes_subset_windows=list.files("C:/Users/Hugo/Documents/Data/Genomics/Assoc_studies/PicMin/","windows_genotypes_subset",full.names = T) %>% lapply(function(x)read.table(x,header=F,col.names=c("chr","pos","sample","genotype")) %>% mutate(Group=paste0("Group",sub(".txt","",sub(".*_Group","",basename(x)))))) %>% bind_rows()
+
+env=read.csv("C:/Users/Hugo/Documents/Data/Env_data_all/all_env_metrics_aspat_sites.csv")
+env_subset=env[,c("Site.name","SST_AR","MMM_5km","DHW_avg_5km","SSTmean_change")]
+
+meta_colony=read.table("C:/Users/Hugo/Documents/Data/Colony_metadata_Aspat_GBR_NC.txt",header=T,sep="\t")
+
+#Link individuals back to their environmental variables 
+genotypes_subset_windows$wgsID_short=sub("_.*","",sub(".*Aspat-","",genotypes_subset_windows$sample)) 
+
+
+genotypes_subset_windows=genotypes_subset_windows%>% merge(meta_colony %>% dplyr::select(c(locationID,wgsID_short)),by.x="wgsID_short",by.y="wgsID_short") %>% merge(env_subset,by.x="locationID",by.y="Site.name")
+
+#Standardize environmental variables to facilitate comparisons 
+genotypes_subset_windows=genotypes_subset_windows %>%
+  group_by(Group) %>%
+  mutate(scaled_MMM = (MMM_5km - mean(MMM_5km)) / sd(MMM_5km)) %>%
+  ungroup()
+
+genotypes_subset_windows[,c("SST_AR","MMM_5km","DHW_avg_5km","SSTmean_change")]=scale(genotypes_subset_windows[,c("SST_AR","MMM_5km","DHW_avg_5km","SSTmean_change")])
+
+#Make one plot per window
+target_windows$window=target_windows$locus
+for(w in target_windows$window){
+  #Restrict the dataset to SNPs falling within the window
+  SNP_subset=SNPs_repet_window %>% subset(chr_num==unique(target_windows$chr_num[target_windows$window==w])) %>% subset(pos<unique(target_windows$end[target_windows$window==w])) %>% subset(pos>unique(target_windows$start[target_windows$window==w]))
+  
+  #Select top 3 SNPs associated with each group in the rda
+  SNP_subset=SNP_subset %>% group_by(locus) %>% mutate(N_group=n_distinct(Group),minp=min(p.values)) %>% subset(N_group>1) %>% ungroup() %>% distinct(locus,.keep_all = T) %>% arrange(minp) %>% slice_head(n=9) %>% mutate(chr=sub(":.*","",locus))
+  
+  genotype_plot=genotypes_subset_windows %>% subset(pos %in% SNP_subset$pos & chr %in% SNP_subset$chr) %>% merge(SNP_subset %>% dplyr::select(locus,pos),by="pos") %>% group_by(locus,Group,genotype) %>% dplyr::summarise(meanMMM=mean(scaled_MMM),sdMMM=sd(scaled_MMM)) %>%  ggplot(aes(x=genotype,y=meanMMM,fill=Group,color=Group,group=Group))+geom_point(size=1.5) + geom_line(size=0.5)+ facet_wrap(~locus)+ theme_classic()+labs(x="Genotype",y="MMM")
+  
+  
+}
+```
+
+#Look at genotypes distribution in each group
+```{r}
+#Make one plot per window
+target_windows$window=target_windows$locus
+for(w in target_windows$window){
+  #Restrict the dataset to SNPs falling within the window
+  SNP_subset=SNPs_repet_window %>% subset(chr_num==unique(target_windows$chr_num[target_windows$window==w])) %>% subset(pos<unique(target_windows$end[target_windows$window==w])) %>% subset(pos>unique(target_windows$start[target_windows$window==w]))
+  
+  # genotype_num=genotypes_subset_windows %>% mutate(chr_num=sub("scaffold_","",chr)) %>% subset(pos %in% SNP_subset$pos & chr_num %in% SNP_subset$chr) %>% merge(SNP_subset %>% dplyr::select(locus,pos),by="pos") %>% dplyr::select(MMM_5km,Group,wgsID_short,locus,genotype) %>% arrange(Group,MMM_5km)
+  # 
+  # genotype_num$genotype=as.factor(if_else(genotype_num$genotype=="0/0",0,if_else(genotype_num$genotype=="1/1",2,1)))
+  # genotype_num$wgsID_short=factor(genotype_num$wgsID_short,levels=unique(genotype_num$wgsID_short))
+  # 
+  # genotype_plot= genotype_num%>% ggplot(aes(x=wgsID_short, y=locus, fill=genotype)) +
+  # geom_tile() +
+  # scale_fill_manual(values=c("yellow","orange","red")) +
+  # facet_wrap(~Group, scales="free_x") +
+  # theme_minimal() + theme(title=element_text(size=30,colour="black"),axis.text.x = element_blank(),axis.text.y = element_blank(),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),plot.background = element_rect(fill="white"),strip.text.x = element_text(size=20,colour="black")) + labs(x="Individual",y="locus",title=w)
+  # 
+  # ggsave(genotype_plot,filename=paste0(figpath,"Window_plots/Genotype_window_",w,"_all_SNPs.png"),width=16,height=10,dpi=320)
+  
+  #Limit the plot to SNPs with significant pvalues 
+  genotype_num=genotypes_subset_windows %>% mutate(chr_num=sub("scaffold_","",chr)) %>% subset(pos %in% SNP_subset$pos & chr_num %in% SNP_subset$chr) %>% merge(SNP_subset %>% dplyr::select(locus,pos),by="pos") %>% dplyr::select(MMM_5km,Group,wgsID_short,locus,genotype) %>% arrange(Group,MMM_5km) %>% mutate(locus_Group=paste0(locus,"_",Group)) %>% merge(rda %>% mutate(locus_Group=paste0(locus,"_",Group)) %>% dplyr::select(locus_Group,q.values),by="locus_Group") %>% subset(q.values<0.05)
+  
+  genotype_num$genotype=as.factor(if_else(genotype_num$genotype=="0/0",0,if_else(genotype_num$genotype=="1/1",2,1)))
+  genotype_num$wgsID_short=factor(genotype_num$wgsID_short,levels=unique(genotype_num$wgsID_short))
+  
+  genotype_plot= genotype_num%>% ggplot(aes(x=wgsID_short, y=locus, fill=genotype)) +
+  geom_tile() +
+  scale_fill_manual(values=c("yellow","orange","red")) +
+  facet_wrap(~Group, scales="free_x") +
+  theme_minimal() + theme(title=element_text(size=30,colour="black"),axis.text.x = element_blank(),axis.text.y = element_blank(),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),plot.background = element_rect(fill="white"),strip.text.x = element_text(size=20,colour="black")) + labs(x="Individual",y="locus",title=w)
+  
+  ggsave(genotype_plot,filename=paste0(figpath,"Window_plots/Genotype_window_",w,"_adaptive_SNPs.png"),width=16,height=10,dpi=320)
+  
+}
+```
+

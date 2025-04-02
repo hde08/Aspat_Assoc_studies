@@ -1,0 +1,7 @@
+Country Nreefs Trait Metric N_measured N_computed N_filtered N_retained
+Australia 3 FvFm ED50 676 158 11 147
+Australia 2 NDVI ED50 709 113 3 110
+New_Caledonia 8 RedInt ED50 182 182 33 149
+Australia 3 FvFm PR 676 676 2 674
+Australia 2 NDVI PR 709 709 2 707
+New_Caledonia 8 RedInt PR 182 182 5 177
