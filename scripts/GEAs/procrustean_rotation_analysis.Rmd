@@ -1,0 +1,357 @@
+---
+title: "Popgen_Assoc_studies"
+author: "Hugo DENIS"
+date: "2025-02-18"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# R script to compute some genomic statistics / plot results from population genomics tests used to correct for confounding factors in association studies
+
+```{r}
+library(ggplot2)
+library(dplyr)
+library(vegan)
+library(tibble)
+library(corrplot)
+```
+
+#Load data 
+```{r}
+path="/home/hdenis/Github/Aspat_Assoc_studies/data/"
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/GEAs/"
+
+env_data=read.csv(paste0(path,"Env_data/","RECOVER_ECT1_Aspat_env_metrics_reduced.csv"),header=T)
+
+```
+
+1. Global analysis on the 4 populations jointly
+
+#Perform environmental PCA
+```{r}
+host_colors=c("#724b5e","#ed6b5e","#bfbff1","#feaf88")
+names(host_colors)=c("CB","Central/North GBR","South GBR","NC")
+
+cov.scores=read.csv(paste0("/home/hdenis/Github/Aspat_Assoc_studies/","results/cov_matrices/host_pcscores_miss20_maf0.05_LD0.2.csv"))
+
+metadata=openxlsx::read.xlsx(paste0(path,"RECOVER_ECT1_Aspat_GEOME.xlsx"),sheet = "Samples")
+metadata$depthOfBottomInMeters=as.numeric(metadata$depthOfBottomInMeters)
+metadata$wgsID_short=sub(".*Aspat_","",sub(".*2023_","",metadata$materialSampleID))
+
+#Set missing depths,Lon,Lat to the average depth,lon,lat at that site
+metadata <- metadata %>%
+  group_by(locationID) %>%
+  mutate(Depth_corrected = ifelse(
+    is.na(depthOfBottomInMeters),
+    mean(depthOfBottomInMeters, na.rm = TRUE),
+    depthOfBottomInMeters
+  ),Lat=ifelse(
+    is.na(decimalLatitude),  
+    mean(decimalLatitude, na.rm = TRUE),
+    decimalLatitude
+  ),Lon=ifelse(
+    is.na(decimalLongitude),
+    mean(decimalLongitude, na.rm = TRUE),
+    decimalLongitude
+  )) %>%
+  ungroup()
+
+vars=c("DHW_max","MMM","DHW_mean","SST_mean","SST_sd","SST_AR","SST_warming","DHW4_freq","DHW8_freq","SST_skewness","SST_kurtosis","DHW_sd","SST_max_99th_percentile","Kd490_median","Chla_median","UVR_median","CF_median")
+
+#Create environmental table 
+env_indiv=cov.scores %>% 
+  dplyr::select(wgsID_short) %>% 
+  merge(metadata %>% mutate(wgsID_short=sub(".*Aspat_","",sub(".*2023_","",materialSampleID))) %>% dplyr::select(wgsID_short,locationID,Depth_corrected),by="wgsID_short") %>% merge(env_data %>% dplyr::select(all_of(c("locationID",vars))),by="locationID") %>% dplyr::select(-c(locationID))
+
+rownames(env_indiv)=env_indiv$wgsID_short
+env_indiv <- env_indiv[match(cov.scores$wgsID_short, env_indiv$wgsID_short), ]
+
+#Perform pca on the environmental matrix 
+pca=prcomp(env_indiv %>% dplyr::select(-c(wgsID_short)), center = TRUE, scale. = TRUE)
+env_scores <- as.data.frame(pca$x[, 1:3])
+env_scores$wgsID_short<- env_indiv$wgsID_short
+
+env_scores=env_scores %>% mutate(Population=if_else(grepl("FITR|CBLM|CBHE",wgsID_short),"South GBR",if_else(grepl("^NC",wgsID_short),"NC",if_else(grepl("^CB",wgsID_short),"CB","Central/North GBR"))))
+
+```
+
+#Procruste analysis of host genetic variation and environmental variation 
+```{r}
+#Perform procruste analysis 
+host_scaled <- scale(cov.scores[, c("PC1", "PC2", "PC3")])
+rownames(host_scaled)=cov.scores$wgsID_short
+env_scaled  <- scale(env_scores[, c("PC1", "PC2", "PC3")])
+rownames(env_scaled)=env_scores$wgsID_short
+proc <- vegan::procrustes(X = env_scaled , Y = host_scaled, symmetric = TRUE)
+
+# Test significance
+proc_test <- protest(X = env_scaled , Y = host_scaled, permutations = 999)
+print(proc_test)
+#The correlation between the two matrices is highly significant 
+
+#Make figure for procruste test
+proc_points <- as.data.frame(proc$Yrot)  # rotated genomic PCA (Y)
+colnames(proc_points) <- c("Gen_PC1", "Gen_PC2", "Gen_PC3")
+
+# Add original environmental PCA coordinates
+proc_points$Env_PC1 <- proc$X[, 1]
+proc_points$Env_PC2 <- proc$X[, 2]
+proc_points$ID <- rownames(proc_points)
+proc_points$Population=env_scores$Population[match(proc_points$ID,rownames(env_scores))]
+
+# Create Procrustes plot
+procruste_plot <- ggplot(proc_points) +
+  geom_segment(aes(x = Gen_PC1, y = Gen_PC2, xend = Env_PC1, yend = Env_PC2),
+               arrow = arrow(length = unit(0.2, "cm")), color = "grey50") +
+  geom_point(aes(x = Gen_PC1, y = Gen_PC2,color=Population), shape= 17, size = 4) +
+  geom_point(aes(x = Env_PC1, y = Env_PC2,color=Population), size = 5) +
+  theme_minimal() +
+  labs(x = "Procrustes Axis 1", y = "Procrustes Axis 2",color="Population") +
+  coord_equal()+
+  theme(title=element_text(size=25,colour="black"),
+        axis.text.x = element_text(size=25,colour="black"),
+        axis.text.y = element_text(size=25,colour="black"),
+        axis.title.y = element_text(size=30),
+        axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),
+        legend.text=element_text(size=20),
+        legend.title=element_text(size=20),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),
+        plot.background =element_rect(fill="white",color="transparent"),
+        axis.ticks = element_line(size = 2),
+        axis.ticks.length = unit(0.3, "cm")) + 
+  theme(legend.position="right")+
+  coord_cartesian(clip = "off") +
+  scale_color_manual(values=host_colors) +
+  guides(color = guide_legend(override.aes = list(size = 5)))
+
+ggsave(procruste_plot,filename=paste0(figpath,"Global_Procruste_Host_Env.png"),width=17,height=13,dpi=320)
+```
+
+2. Analysis within each population 
+#Perform environmental PCA
+#Perform procrustean analysis 
+```{r}
+for(g in c("Group1","Group3","Group4")){
+ 
+  cov=readRDS(paste0("/home/hdenis/Github/Aspat_Assoc_studies/","results/cov_matrices/aspat_clean_all_chr_SNP_GQ20_20mis_maf0.05_LD0.2_",g,".cov.rds"))
+  host_scores=as.data.frame(cov$scores)
+  host_scores$IID=rownames(host_scores)
+  
+  env_indiv=read.csv(paste0(path,"GEAs/",g,"_RDA_predictors_values.csv"),header=T)
+  
+  #Perform environmental PCA 
+  pca=prcomp(env_indiv %>% dplyr::select(-c(locationID,IID)), center = TRUE, scale. = TRUE)
+  env_scores <- as.data.frame(pca$x[, 1:3])
+  env_scores$IID<- env_indiv$IID
+  env_scores$locationID<- env_indiv$locationID
+  colnames(env_scores)[1:3]=c("PC1","PC2","PC3")
+  rownames(env_scores)=env_scores$IID
+  
+  env_scores=env_scores %>% mutate(Population=if_else(grepl("FITR|CBLM|CBHE",IID),"South GBR",if_else(grepl("_NC_",IID),"NC",if_else(grepl("_CB_",IID),"CB","Central/North GBR"))))
+  host_scores=host_scores %>% subset(IID %in% env_scores$IID)
+  
+   #Perform procrustean analysis
+   host_scaled <- scale(host_scores[, c("PC1", "PC2", "PC3")])
+   rownames(host_scaled)=host_scores$IID
+   env_scaled  <- scale(env_scores[, c("PC1", "PC2", "PC3")])
+   rownames(env_scaled)=env_scores$IID
+   proc <- vegan::procrustes(X = env_scaled , Y = host_scaled, symmetric = TRUE)
+   
+   # Test significance
+    proc_test <- protest(X = env_scaled , Y = host_scaled, permutations = 999)
+    print(proc_test)
+    #The correlation between the two matrices is highly significant 
+    
+    #Make figure for procruste test
+    proc_points <- as.data.frame(proc$Yrot)  # rotated genomic PCA (Y)
+    colnames(proc_points) <- c("Gen_PC1", "Gen_PC2", "Gen_PC3")
+    
+    # Add original environmental PCA coordinates
+    proc_points$Env_PC1 <- proc$X[, 1]
+    proc_points$Env_PC2 <- proc$X[, 2]
+    proc_points$ID <- rownames(proc_points)
+    proc_points$locationID=env_scores$locationID[match(proc_points$ID,rownames(env_scores))]
+  
+  # Create Procrustes plot
+  procruste_plot <- ggplot(proc_points) +
+    geom_segment(aes(x = Gen_PC1, y = Gen_PC2, xend = Env_PC1, yend = Env_PC2),
+                 arrow = arrow(length = unit(0.2, "cm")), color = "grey50") +
+    geom_point(aes(x = Gen_PC1, y = Gen_PC2,color=locationID), shape= 17, size = 6) +
+    geom_point(aes(x = Env_PC1, y = Env_PC2,color=locationID), size = 7) +
+    theme_minimal() +
+    labs(x = "Procrustes Axis 1", y = "Procrustes Axis 2",color="Reef") +
+    coord_equal()+
+    theme(title=element_text(size=25,colour="black"),
+          axis.text.x = element_text(size=25,colour="black"),
+          axis.text.y = element_text(size=25,colour="black"),
+          axis.title.y = element_text(size=30),
+          axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),
+          legend.text=element_text(size=20),
+          legend.title=element_text(size=20),
+          panel.background =element_rect(fill="white"),
+          plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),
+          panel.border=element_rect(colour="black",fill=NA,size=0.5),
+          legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),
+          plot.background =element_rect(fill="white",color="transparent"),
+          axis.ticks = element_line(size = 2),
+          axis.ticks.length = unit(0.3, "cm")) + 
+    theme(legend.position="right")+
+    coord_cartesian(clip = "off") +
+    guides(color = guide_legend(override.aes = list(size = 5)))
+  
+    ggsave(procruste_plot,filename=paste0(figpath,g,"_Procruste_Host_Env.png"),width=17,height=13,dpi=320)
+  
+}
+```
+
+#Procruste analysis 
+```{r}
+host_colors=c("#CC6677","#56c4c7","#deaed2","#D38B46")
+names(host_colors)=c("CB","Central/North GBR","South GBR","NC")
+
+#Vars to retain
+vars=c("MMM_5km","DHW_avg_5km","SST_AR_5km","SSTmean_change_5km","DHW_max_5km","DHW_freq_sup8_5km","DHW_freq_sup4_5km","skewness_5km","kurtosis_5km","SSTmax_99th_percentile_5km","SST_freq_sup_95perc_5km","Kd490_median","Chla_median","UVR_median","CF_median","DHW_avg_5km_recent")
+
+r="0.2"
+proc_points_all=data.frame()
+for(j in 1:4){
+  #Load covariance matrix from within population PCA (individuals with relatedness < 0.2: Between 1st and 2nd degree relatives)
+  cov=readRDS(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_0mis_imputed_maf0.05_maxgeno95_Group",j,"_relat",r,"_LD0.2.cov.rds"))
+  host_scores=as.data.frame(cov$scores)
+  host_scores$wgsID_short=sub("_.*","",sub(".*Aspat-","",rownames(host_scores)))
+  
+  #Create environmental table 
+  env_indiv=host_scores %>% dplyr::select(wgsID_short) %>% merge(metadata %>% dplyr::select(wgsID_short,locationID,Depth_corrected),by="wgsID_short") %>% merge(env %>% dplyr::select(all_of(c("Site.name",vars))),by.x="locationID",by.y="Site.name") %>% dplyr::select(-c(locationID))
+  rownames(env_indiv)=env_indiv$wgsID_short
+  env_indiv <- env_indiv[match(host_scores$wgsID_short, env_indiv$wgsID_short), ]
+  sum(rownames(env_indiv)!=host_scores$wgsID_short)
+  
+    #Perform pca
+  
+    #Check if some variable are constant and remove them
+    constant_cols <- sapply(env_indiv %>% dplyr::select(-wgsID_short), function(x) var(x, na.rm = TRUE) == 0)
+    constant_vars=names(constant_cols[constant_cols])
+  
+    pca=prcomp(env_indiv %>% dplyr::select(-c(wgsID_short,constant_vars)), center = TRUE, scale. = TRUE)
+    env_scores <- as.data.frame(pca$x[, 1:3])
+    env_scores$wgsID_short<- env_indiv$wgsID_short
+    colnames(env_scores)[1:3]=c("PC1","PC2","PC3")
+    env_scores=env_scores %>% merge(metadata %>% dplyr::select(wgsID_short,Geographic_cluster,locationID),by="wgsID_short")
+    
+    #Perform procruste analysis 
+    host_scaled <- scale(host_scores[, c("PC1", "PC2", "PC3")])
+    env_scaled  <- scale(env_scores[, c("PC1", "PC2", "PC3")])
+    proc <- vegan::procrustes(X = env_scaled , Y = host_scaled, symmetric = TRUE)
+    
+    # Test significance
+    proc_test <- protest(X = env_scaled , Y = host_scaled, permutations = 999)
+    print(proc_test)
+    #The correlation between the two matrices is highly significant 
+    
+    #Make figure for procruste test
+    proc_points <- as.data.frame(proc$Yrot)  # rotated genomic PCA (Y)
+    colnames(proc_points) <- c("Gen_PC1", "Gen_PC2", "Gen_PC3")
+    
+    # Add original environmental PCA coordinates
+    proc_points$Env_PC1 <- proc$X[, 1]
+    proc_points$Env_PC2 <- proc$X[, 2]
+    proc_points$ID <- rownames(proc_points)
+    proc_points$Geographic_cluster=env_scores$Geographic_cluster
+    
+    proc_points_all=rbind(proc_points_all,proc_points)
+    
+}
+
+# Create Procrustes plot within each population
+procruste_plot <- ggplot(proc_points_all) +
+      geom_segment(aes(x = Gen_PC1, y = Gen_PC2, xend = Env_PC1, yend = Env_PC2),
+                   arrow = arrow(length = unit(0.2, "cm")), color = "grey50") +
+      geom_point(aes(x = Gen_PC1, y = Gen_PC2,color=Geographic_cluster), shape= 17, size = 4) +
+      geom_point(aes(x = Env_PC1, y = Env_PC2,color=Geographic_cluster), size = 5) +
+      theme_minimal() +
+      labs(x = "Procrustes Axis 1", y = "Procrustes Axis 2",color="Population") +
+      coord_equal()+ theme(title=element_text(size=25,colour="black"),axis.text.x = element_text(size=25,colour="black"),axis.text.y = element_text(size=25,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),plot.background =element_rect(fill="white",color="transparent"),axis.ticks = element_line(size = 2),axis.ticks.length = unit(0.3, "cm")) + theme(legend.position="none")+ coord_cartesian(clip = "off") + scale_color_manual(values=host_colors) + facet_wrap(~Geographic_cluster,ncol=2) + theme(strip.text = element_text(size = 25))
+    
+ggsave(procruste_plot,filename=paste0(figpath,"WithinPop_Procruste_Host_Env.png"),width=17,height=13,dpi=320)
+```
+
+#Plot environmental variables correlation within each population
+```{r}
+for(j in 1:4){
+  cov=readRDS(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_0mis_imputed_maf0.05_maxgeno95_Group",j,"_relat",r,"_LD0.2.cov.rds"))
+  host_scores=as.data.frame(cov$scores)
+  host_scores$wgsID_short=sub("_.*","",sub(".*Aspat-","",rownames(host_scores)))
+  
+  #Create environmental table 
+  env_indiv=host_scores %>% dplyr::select(wgsID_short) %>% merge(metadata %>% dplyr::select(wgsID_short,locationID,Depth_corrected),by="wgsID_short") %>% merge(env %>% dplyr::select(all_of(c("Site.name",vars))),by.x="locationID",by.y="Site.name") %>% dplyr::select(-c(locationID))
+  rownames(env_indiv)=env_indiv$wgsID_short
+  env_indiv <- env_indiv[match(host_scores$wgsID_short, env_indiv$wgsID_short), ]
+  sum(rownames(env_indiv)!=host_scores$wgsID_short)
+  
+  constant_cols <- sapply(env_indiv %>% dplyr::select(-wgsID_short), function(x) var(x, na.rm = TRUE) == 0)
+  constant_vars=names(constant_cols[constant_cols])
+  
+  cor=cor(env_indiv %>% dplyr::select(-c(wgsID_short,constant_vars)),method="pearson")
+  
+  png(height=465, width=465, file=paste0(figpath,"Predictors_pearson_correlation_Group",j,"_relat",r,".png"),res=300,units='mm')
+  corrplot::corrplot(cor, order = 'hclust', col = COL2('RdYlBu', 10),cl.pos = 'b',tl.cex=2,cl.cex = 2,tl.col='black',addCoef.col = "black",number.cex=2)
+  dev.off()
+  
+}
+```
+
+
+## TRAHS
+```{r}
+
+pca_biplot=ggplot() +
+    geom_hline(yintercept=0, linetype="dashed", color = gray(.80), size=0.6) +
+    geom_vline(xintercept=0, linetype="dashed", color = gray(.80), size=0.6)  +
+    geom_segment(data = loadings, aes(xend=scale*PC1, yend=scale*PC2, x=0, y=0), colour="black", size=1,alpha=0.7, linetype=1, arrow=arrow(length = unit(0.02, "npc")))  +
+    geom_point(data = env_scores, aes(x=PC1, y=PC2,color=Geographic_cluster), size = 6) +
+    ggrepel::geom_label_repel(data = env_scores %>% distinct(locationID,.keep_all = T), aes(x=PC1, y=PC2,label=locationID), size = 7) +
+    xlab(paste0("PC1 (",as.character(PC1_percent),"%)")) + ylab(paste0("PC22 (",as.character(PC2_percent),"%)"))+theme_minimal()+ theme(title=element_text(size=25,colour="black"),axis.text.x = element_text(size=25,colour="black"),axis.text.y = element_text(size=25,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),plot.background =element_rect(fill="white",color="transparent"),axis.ticks = element_line(size = 2),axis.ticks.length = unit(0.3, "cm")) + theme(legend.position="none")+ coord_cartesian(clip = "off") + scale_color_manual(values=host_colors)
+
+colnames(env_scores)[1:3]=c("PC1","PC2","PC3")
+env_scores=env_scores %>% merge(metadata %>% dplyr::select(wgsID_short,Geographic_cluster,locationID),by="wgsID_short")
+
+loadings <- as.data.frame(pca$rotation[, 1:2])
+loadings$Variable <- sub("_5km","",c(vars,"Depth"))
+  
+eigenvalues <- pca$sdev^2
+PC1_percent=round(100*eigenvalues[1]/sum(eigenvalues),1)
+PC2_percent=round(100*eigenvalues[2]/sum(eigenvalues),1)
+  
+#Plot pca and save
+scale=6
+#Plot with site names 
+pca_biplot=ggplot() +
+geom_hline(yintercept=0, linetype="dashed", color = gray(.80), size=0.6) +
+geom_vline(xintercept=0, linetype="dashed", color = gray(.80), size=0.6)  +
+geom_segment(data = loadings, aes(xend=scale*PC1, yend=scale*PC2, x=0, y=0), colour="black", size=1,alpha=0.7, linetype=1, arrow=arrow(length = unit(0.02, "npc")))  +
+geom_point(data = env_scores, aes(x=PC1, y=PC2,color=Geographic_cluster), size = 6) +
+ggrepel::geom_label_repel(data = env_scores %>% distinct(locationID,.keep_all = T), aes(x=PC1, y=PC2,label=locationID), size = 7) +
+xlab(paste0("PC1 (",as.character(PC1_percent),"%)")) + ylab(paste0("PC22 (",as.character(PC2_percent),"%)"))+theme_minimal()+ theme(title=element_text(size=25,colour="black"),axis.text.x = element_text(size=25,colour="black"),axis.text.y = element_text(size=25,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),plot.background =element_rect(fill="white",color="transparent"),axis.ticks = element_line(size = 2),axis.ticks.length = unit(0.3, "cm")) + theme(legend.position="none")+ coord_cartesian(clip = "off") + scale_color_manual(values=host_colors)
+
+ggsave(pca_biplot,filename=paste0(figpath,"Global_PCA_all_env_sites.png"),width=15,height=13,dpi=320)
+
+#Plot with environmental variable names 
+pca_biplot=ggplot() +
+geom_hline(yintercept=0, linetype="dashed", color = gray(.80), size=0.6) +
+geom_vline(xintercept=0, linetype="dashed", color = gray(.80), size=0.6)  +
+geom_segment(data = loadings, aes(xend=scale*PC1, yend=scale*PC2, x=0, y=0), colour="black", size=1,alpha=0.7, linetype=1, arrow=arrow(length = unit(0.02, "npc")))  +
+geom_point(data = env_scores, aes(x=PC1, y=PC2,color=Geographic_cluster), size = 6) +
+geom_text(data = loadings, aes(x=scale*PC1*1.1, y=scale*PC2*1.1, label = Variable), size = 8,segment.colour=NA, 
+            color = "black") +
+xlab(paste0("PC1 (",as.character(PC1_percent),"%)")) + ylab(paste0("PC22 (",as.character(PC2_percent),"%)"))+theme_minimal()+ theme(title=element_text(size=25,colour="black"),axis.text.x = element_text(size=25,colour="black"),axis.text.y = element_text(size=25,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),plot.background =element_rect(fill="white",color="transparent"),axis.ticks = element_line(size = 2),axis.ticks.length = unit(0.3, "cm")) + theme(legend.position="none")+ coord_cartesian(clip = "off") + scale_color_manual(values=host_colors)
+
+ggsave(pca_biplot,filename=paste0(figpath,"Global_PCA_all_env_vars.png"),width=15,height=13,dpi=320)
+```
+
+

@@ -1,0 +1,98 @@
+---
+title: "Fst Inversion"
+author: "Hugo DENIS"
+date: "2025-10-03"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+#Script to compute fixation index between SNPs in inversion region
+
+```{r}
+library(hierfstat)
+library(dplyr)
+library(tidyr)
+library(data.table)
+library(parallel)
+```
+
+#Load data 
+```{r}
+path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/Inversions_files/"
+figpath="/home/hdenis/Coral-Genomics/Figures/Inversions/"
+
+metadata=read.table(paste0("/nvme/disk0/lecellier_data/WGS_GBR_NC_data/","Colony_metadata_Aspat_GBR_NC.txt"),header=T,sep="\t")
+
+Group="Group1"
+inversion_target="L6"
+
+#Genotype data encoded as 0/1/2 for all SNPs in a population
+genotype=fread(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_nomaf_",Group,"_inversion_",inversion_target,".raw"))
+
+inversion_clusters=read.table(paste0(path,"Group1_Chr9_L6_Inversion_genotypes_k9.txt"),header=T,sep="\t")
+
+genotype=data.frame(genotype)
+rownames(genotype)=genotype$IID
+
+genotype=genotype %>% merge(inversion_clusters %>% dplyr::select(IID,Inversion_Genotype),by="IID")
+pop=genotype$Inversion_Genotype
+
+
+genotype=genotype %>% dplyr::select(-c("FID","IID","PAT","MAT","SEX","PHENOTYPE"))
+
+genotype=genotype %>% pivot_longer(all_of(colnames(genotype)[colnames(genotype)!="Inversion_Genotype"]),names_to = "loci",values_to = "genotype")
+
+genotype %>% group_by(Inversion_Genotype) %>% dplyr::summarize(dosage=mean(genotype,na.rm = T))
+
+
+pop=sub(" - .*","",pop)
+
+colnames(genotype)=sub("\\.","_",sub(".Aspat.*","",colnames(genotype)))
+```
+
+#Convert genotype data to hierfstat format 
+```{r}
+#Exclude monomorphic sites 
+monomorphic=which(apply(geno_hf, 2, function(x) {
+  length(unique(x[!is.na(x)])) < 2
+}))
+
+geno_hf=geno_hf[,!colnames(geno_hf) %in% names(monomorphic)]
+
+geno_hf <- genotype %>%
+  as.data.frame()
+
+compute_pairwise_fst <- function(snp_col) {
+  df <- data.frame(pop = pop, SNP = snp_col)
+  mat=pairwise.WCfst(df)
+  df$mat[mat < 0] <- 0
+  
+  average_fst=mean(mat[upper.tri(mat)], na.rm = TRUE)
+  
+  return(average_fst)
+}
+
+chunk_size <- 500
+num_chunks <- ceiling(ncol(geno_hf)/chunk_size)
+
+df_fst=data.frame()
+for (i in 1:num_chunks) {
+  cols <- ((i-1)*chunk_size + 1) : min(i*chunk_size, ncol(geno_hf))
+  average_fst_list <- lapply(geno_hf[,cols],compute_pairwise_fst)
+  df=data.frame(locus_short=names(average_fst_list),meanFst=unlist(average_fst_list))
+  df_fst=rbind(df_fst,df)
+}
+
+#Convert to dataframe format
+write.table(df_fst,paste0(path,"Fst_per_locus_Group1_karyotipes_L6.txt"),row.names=F,quote=F)
+```
+
+#Compute overall population distance based on Fst 
+```{r}
+
+```
+
+

@@ -1,0 +1,361 @@
+---
+title: "RDA"
+author: "Hugo DENIS"
+date: "2025-03-10"
+output: html_document
+params: 
+  Group: "1"
+  GQ: 15
+  MISS: 30
+  filt: "sp_bg_imputed_maf0.05_gf95"
+  vars: "MMM_5km,DHW_avg_5km,SST_AR,SSTmean_change,DHW_max_5km,DHW_freq_sup8,DHW_freq_sup4_5km"
+  axes: 2
+  type: "multivariate"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Rscript to identify SNPs with allelic frequency significantly associated with environmental gradients 
+
+#ADD FURTHER DESCRIPTION
+
+```{r}
+library(vegan)
+library(dplyr)
+library(data.table)
+library(ggplot2)
+library(dplyr)
+library(robust)
+library(qvalue)
+#library(parallel)
+#library(foreach)
+#library(doParallel)
+library(tidyr)
+# library(sp,lib.loc="/home/hdenis/R/x86_64-pc-linux-gnu-library/4.3")
+# library(adegenet)
+# library(dartR)
+```
+
+#Convert input parameters to be read in the script 
+```{r}
+Group=as.character(params$Group)
+GQ=as.character(params$GQ)
+MISS=as.character(params$MISS)
+K=as.numeric(params$axes)
+vars=as.character(strsplit(params$vars, ",")[[1]])
+filt=as.character(params$filt)
+type=as.character(params$type)
+```
+
+
+#Load data 
+```{r}
+path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Postfilter_data/"
+env_path="/home/hdenis/Github/Aspat_Assoc_studies/data/GEAs/"
+outpath="/home/hdenis/Github/Aspat_Assoc_studies/results/geas/"
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/GEAs/"
+
+#Genotype data
+genotypes=data.table::fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_",MISS,"mis_imiss_relat0.2_Group",Group,"_",filt,".raw"))
+genotypes=data.frame(genotypes,check.names = F)
+
+genotypes=read.delim(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_",MISS,"mis_imiss_relat0.2_Group",Group,"_",filt,".raw"),header=T,check.names=F)
+
+#Create subset cor code troubleshooting
+#genotypes=genotypes[,1:1000]
+
+#Load Environmental data and subset dataset to requested variables 
+env=read.csv(paste0(env_path,"Group",Group,"_RDA_predictors_values.csv"))
+rownames(env)=env$IID
+
+#Remove individuals genotypes from reef sites with < 5 individuals 
+rownames(genotypes)=genotypes$IID
+genotypes=genotypes %>% dplyr::select(-c(FID,IID,PAT,MAT,SEX,PHENOTYPE))
+genotypes=genotypes[env$IID,]
+
+env=env %>% dplyr::select(-c(IID,locationID))
+```
+
+#Standardize environmental predictors
+```{r}
+env=scale(env,center=TRUE,scale=TRUE)
+env=data.frame(env)
+
+#Recover scaling coefficients
+scale_env=attr(env,'scaled:scale')
+center_env=attr(env,'scaled:center')
+```
+
+#Perform the RDA based Genome scan 
+```{r}
+if(type=="multivariate"){
+ formula=as.formula(paste("genotypes",paste(colnames(env),collapse="+"),sep="~"))
+ RDAfull=vegan::rda(formula,env)
+ 
+ #Save model as RDS object
+ saveRDS(RDAfull,paste0(outpath,"RDA_fullmodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,".rds"))
+ 
+ #Save model summary 
+ out=capture.output(summary(RDAfull))
+ cat(out,file=paste0(outpath,"RDA_fullmodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,"_summary.txt"),sep="\n",quote=F,row.names=F)
+ 
+ #Test model significance
+ signif=vegan::anova.cca(RDAfull,permutations=100,parallel=5)
+ write.table(data.frame(signif),paste0(outpath,"RDA_fullmodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,"_significance.txt"),quote=F,row.names=F)
+ 
+}else if(type=="univariate"){
+ formula=as.formula(paste("genotypes",paste(vars[1],collapse="+"),sep="~"))
+ RDAreduced=vegan::rda(formula,env)
+ 
+ #Save model as RDS object
+ saveRDS(RDAreduced,paste0(outpath,"RDA_univariatemodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,".rds"))
+ 
+ #Save model summary 
+ out=capture.output(summary(RDAreduced))
+ cat(out,file=paste0(outpath,"RDA_univariatemodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,"_summary.txt"),sep="\n",quote=F,row.names=F)
+ 
+ #Test model significance
+ signif=vegan::anova.cca(RDAreduced,permutations=100,parallel=5)
+ write.table(data.frame(signif),paste0(outpath,"RDA_univariatemodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,"_significance.txt"),quote=F,row.names=F)
+ 
+}else{
+ print("Type of model mispecified")
+}
+```
+
+#Function to compute p.value for univariate RDA
+```{r}
+compute_pvalue_1dimension=function(RDAfinal){
+  K=1
+  #The radapt function is no longer valid since we are working only in 1 dimension
+  zscores<-RDAfinal$CCA$v[,1:as.numeric(K)]
+  resscale <- scale(zscores)
+  
+  z <- resscale[, 1]
+  z2 <- z^2
+  
+  #Variance inflation factor (lambda)
+  lambda <- median(z2, na.rm = TRUE) / qchisq(0.5, df = 1)
+  
+  #Adjusted p-values
+  reschi2test <- pchisq(z2 / lambda, df = 1, lower.tail = FALSE)
+  
+  #Q-values
+  qval <- qvalue(reschi2test)
+  q.values_rdadapt <- qval$qvalues
+  
+  results=data.frame(p.values=reschi2test, q.values=q.values_rdadapt)
+  
+  
+  return(results)
+}
+```
+
+#Compute loci p-values of association with environmental gradients and save results 
+```{r}
+source(paste0("/home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/","rdadapt.R"))
+
+if(type=="multivariate"){
+   #Compute SNPs p.valus and q.values using the method of Caplancq 2021
+  #Append locus information
+  results<-rdadapt(RDAfull, K)
+  
+  results$locus=colnames(genotypes)
+  write.table(results,paste0(outpath,"RDA_fullmodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,"_locus_pvalues.txt"),quote=F,row.names=F)
+ 
+}else if(type=="univariate"){
+ #In the case of univariate RDA, use the 1D function
+  results<-compute_pvalue_1dimension(RDAreduced)
+  
+  results$locus=colnames(genotypes)
+  write.table(results,paste0(outpath,"RDA_univariatemodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,"_locus_pvalues.txt"),quote=F,row.names=F)
+ 
+}else{
+ print("Type of model mispecified")
+}
+```
+
+########## TO REMOVE AT THE END 
+
+
+#Same thing but with a K=10 cross-validation approach 
+```{r}
+# #Firstshuffle the data
+# random_ID=mortality_individuals$wgsID_short[shuffle(mortality_individuals$wgsID_short)]
+# 
+# for(K in 4:10){
+#   #Remove 20 individuals from the dataset 
+#   test_set=random_ID[(1+21*(K-1)):(21*K)]
+#   if(K==10){
+#     test_set=c(test_set,random_ID[length(randomID)])
+#   }
+#   
+#   # b=read.table(paste0(outpath,"RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,"_sample_list_boot",K,"_10fold.txt"),header=T)
+#   # test_set=b$wgsID_short
+#   
+#   genotypes_kfold=genotypes[!wgsID_short %in% test_set,,drop=F]
+#   env_kfold=env[!env$wgsID_short %in% test_set,,drop=F]
+#   
+#   #Save the list of individuals that were hold out
+#   write.table(data.frame(wgsID_short=test_set),paste0(outpath,"RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,"_sample_list_boot",K,"_10fold.txt"),quote=F,row.names=F)
+#   
+#   
+#   env_kfold[,vars]=scale(env_kfold[,vars],center=TRUE,scale=TRUE)
+#   
+#   pred=env_kfold
+#   rownames(pred)=pred$wgsID_short
+#   pred=pred[genotypes_kfold$wgsID_short,]
+#   rownames(genotypes_kfold)=genotypes_kfold$wgsID_short
+#   
+#   if(sum(rownames(pred)!=rownames(genotypes_kfold))>0){
+#     print("Non match between genotypes and env, check your data")
+#   }
+# 
+#   genotypes_matrix=genotypes_kfold %>% dplyr::select(-c("FID","IID","PAT","MAT","SEX","PHENOTYPE","wgsID_short"))
+#   genotypes_matrix=data.matrix(genotypes_matrix)
+#   
+#   #Do the RDA and p-value computation with these individuals removed
+#   if(type=="RDA"){
+#  formula_final=as.formula(paste("genotypes_matrix",paste(vars,collapse="+"),sep="~"))
+#  RDAfinal=vegan::rda(formula_final,pred)
+# }else if(type=="pRDA"){
+#  formula_final=as.formula(paste(paste("genotypes_matrix",paste(vars,collapse="+"),sep="~"),"+Condition(PC1+PC2+PC3)"))
+#  RDAfinal=vegan::rda(formula_final,pred)
+# }else{
+#  print("Type of model mispecified")
+# }
+#   #Save final model as rds
+#   # saveRDS(RDAfinal,paste0(outpath,"RDA_finalmodel_Group",Group,"_GQ",GQ,"_relat",r,"_",type,"_survey_mortality_excluded_boot",K,"_10fold.rds"))
+#   
+#   #Compute the p.value
+#   source(paste0(outpath,"rdadapt.R"))
+#   rdadapt<-rdadapt(RDAfinal, 2)
+# 
+#   rdadapt$locus=colnames(genotypes_matrix)
+#   write.table(rdadapt,paste0(outpath,"RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,"_survey_mortality_excluded_boot",K,".txt"),quote=F,row.names=F)
+#   
+# }
+```
+
+#Attempt to define a set of "core SNPs" by repeating the GEA with each individual reef removed one by one
+#The core SNPs retained in the analysis are those exhibiting associations with thermal environments across multiple models
+```{r}
+# #Firstshuffle the data
+# list_sites=unique(env$locationID)
+# list_sites=list_sites[4:12]
+# 
+# for(s in list_sites){
+#   leave_out_individuals=env$wgsID_short[env$locationID==s]
+#   
+#   genotypes_kfold=genotypes[!wgsID_short %in% leave_out_individuals,,drop=F]
+#   env_kfold=env[!env$wgsID_short %in% leave_out_individuals,,drop=F]
+#   
+#   vars=c("MMM_5km")
+#   env_kfold=env_kfold[,colnames(env[,c("locationID", "wgsID_short",vars)])]
+# 
+#   env_kfold[,vars]=as.data.frame(scale(env_kfold[,vars],center=TRUE,scale=TRUE))
+#   
+#   pred=env_kfold
+#   rownames(pred)=pred$wgsID_short
+#   pred=pred[genotypes_kfold$wgsID_short,]
+#   rownames(genotypes_kfold)=genotypes_kfold$wgsID_short
+#   
+#   if(sum(rownames(pred)!=rownames(genotypes_kfold))>0){
+#     print("Non match between genotypes and env, check your data")
+#   }
+# 
+#   genotypes_matrix=genotypes_kfold %>% dplyr::select(-c("FID","IID","PAT","MAT","SEX","PHENOTYPE","wgsID_short"))
+#   genotypes_matrix=data.matrix(genotypes_matrix)
+#   
+#   #Do the RDA and p-value computation with these individuals removed
+#   if(type=="RDA"){
+#  formula_final=as.formula(paste("genotypes_matrix",paste(vars,collapse="+"),sep="~"))
+#  RDAfinal=vegan::rda(formula_final,pred)
+# }else if(type=="pRDA"){
+#  formula_final=as.formula(paste(paste("genotypes_matrix",paste(vars,collapse="+"),sep="~"),"+Condition(PC1+PC2+PC3)"))
+#  RDAfinal=vegan::rda(formula_final,pred)
+# }else{
+#  print("Type of model mispecified")
+# }
+#   #Save final model as rds
+#   # saveRDS(RDAfinal,paste0(outpath,"RDA_finalmodel_Group",Group,"_GQ",GQ,"_relat",r,"_",type,"_survey_mortality_excluded_boot",K,"_10fold.rds"))
+#   
+#   #Compute the p.value
+#   library(robust)
+#   library(qvalue)
+#   source(paste0(outpath,"rdadapt.R"))
+#   # rdadapt<-rdadapt(RDAfinal, 1)
+#   # rdadapt$locus=colnames(genotypes_matrix)
+#   
+#   rdadapt=compute_pvalue_1dimension(RDAfinal)
+#   
+#   
+#   write.table(rdadapt,paste0(outpath,"RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,"MMMonly_leave_one_out_",gsub(" ", "", s),".txt"),quote=F,row.names=F)
+#   
+# }
+```
+
+
+#Perform the RDA based only on MMM (to test for repeated signals)
+```{r}
+# vars="MMM_5km"
+# if(type=="RDA"){
+#   formula_final=as.formula(paste("genotypes_matrix",paste(vars,collapse="+"),sep="~"))
+#   RDAfinal=vegan::rda(formula_final,pred)
+# }else if(type=="pRDA"){
+#   formula_final=as.formula(paste(paste("genotypes_matrix",paste(vars,collapse="+"),sep="~"),"+Condition(PC1+PC2+PC3)"))
+#   RDAfinal=vegan::rda(formula_final,pred)
+# }else{
+#   print("Type of model mispecified")
+# }
+# 
+# #Save final model as rds
+# saveRDS(RDAfinal,paste0(outpath,"RDA_finalmodel_Group",Group,"_GQ",GQ,"_relat",r,"_",type,"_MMMonly.rds"))
+# 
+# RDAfinal=readRDS(paste0(outpath,"RDA_finalmodel_Group",Group,"_GQ",GQ,"_relat",r,"_",type,"_MMMonly.rds"))
+# 
+# #Save final model summary
+# out=capture.output(summary(RDAfinal))
+# cat(out,file=paste0(outpath,"RDA_model_summary_finalmodel_Group",Group,"_GQ",GQ,"_relat",r,"_",type,"_MMMonly.txt"),sep="\n",quote=F,row.names=F)
+```
+
+#Compute p-values and save 
+```{r}
+# # library(robust)
+# # library(qvalue)
+# # source(paste0(outpath,"rdadapt.R"))
+# # 
+# # #Generate qvalues for outliers SNPs using the number of axes selected above
+# # #Append locus information
+# compute_pvalue_1dimension=function(RDAfinal){
+#   K=1
+#   #The radapt function is no longer valid since we are working only in 1 dimension
+#   zscores<-RDAfinal$CCA$v[,1:as.numeric(K)]
+#   resscale <- scale(zscores)
+#   
+#   z <- resscale[, 1]
+#   z2 <- z^2
+#   
+#   #Variance inflation factor (lambda)
+#   lambda <- median(z2, na.rm = TRUE) / qchisq(0.5, df = 1)
+#   
+#   #Adjusted p-values
+#   reschi2test <- pchisq(z2 / lambda, df = 1, lower.tail = FALSE)
+#   
+#   #Q-values
+#   qval <- qvalue(reschi2test)
+#   q.values_rdadapt <- qval$qvalues
+#   
+#   rdadapt=data.frame(p.values=reschi2test, q.values=q.values_rdadapt)
+#   
+#   rdadapt$locus=colnames(genotypes_matrix)
+#   
+#   return(rdadapt)
+# }
+#   
+# 
+# 
+# write.table(rdadapt,paste0(outpath,"RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,"_MMMonly.txt"),quote=F,row.names=F)
+```

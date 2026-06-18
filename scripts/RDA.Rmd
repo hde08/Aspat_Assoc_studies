@@ -1,0 +1,342 @@
+---
+title: "RDA"
+author: "Hugo DENIS"
+date: "2025-03-10"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Rscript to find loci under natural selection in the hard coral Acropora spathulata
+
+```{r}
+library(vegan)
+library(dplyr)
+library(data.table)
+library(ggplot2)
+#library(parallel)
+#library(foreach)
+#library(doParallel)
+library(tidyr)
+# library(sp,lib.loc="/home/hdenis/R/x86_64-pc-linux-gnu-library/4.3")
+# library(adegenet)
+# library(dartR)
+```
+
+#Load data 
+```{r}
+path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/Imputed_files/"
+outpath="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_outputs/RDA/"
+figpath="/home/hdenis/Coral-Genomics/Figures/Assoc_studies/RDA/"
+
+Group="3"
+GQ="20"
+r="0.2"
+
+#Genotypes
+genotypes=data.table::fread(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ",GQ,"_0mis_imputed_maf0.05_maxgeno95_Group",Group,"_relat",r,".raw"))
+
+#Create subset cor code troubleshooting
+genotypes=genotypes[,1:1000]
+
+#Edit genotypes names
+genotypes$wgsID_short=sub(".*Aspat-","",genotypes$IID)
+genotypes$wgsID_short=sub("_.*","",genotypes$wgsID_short)
+rownames(genotypes)=genotypes$wgsID_short
+
+
+#Load Environmental data
+env=read.csv(paste0(path,"all_env_metrics_aspat_sites.csv"))
+env=env[,c("Site.name","SST_AR","MMM_5km","DHW_avg_5km","SSTmean_change")]
+              
+#Load individuals metadata
+#Match site data to individual colonies to create table of environmental predictors 
+metadata=read.table(paste0(path,"Colony_metadata_Aspat_GBR_NC.txt"),header=T,sep="\t")
+              
+#Restrict to a small subset of thermal variables of interest
+env_indiv=metadata %>% dplyr::select(c(wgsID_short,locationID,Lon,Lat)) %>% merge(env,by.x="locationID",by.y="Site.name")
+rownames(env_indiv)=env_indiv$wgsID_short
+env_indiv_group=env_indiv[genotypes$wgsID_short,]
+ 
+write.table(env_indiv_group,paste0(path,"Group",Group,"_env_metrics.txt"),row.names = T,quote=F,sep="\t",col.names=T)
+
+env=read.table(paste0(path,"Group",Group,"_env_metrics.txt"),header=T,sep="\t")
+```
+
+#Correlation between environmental predictors at distinct reefs
+```{r}
+env_site=env %>% distinct(locationID,.keep_all = T)
+
+cor=cor(env_site[,c("MMM_5km","DHW_avg_5km","SST_AR","SSTmean_change")],method="pearson")
+
+library(corrplot)
+png(height=465, width=465, file=paste0(figpath,"Env_predictors_pearson_correlation_Group",Group,".png"),res=300,units='mm')
+corrplot::corrplot(cor, order = 'hclust', col = COL2('RdYlBu', 10),cl.pos = 'b',tl.cex=2,cl.cex = 2,tl.col='black',addCoef.col = "black",number.cex=2)
+dev.off()
+
+#Check correlations with a larger number of predictors 
+env_site_all=env_indiv_group %>% distinct(locationID,.keep_all = T)
+
+cor=cor(env_site_all[,c("MMM_5km","DHW_avg_5km","SST_AR","SSTmean_change","DHW_freq_sup8","SST_sd","N_DHW_sup4_5km","DHW_max_5km","Year_DHW_sup4_median","mean_90th_percentile","DHW_freq_sup4_5km")],method="pearson")
+
+library(corrplot)
+png(height=465, width=465, file=paste0(figpath,"Env_predictors_pearson_correlation_Group",Group,"all_thermal.png"),res=300,units='mm')
+corrplot::corrplot(cor, order = 'hclust', col = COL2('RdYlBu', 10),cl.pos = 'b',tl.cex=2,cl.cex = 2,tl.col='black',addCoef.col = "black",number.cex=2)
+dev.off()
+```
+
+#Plot number of individuals per reef (used to filter some reefs with low number of individuals)
+```{r}
+nindiv_site=metadata %>% subset(wgsID_short %in% genotypes$wgsID_short) %>% group_by(locationID) %>% dplyr::summarize(N=n_distinct(wgsID_short)) %>% ggplot(aes(x=locationID,y=N)) + geom_col() + theme_classic() + theme(axis.text.x = element_text(size=20,color="black"),axis.text.y = element_text(size=20,color="black"),axis.title.y = element_text(size=30,color="black"),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm"),color="black"),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm")) + theme(strip.background = element_blank(),strip.text = element_text(size=30),plot.margin=unit(c(0.5,0.5,0.5,1),"cm"),strip.placement="outside",panel.spacing = unit(0.3,"cm"),panel.spacing.y = unit(1,"cm")) + labs(x="Reef",y="Colonies count #")
+
+ggsave(nindiv_site,filename=paste0(figpath,"Ncolony_per_site_Group",Group,"_relat",r,".png"),width=25,height=12,dpi=320)
+```
+
+
+#Plot distribution of retained environmental predictors across individuals 
+```{r}
+env_distrib=env[,c("MMM_5km","DHW_avg_5km","SST_AR","SSTmean_change")] %>% gather(MMM_5km:SSTmean_change,key="Var",value="Value") %>% ggplot() + geom_histogram(aes(x=Value)) + theme_classic() + facet_wrap(~Var,scales="free_x") + theme(axis.text.x = element_text(size=20,color="black"),axis.text.y = element_text(size=20,color="black"),axis.title.y = element_text(size=30,color="black"),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm"),color="black"),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm")) + theme(strip.background = element_blank(),strip.text = element_text(size=30),plot.margin=unit(c(0.5,0.5,0.5,1),"cm"),strip.placement="outside",panel.spacing = unit(0.3,"cm"),panel.spacing.y = unit(1,"cm")) + labs(x="Value",y="Colonies count #")
+ 
+ggsave(env_distrib,filename=paste0(figpath,"Env_predictors_distribution_Group",Group,".png"),width=25,height=12,dpi=320)
+
+site_order=unique(env$locationID[order(as.numeric(env$Lat))])
+env$locationID=factor(env$locationID,levels=site_order)
+#Make plot of sites value average for each predictor and order them by lat 
+env_sites=env[,c("MMM_5km","DHW_avg_5km","SST_AR","SSTmean_change","locationID")] %>% gather(MMM_5km:SSTmean_change,key="Var",value="Value") %>% group_by(locationID,Var) %>% dplyr::summarize(meanVal=mean(Value)) %>% ggplot()  + geom_line(aes(x=locationID,y=meanVal,group=1),size=1,linetype="dashed") + geom_point(aes(x=locationID,y=meanVal,group=1),size=7) + theme_classic() + facet_wrap(~Var,scales="free") + theme(axis.text.x = element_text(size=20,color="black",angle=45,vjust=1,hjust=1),axis.text.y = element_text(size=20,color="black"),axis.title.y = element_text(size=30,color="black"),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm"),color="black"),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm")) + theme(strip.background = element_blank(),strip.text = element_text(size=30),plot.margin=unit(c(0.5,0.5,0.5,1),"cm"),strip.placement="outside",panel.spacing = unit(0.3,"cm"),panel.spacing.y = unit(1,"cm")) + labs(x="Reef",y="Average Thermal predictor Value")
+ 
+ggsave(env_sites,filename=paste0(figpath,"Average_Env_predictors_byReef_Group",Group,".png"),width=25,height=12,dpi=320)
+
+```
+
+
+#Standardize environmental predictors (Other than Lon/Lat)
+```{r}
+env[,c("SST_AR","MMM_5km","DHW_avg_5km","SSTmean_change")]=scale(env[,c("SST_AR","MMM_5km","DHW_avg_5km","SSTmean_change")],center=TRUE,scale=TRUE)
+
+#Recover scaling coefficients
+scale_env=attr(env,'scaled:scale')
+center_env=attr(env,'scaled:center')
+```
+
+#1. Perform PCA to control for neutral population structure
+#As we are performing this analysis within each genomic cluster we don't expect to see a lot of structure here 
+
+#Based on the screeplots, the number of PCs that are reasonable to keep as aproxies of neutral population structure are:
+#Group1 :
+
+```{r}
+# vcf_file <- paste0(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ",GQ,"_0mis_imputed_maf0.05_maxgeno95_Group",Group,"_LD0.2.vcf.gz"))
+# 
+# #Load vcf file as genlight object 
+# group_genlight=gl.read.vcf(vcf_file,verbose=NULL)
+# 
+# Nsites=length(group_genlight$loc.names)
+Nsites=NA
+# #Compute covariance matrix
+# cov=glPca(group_genlight,parallel=T)
+# 
+# saveRDS(cov,paste0(outpath,"aspat_clean_all_chr_SNP_filtered_2_GQ",GQ,"_0mis_imputed_maf0.05_maxgeno95_Group",Group,"_LD0.2.cov.rds"))
+
+cov=readRDS(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ","20","_0mis_imputed_maf0.05_maxgeno95_Group",Group,"_relat",r,"_LD0.2.cov.rds"))
+  
+#Plot PCA results 
+
+#Save screeplot
+#eigenvalues=cov$eig
+#var_explained=eigenvalues/sum(eigenvalues)
+#cum_var_explained=cumsum(var_explained)
+#pve_all=data.frame(N=1:10,CumVar=cum_var_explained[1:10])
+#
+#perc_expl_plot=pve_all %>% ggplot(aes(y=CumVar,x=factor(N),group=1))+ geom_bar(stat="identity",colour="#092347",fill="#092347")  + theme_classic() + guides(fill=F,colour=F) + theme(axis.text.x = element_text(size=20,colour="black"),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm")) + theme(strip.background = element_blank(),strip.text = element_text(size=15,face="italic"),plot.margin=unit(c(0.5,0.5,0.5,1),"cm"),strip.placement="outside",panel.spacing = unit(0.3,"cm"),panel.spacing.y = unit(1,"cm")) + labs(x="Principal Component",y="Cumulative % variance explained") + scale_y_continuous(expand=c(0,0))
+#
+#ggsave(perc_expl_plot,filename=paste0(figpath,"PCA/PCimportance_aspat_clean_all_chr_SNP_filtered_2_GQ",GQ,"_0mis_imputed_maf0.05_maxgeno95_Group",Group,"_LD0.2.png"),width=14,height=12,dpi=320)
+
+#Save PCA plot 
+cov.scores=as.data.frame(cov$scores)
+cov.scores$ID=rownames(cov.scores)
+cov.scores$wgsID_short=sub("_.*","",sub(".*Aspat-","",cov.scores$ID))
+  
+
+#Add cluster information
+#cov.scores=cov.scores %>% merge(metadata,by="wgsID_short")
+  
+  
+#  typecolors<-c("#016765","#079CEF","#FFCC33","#CC791E")
+#  names(typecolors)<-c("NC","CB","South GBR","Central/North GBR")
+#  
+#for(i in 1:3){
+#  perc1=round(100*cov$eig[i]/sum(cov$eig),2)
+#  perc2=round(100*cov$eig[i+1]/sum(cov$eig),2)
+#    
+#  PC1=paste0("PC",as.character(i))
+#  PC2=paste0("PC",as.character(i+1))
+#    
+#  pca = ggplot(data = cov.scores, aes_string(x=PC1, y=PC2, fill = "Geographic_cluster",color="Geographic_cluster")) + geom_point(size=5.5,alpha=0.8,pch=21) + geom_text(aes_string(x=PC1,y=PC2,label="wgsID_short")) + theme_classic() + theme(axis.text.x = element_text(size=30,colour='black'),axis.text.y = element_text(size=30,colour='black'),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30),legend.text=element_text(size=22),legend.title=element_text(size=25),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(15,"mm"),legend.key.height=unit(20,"mm"),legend.position="right",legend.text.align = 0,legend.background = element_rect(fill="transparent")) + labs(x=paste0(PC1," (",as.character(perc1),"%)"),y=paste0(PC2," (",as.character(perc2),"%)"),title=paste0("Nsites: ",as.character(Nsites))) + scale_fill_manual(values=typecolors)  + scale_colour_manual(values=typecolors) + guides(fill=guide_legend(override.aes=list(size=14),title="Geographic Cluster"),color="none") + stat_ellipse(level=0.95,linetype="dashed",linewidth=1)
+#    
+#  ggsave(pca ,filename=paste0(figpath,paste0("PCA/aspat_clean_all_chr_SNP_filtered_2_GQ",GQ,"_0mis_imputed_maf0.05_maxgeno95_Group",Group,"_LD0.2",PC1,"_",PC2,".png")),height=12,width=18,dpi=500)
+#}
+#  
+##Save PC components
+#write.table(cov.scores[,c("wgsID_short","PC1","PC2","PC3","PC4","PC5","PC6","PC7","PC8","PC9","PC10")],paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ",GQ,"_0mis_imputed_maf0.05_maxgeno95_Group",Group,"_LD0.2_PCaxes.txt"),col.names=T,quote=F,row.names=F)
+```
+
+#Compute Haversine distance between colonies and dbMems
+
+#Group1, 2 dbMems explain >95% of the spatial variance 
+```{r}
+# library(geosphere)
+# 
+# n <- nrow(env)
+# hav_matrix <- matrix(0, nrow = n, ncol = n)
+# rownames(hav_matrix) <- rownames(env)
+# colnames(hav_matrix) <- rownames(env)
+# 
+# # Fill the matrix with Haversine distances
+# for(i in 1:n){
+#   for(j in 1:n){
+#     if(i != j){
+#       d <- distHaversine(env[i, c("Lon", "Lat")], env[j, c("Lon", "Lat")])
+#       hav_matrix[i, j] <- d / 1000  # convert meters to kilometers
+#     }
+#   }
+# }
+# 
+# # Convert to distance matrix object
+# hav_dist <- as.dist(hav_matrix)
+# 
+# #Save distance object 
+# saveRDS(hav_dist,paste0(outpath,"Haversine_distance_matrix_Group",Group,".rds"))
+# 
+# #Run dbmem
+# dbmem_vars <- adespatial::dbmem(hav_dist)
+# dbmem_vars$wgsID_short=rownames(dbmem_vars)
+# 
+# #Save dbMems values ( 4 eigenvectors are found)
+# saveRDS(dbmem_vars,paste0(outpath,"dbMems_Group",Group,".rds"))
+# 
+# # Eigenvalues
+# eigenvalues <- attributes(dbmem_vars)$values
+# 
+# # Proportion of variance explained
+# var_explained <- eigenvalues / sum(eigenvalues)
+# 
+# # Cumulative variance explained
+# cumulative_var_explained <- cumsum(var_explained)
+
+#dbmem_vars=readRDS(paste0(outpath,"dbMems_Group",Group,".rds"))
+```
+
+
+
+#Build RDA model 
+```{r}
+pred=env %>% merge(cov.scores[,c("wgsID_short","PC1","PC2","PC3")],by="wgsID_short")
+#pred=env %>% merge(cov.scores[,c("wgsID_short","PC1","PC2","PC3")],by="wgsID_short") %>% merge(dbmem_vars,by="wgsID_short")
+rownames(pred)=pred$wgsID_short
+pred=pred[genotypes$wgsID_short,]
+
+genotypes_matrix=genotypes %>% dplyr::select(-c("FID","IID","PAT","MAT","SEX","PHENOTYPE","wgsID_short"))
+genotypes_matrix=data.matrix(genotypes_matrix)
+
+if(sum(rownames(pred)!=rownames(genotypes_matrix))>0){
+  print("Non match between genotypes and env, check your data")
+}
+
+
+#Null model
+#RDA0=vegan::rda(genotypes_matrix~1,pred)
+##
+##Full model
+RDAfull=vegan::rda(genotypes_matrix~MMM_5km+DHW_avg_5km+SSTmean_change,pred)
+sum=summary(RDAfull)
+out=capture.output(summary(RDAfull))
+saveRDS(sum,paste0(outpath,"RDA_model_summary_fullmodel_Group",Group,"_GQ",GQ,".rds"))
+cat(out,file=paste0(outpath,"RDA_model_summary_fullmodel_Group",Group,"_GQ",GQ,".txt"),sep="\n",quote=F,row.names=F)
+
+#Test model significance (parallelized across 10 cores)
+#signif=vegan::anova.cca(RDAfull,permutations=1000,parallel=5)
+#write.table(data.frame(signif),paste0(outpath,"RDA_anova_fullmodel_Group",Group,"_GQ",GQ,".txt"),quote=F,row.names=F)
+
+#Compare to the significance of a model based on dbMems
+
+#RDAfull=vegan::rda(genotypes_matrix~MEM1+MEM2,pred)
+#sum=summary(RDAfull)
+#out=capture.output(summary(RDAfull))
+#saveRDS(sum,paste0(outpath,"RDA_model_summary_MEMmodel_Group",Group,"_GQ",GQ,".rds"))
+#cat(out,file=paste0(outpath,"RDA_model_summary_MEMmodel_Group",Group,"_GQ",GQ,".txt"),sep="\n",quote=F,row.names=F)
+#
+##Test model significance (parallelized across 10 cores)
+#signif=vegan::anova.cca(RDAfull,permutations=1000,parallel=5)
+#write.table(data.frame(signif),paste0(outpath,"RDA_anova_MEMmodel_Group",Group,"_GQ",GQ,".txt"),quote=F,row.names=F)
+
+```
+
+#Perform stepwise forward variable selection 
+#Not suitable here since 
+```{r}
+#RDAfull=vegan::rda(genotypes_matrix~MMM_5km+DHW_avg_5km+SSTmean_change,pred)
+#
+#RDA.sel <- ordiR2step(rda(genotypes_matrix~1,data=pred), # lower model limit (simple!)
+#              scope = formula(RDAfull), # upper model limit (the "full" model)
+#              direction = "forward",
+#              R2scope = TRUE, # can't surpass the "full" model's R2
+#              R2permutations = 1000,
+#              trace = FALSE) # change to TRUE to see the selection process!
+#saveRDS(RDA.sel,paste0(outpath,"RDA_variable_selection_Group",Group,"_GQ",GQ,".rds"))
+#write.table(data.frame(RDA.sel$anova),paste0(outpath,"RDA_selectVariables_Group",Group,"_GQ",GQ,".txt"),quote=F,row.names=F)
+```
+
+#Build final model using significant environmental variables
+#Model1 : No neutral structure correction
+#Model2 : Neutral structure correction
+```{r}
+RDAfull1=vegan::rda(genotypes_matrix~SST_AR+MMM_5km+DHW_avg_5km+SSTmean_change,pred)
+out=capture.output(summary(RDAfull1))
+saveRDS(RDAfull1,paste0(outpath,"RDA_reducedmodel_nocorrec_Group",Group,"_GQ",GQ,".rds"))
+cat(out,file=paste0(outpath,"RDA_model_summary_reducedmodel_nocorrec_Group",Group,"_GQ",GQ,".txt"),sep="\n",quote=F,row.names=F)
+  
+# RDAfull1=readRDS(paste0(outpath,"RDA_reducedmodel_nocorrec_Group",Group,"_GQ",GQ,".rds"))
+  
+RDAfull2=vegan::rda(genotypes_matrix~SST_AR+MMM_5km+DHW_avg_5km+SSTmean_change+Condition(PC1+PC2+PC3),pred)
+out=capture.output(summary(RDAfull2))
+saveRDS(RDAfull2,paste0(outpath,"RDA_reducedmodel_structcorrec_Group",Group,"_GQ",GQ,".rds"))
+cat(out,file=paste0(outpath,"RDA_model_summary_reducedmodel_structcorrec_Group",Group,"_GQ",GQ,".txt"),sep="\n",quote=F,row.names=F)
+  
+# RDAfull2=readRDS(paste0(outpath,"RDA_reducedmodel_structcorrec_Group",Group,"_GQ",GQ,".rds"))
+  
+#Plot screeplot to select number of RDA axes to include in the genome scan
+png(height=465, width=465, file=paste0(figpath,"Screeplot_RDA_axes_reducedmodel_nocorrec_Group",Group,"_GQ",GQ,".png"),res=300,units='mm')
+screeplot(RDAfull1, main="Eigenvalues of constrained axes")
+dev.off()
+  
+png(height=465, width=465, file=paste0(figpath,"Screeplot_RDA_axes_reducedmodel_structcorrec_Group",Group,"_GQ",GQ,".png"),res=300,units='mm')
+screeplot(RDAfull2, main="Eigenvalues of constrained axes")
+dev.off()
+```
+
+#Identify loci under selection (using individual genotypes as response variables)
+#We use the radadapt function from Caplancq et al. 2018
+
+#Essentially what it does is it looks at the loading of SNPs on RDA constrained axes, an select outlier SNPs, those loading at the tails of the distribution
+```{r}
+library(robust)
+library(qvalue)
+source(paste0(outpath,"rdadapt.R"))
+# 
+# #Generate qvalues for outliers SNPs using the number of axes selected above
+#Append locus information 
+rdadapt_1<-rdadapt(RDAfull1, 2)
+ 
+rdadapt_1$locus=colnames(genotypes_matrix)
+write.table(rdadapt_1,paste0(outpath,"RDA_reducedmodel_adaptvalues_nocorrec_Group",Group,"_GQ",GQ,".txt"),quote=F,row.names=F)
+# 
+rdadapt_2<-rdadapt(RDAfull2, 2)
+rdadapt_2$locus=colnames(genotypes_matrix)
+write.table(rdadapt_2,paste0(outpath,"RDA_reducedmodel_adaptvalues_structcorrec_Group",Group,"_GQ",GQ,".txt"),quote=F,row.names=F)
+```
+
+#Visualize distribution of adaptive loci in RDA space -> see script genome_scans 
+
+

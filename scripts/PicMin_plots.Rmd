@@ -1,0 +1,84 @@
+---
+title: "GWAS plots"
+author: "Hugo DENIS"
+date: "2025-03-12"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(qvalue)
+library(vegan)
+library(cowplot)
+library(data.table)
+library(ggpubr)
+library(ggpmisc)
+```
+
+#Script to plot the results of repeated signals of heat adaptation using PicMin 
+
+#Load the data (p-values for each logi, genomic cluster and model)
+```{r}
+path="C:/Users/Hugo/Documents/Data/3rd_manuscript_data/"
+figpath="C:/Users/Hugo/Documents/Figures/3rd_manuscript_figures/"
+
+#Load metadata 
+metadata=read.table(paste0(path,"Colony_metadata_Aspat_GBR_NC.txt"),header=T,sep="\t")
+
+
+
+bed=read.table(paste0(path,"Reference_genome/Amil_scaffolds_final_v3_windows_10000bp.bed"),col.names=c("chr","start","end","windows_name"))
+chr_size=bed  %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>% arrange(chr_num) %>% group_by(chr_num) %>% summarise(size=max(end)-min(start)) %>% mutate(cumsize=cumsum(size)) %>% mutate(mid_point=round(cumsize-size/2))
+chr_size$cumsize_prev=c(0,chr_size$cumsize[1:13])
+```
+
+#1. Plot PicMin results on RDA based genome scans 
+
+#Number of regions under repeated adaptation depending on window size
+```{r}
+Group="Group134"
+r="0.2"
+GQ="15"
+nlineages=3
+
+WINDOW_SIZES=c(5000,10000,20000,30000,40000,50000)
+
+q_LIST=c(0.01,0.05,0.1)
+PicMin_df=data.frame()
+for(size in WINDOW_SIZES){
+  pic=read.table(paste0(path,"PicMin_results/RDA/",Group,"_results_",nlineages,"lineages_relat",r,"_GQ",GQ,"_window_",size,"bp.txt"),header=T)
+  for(q in q_LIST){
+    #Find windows whose p.values are below a given threshold after FDR correction
+    N_repeated2=sum(pic$q<q & pic$n_est>=2)
+    N_repeated3=sum(pic$q<q & pic$n_est==3)
+    
+    PicMin_df=rbind(PicMin_df,data.frame(Window_size=size,GQ=GQ,q=q,Ntaxa=c(2,3),Nrepeated_windows=c(N_repeated2,N_repeated3)))
+  }
+}
+
+repeated_colors=c("#f2b375","#6fc3bf")
+names(repeated_colors)=c("2","3")
+
+PicMin_df$q=paste0("PicMin q.value <",PicMin_df$q)
+PicMin_df$Ntaxa=as.factor(PicMin_df$Ntaxa)
+
+PicMin_plot=PicMin_df %>%  ggplot(aes(y=Nrepeated_windows,x=Window_size,color=Ntaxa))+
+  geom_line(size=1.5,linetype="dashed")+
+  geom_point(alpha = 0.8, size = 6)  + theme_linedraw() +  # Scatter plot
+  scale_color_manual(values = repeated_colors,name="N populations where \nthe window contains\ncandidates loci of\nlocal adaptation")+ theme(title=element_text(size=30,colour="black"),axis.text.x = element_text(size=30,colour="black",angle=45,vjust=1,hjust=1),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm")) + labs(x="Window size",y ="Number of windows") +theme(legend.position="right",plot.background = element_rect(fill="white",color="transparent")) + facet_wrap(~q,ncol=3)+ 
+       theme(strip.text.x = element_text(size = 20,color="black"),strip.text.y = element_text(size = 20),strip.background = element_rect(fill = "white", color = NA)) 
+
+ggsave(PicMin_plot,filename=paste0(figpath,"PicMin_RDA_WZA_Nrepeated_windows_bysize.png"),width=16,height=10,dpi=320)
+```
+
+
+```{r}
+
+```
+
+

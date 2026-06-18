@@ -1,0 +1,56 @@
+---
+title: "Popgen_Assoc_studies"
+author: "Hugo DENIS"
+date: "2025-02-18"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# R script to compute some genomic statistics / plot results from population genomics tests used to correct for confounding factors in association studies
+
+```{r}
+library(ggplot2)
+library(stringr)
+library(data.table)
+library(adegenet)
+library(dartR)
+```
+
+```{r}
+path="/home/hdenis/Github/Aspat_Assoc_studies/results/cov_matrices/"
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/pop_structure/"
+
+metadata=openxlsx::read.xlsx("/home/hdenis/Github/Aspat_Assoc_studies/data/RECOVER_RRAP_Aspat_GEOME.xlsx",sheet = "Samples")
+```
+
+#2. Repeat PCA analyses within each population
+#Get PC axes to include as covariates
+#Verify no samples have been mis-assigned
+```{r}
+Group="1"
+cov=readRDS(paste0(path,"aspat_clean_all_chr_SNP_GQ20_20mis_maf0.05_LD0.2_Group",Group,".cov.rds"))
+
+#Plot PCA results 
+cov.scores=as.data.frame(cov$scores)
+cov.scores$ID=rownames(cov.scores)
+
+#Add locality information
+cov.scores=cov.scores %>% merge(metadata %>% dplyr::select(materialSampleID,locationID),by.x="ID",by.y="materialSampleID")
+  
+for(i in 1:2){
+  perc1=round(100*cov$eig[i]/sum(cov$eig),2)
+  perc2=round(100*cov$eig[i+1]/sum(cov$eig),2)
+  
+  PC1=paste0("PC",as.character(i))
+  PC2=paste0("PC",as.character(i+1))
+  
+  pca = ggplot(data = cov.scores, aes_string(x=PC1, y=PC2,fill="locationID",color="locationID")) + geom_point(size=5.5,alpha=0.8,pch=21) + theme_classic() + theme(axis.text.x = element_text(size=30,colour='black'),axis.text.y = element_text(size=30,colour='black'),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30),legend.text=element_text(size=22),legend.title=element_text(size=25),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(15,"mm"),legend.key.height=unit(20,"mm"),legend.position="none",legend.text.align = 0,legend.background = element_rect(fill="transparent")) + labs(x=paste0(PC1," (",as.character(perc1),"%)"),y=paste0(PC2," (",as.character(perc2),"%)"))
+  
+  ggsave(pca ,filename=paste0(figpath,paste0("PCA_PC",i,i+1,"_Group",Group,"_GQ20_20mis_maf0.05_LD0.2_relat0.2.png")),height=12,width=14,dpi=500)
+  
+}
+```
+

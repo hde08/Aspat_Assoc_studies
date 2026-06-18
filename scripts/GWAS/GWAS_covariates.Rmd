@@ -1,0 +1,1072 @@
+---
+title: "GWAS_covariates"
+author: "Hugo DENIS"
+date: "2025-05-13"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Scripts to select variables that should be included in GWAS for acute stress heat tolerance and in-situ responses 
+
+#Install packages
+```{r}
+library(ggplot2)
+library(dplyr)
+library(ggpmisc)
+library(ggpubr)
+library(cowplot)
+library(dagitty)
+library(openxlsx)
+library(ggdag)
+library(tidyr)
+```
+
+#Load the phenotypic data
+```{r}
+path="/home/hdenis/Github/Aspat_Assoc_studies/data/"
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/GWAS/"
+
+#Import colonies metadata
+metadata=read.xlsx(paste0(path,"RECOVER_ECT1_Aspat_GEOME.xlsx"),sheet = "Samples")
+
+trait="Chlorophyll"
+metric="ED25_raw"
+group="Group1"
+
+pheno=read.table(paste0(path,"Phenotypic_data/",trait,"_",metric,"_",group,".txt"),header=T)
+```
+
+#Load covariates data
+```{r}
+env_data=read.csv(paste0(path,"Env_data/","RECOVER_ECT1_Aspat_env_metrics.csv"),header=T)
+
+#Symbiont ITS2 assignation
+symb=read.table(paste0(path,"Symbiont_data/","D2s_50M_dist_matrix_ITS2_assignation.txt"),check.names=F,sep="\t",header=T)
+
+#Symbiont kmer D2S data 
+kmer_mat=as.matrix(read.table(paste0(path,"Symbiont_data/D2s_dist_matrix_aspat_clean.txt"),check.names = F))
+Nreads=read.table(paste0(path,"Symbiont_data/Mapped_symbiont_read_counts_fasta.txt"),header=T)
+
+```
+
+#1. Make DAGs with hypothesis of relationships between covariates, genotypes and phenotypes 
+```{r}
+#Full graph 
+
+graph=dagitty("dag{
+MMM->Phenotype
+DHWsampling->Phenotype
+Population_structure->Genotype
+Population_structure->Phenotype
+Genotype->Phenotype
+Genotype->GenotypexMMM
+MMM->GenotypexMMM
+GenotypexMMM->Phenotype
+Genotype->Symbionts
+MMM->Symbionts
+Symbionts->Phenotype
+Phenotype->Symbionts}")
+
+#Identify variables that need tobe accounted for in the GWAS model
+adjustmentSets(graph,exposure="Genotype",outcome="Phenotype")
+
+
+#Plot the DAG
+dag_plot=ggdag_adjustment_set(graph,
+                              exposure="Genotype",
+                              outcome = "Phenotype",
+                              text=F,
+                              text_col="black",
+                              text_size=6)+
+  geom_dag_text(color="black",size=6,vjust=-1)+
+  geom_dag_edges(arrow_directed =arrow(length=unit(0.4,"cm"),type="closed"))+
+  theme_dag()+
+  theme(plot.background = element_rect(fill="white"),
+        plot.margin = margin(l=50,r=60,t=20,b=20,unit="pt"),
+        legend.text=element_text(size=20,color="black"))+
+  coord_cartesian(clip="off")+
+  guides(color=guide_legend(title=""),shape="none")+
+  scale_color_manual(values=c(exposure="#7b9ed9",outcome="#424a53",adjusted="#ed6b5e",unadjusted="#feaf88"))
+
+ggsave(dag_plot,filename=paste0(figpath,"DAG_",trait,"_",metric,"_",group,".png"),width=15,height=10,dpi=320)
+
+#More simple DAG removing the Genotype x Env effects
+graph=dagitty("dag{
+MMM->Phenotype
+DHWsampling->Phenotype
+Population_structure->Genotype
+Population_structure->Phenotype
+Genotype->Phenotype
+Genotype->Symbionts
+MMM->Symbionts
+Symbionts->Phenotype
+Phenotype->Symbionts}")
+
+adjustmentSets(graph,exposure="Genotype",outcome="Phenotype")
+
+
+#Plot the DAG
+dag_plot=ggdag_adjustment_set(graph,
+                              exposure="Genotype",
+                              outcome = "Phenotype",
+                              text=F,
+                              text_col="black",
+                              text_size=6)+
+  geom_dag_text(color="black",size=6,vjust=-1)+
+  geom_dag_edges(arrow_directed =arrow(length=unit(0.4,"cm"),type="closed"))+
+  theme_dag()+
+  theme(plot.background = element_rect(fill="white"),
+        plot.margin = margin(l=50,r=60,t=20,b=20,unit="pt"),
+        legend.text=element_text(size=20,color="black"))+
+  coord_cartesian(clip="off")+
+  guides(color=guide_legend(title=""),shape="none")+
+  scale_color_manual(values=c(exposure="#7b9ed9",outcome="#424a53",adjusted="#ed6b5e",unadjusted="#feaf88"))
+
+ggsave(dag_plot,filename=paste0(figpath,"DAG_",trait,"_",metric,"_",group,"_noenvxgeno.png"),width=15,height=10,dpi=320)
+
+#Including the effect of MMM on Phenotypes through genotypes
+graph=dagitty("dag{
+MMM->Genotype->Phenotype
+DHWsampling->Phenotype
+Population_structure->Genotype
+Population_structure->Phenotype
+Genotype->Phenotype
+Genotype->Symbionts
+MMM->Symbionts
+Symbionts->Phenotype
+Phenotype->Symbionts}")
+
+adjustmentSets(graph,exposure="Genotype",outcome="Phenotype")
+
+
+#Plot the DAG
+dag_plot=ggdag_adjustment_set(graph,
+                              exposure="Genotype",
+                              outcome = "Phenotype",
+                              text=F,
+                              text_col="black",
+                              text_size=6)+
+  geom_dag_text(color="black",size=6,vjust=-1)+
+  geom_dag_edges(arrow_directed =arrow(length=unit(0.4,"cm"),type="closed"))+
+  theme_dag()+
+  theme(plot.background = element_rect(fill="white"),
+        plot.margin = margin(l=50,r=60,t=20,b=20,unit="pt"),
+        legend.text=element_text(size=20,color="black"))+
+  coord_cartesian(clip="off")+
+  guides(color=guide_legend(title=""),shape="none")+
+  scale_color_manual(values=c(exposure="#7b9ed9",outcome="#424a53",adjusted="#ed6b5e",unadjusted="#feaf88"))
+
+ggsave(dag_plot,filename=paste0(figpath,"DAG_",trait,"_",metric,"_",group,"_mmmselection.png"),width=15,height=10,dpi=320)
+
+#MMM removing the sybmionts 
+graph=dagitty("dag{
+MMM->Genotype->Phenotype
+DHWsampling->Phenotype
+Population_structure->Genotype
+Population_structure->Phenotype
+Genotype->Phenotype
+Genotype->Symbionts
+Symbionts->Phenotype
+Phenotype->Symbionts}")
+
+adjustmentSets(graph,exposure="Genotype",outcome="Phenotype")
+
+
+#Plot the DAG
+dag_plot=ggdag_adjustment_set(graph,
+                              exposure="Genotype",
+                              outcome = "Phenotype",
+                              text=F,
+                              text_col="black",
+                              text_size=6)+
+  geom_dag_text(color="black",size=6,vjust=-1)+
+  geom_dag_edges(arrow_directed =arrow(length=unit(0.4,"cm"),type="closed"))+
+  theme_dag()+
+  theme(plot.background = element_rect(fill="white"),
+        plot.margin = margin(l=50,r=60,t=20,b=20,unit="pt"),
+        legend.text=element_text(size=20,color="black"))+
+  coord_cartesian(clip="off")+
+  guides(color=guide_legend(title=""),shape="none")+
+  scale_color_manual(values=c(exposure="#7b9ed9",outcome="#424a53",adjusted="#ed6b5e",unadjusted="#feaf88"))
+
+ggsave(dag_plot,filename=paste0(figpath,"DAG_",trait,"_",metric,"_",group,"_mmmselection_nosymb.png"),width=15,height=10,dpi=320)
+
+
+graph=dagitty("dag{
+MMM->Phenotype
+DHWsampling->Phenotype
+Population_structure->Genotype
+Population_structure->Phenotype
+Genotype->Phenotype
+Genotype->Symbionts
+Symbionts->Phenotype
+Phenotype->Symbionts}")
+
+adjustmentSets(graph,exposure="Genotype",outcome="Phenotype")
+
+
+#Plot the DAG
+dag_plot=ggdag_adjustment_set(graph,
+                              exposure="Genotype",
+                              outcome = "Phenotype",
+                              text=F,
+                              text_col="black",
+                              text_size=6)+
+  geom_dag_text(color="black",size=6,vjust=-1)+
+  geom_dag_edges(arrow_directed =arrow(length=unit(0.4,"cm"),type="closed"))+
+  theme_dag()+
+  theme(plot.background = element_rect(fill="white"),
+        plot.margin = margin(l=50,r=60,t=20,b=20,unit="pt"),
+        legend.text=element_text(size=20,color="black"))+
+  coord_cartesian(clip="off")+
+  guides(color=guide_legend(title=""),shape="none")+
+  scale_color_manual(values=c(exposure="#7b9ed9",outcome="#424a53",adjusted="#ed6b5e",unadjusted="#feaf88"))
+
+ggsave(dag_plot,filename=paste0(figpath,"DAG_",trait,"_",metric,"_",group,"_mmmsimple_nosymb.png"),width=15,height=10,dpi=320)
+
+
+
+graph=dagitty("dag{
+MMM->Phenotype
+DHWsampling->Phenotype
+Population_structure->Genotype
+Population_structure->Phenotype
+Genotype->Phenotype
+}")
+
+adjustmentSets(graph,exposure="Genotype",outcome="Phenotype")
+
+
+#Plot the DAG
+dag_plot=ggdag_adjustment_set(graph,
+                              exposure="Genotype",
+                              outcome = "Phenotype",
+                              text=F,
+                              text_col="black",
+                              text_size=6)+
+  geom_dag_text(color="black",size=6,vjust=-1)+
+  geom_dag_edges(arrow_directed =arrow(length=unit(0.4,"cm"),type="closed"))+
+  theme_dag()+
+  theme(plot.background = element_rect(fill="white"),
+        plot.margin = margin(l=50,r=60,t=20,b=20,unit="pt"),
+        legend.text=element_text(size=20,color="black"))+
+  coord_cartesian(clip="off")+
+  guides(color=guide_legend(title=""),shape="none")+
+  scale_color_manual(values=c(exposure="#7b9ed9",outcome="#424a53",adjusted="#ed6b5e",unadjusted="#feaf88"))
+
+ggsave(dag_plot,filename=paste0(figpath,"DAG_",trait,"_",metric,"_",group,"_simple_dag1.png"),width=15,height=10,dpi=320)
+
+
+
+graph=dagitty("dag{
+MMM->Genotype->Phenotype
+DHWsampling->Phenotype
+Population_structure->Genotype
+Population_structure->Phenotype
+Genotype->Phenotype
+}")
+
+adjustmentSets(graph,exposure="Genotype",outcome="Phenotype")
+
+
+#Plot the DAG
+dag_plot=ggdag_adjustment_set(graph,
+                              exposure="Genotype",
+                              outcome = "Phenotype",
+                              text=F,
+                              text_col="black",
+                              text_size=6)+
+  geom_dag_text(color="black",size=6,vjust=-1)+
+  geom_dag_edges(arrow_directed =arrow(length=unit(0.4,"cm"),type="closed"))+
+  theme_dag()+
+  theme(plot.background = element_rect(fill="white"),
+        plot.margin = margin(l=50,r=60,t=20,b=20,unit="pt"),
+        legend.text=element_text(size=20,color="black"))+
+  coord_cartesian(clip="off")+
+  guides(color=guide_legend(title=""),shape="none")+
+  scale_color_manual(values=c(exposure="#7b9ed9",outcome="#424a53",adjusted="#ed6b5e",unadjusted="#feaf88"))
+
+ggsave(dag_plot,filename=paste0(figpath,"DAG_",trait,"_",metric,"_",group,"_simple_dag2.png"),width=15,height=10,dpi=320)
+
+
+graph=dagitty("dag{
+MMM->Genotype
+MMM->Phenotype
+DHWsampling->Phenotype
+Population_structure->Genotype
+Population_structure->Phenotype
+Genotype->Phenotype
+}")
+
+adjustmentSets(graph,exposure="Genotype",outcome="Phenotype")
+
+
+#Plot the DAG
+dag_plot=ggdag_adjustment_set(graph,
+                              exposure="Genotype",
+                              outcome = "Phenotype",
+                              text=F,
+                              text_col="black",
+                              text_size=6)+
+  geom_dag_text(color="black",size=6,vjust=-1)+
+  geom_dag_edges(arrow_directed =arrow(length=unit(0.4,"cm"),type="closed"))+
+  theme_dag()+
+  theme(plot.background = element_rect(fill="white"),
+        plot.margin = margin(l=50,r=60,t=20,b=20,unit="pt"),
+        legend.text=element_text(size=20,color="black"))+
+  coord_cartesian(clip="off")+
+  guides(color=guide_legend(title=""),shape="none")+
+  scale_color_manual(values=c(exposure="#7b9ed9",outcome="#424a53",adjusted="#ed6b5e",unadjusted="#feaf88"))
+
+ggsave(dag_plot,filename=paste0(figpath,"DAG_",trait,"_",metric,"_",group,"_simple_dag3.png"),width=15,height=10,dpi=320)
+
+graph=dagitty("dag{
+MMM->Phenotype
+MMM->Symbionts
+Symbionts->Phenotype
+Phenotype->Symbionts
+DHWsampling->Phenotype
+Population_structure->Genotype
+Population_structure->Phenotype
+Genotype->Phenotype
+}")
+
+adjustmentSets(graph,exposure="Genotype",outcome="Phenotype")
+
+
+#Plot the DAG
+dag_plot=ggdag_adjustment_set(graph,
+                              exposure="Genotype",
+                              outcome = "Phenotype",
+                              text=F,
+                              text_col="black",
+                              text_size=6)+
+  geom_dag_text(color="black",size=6,vjust=-1)+
+  geom_dag_edges(arrow_directed =arrow(length=unit(0.4,"cm"),type="closed"))+
+  theme_dag()+
+  theme(plot.background = element_rect(fill="white"),
+        plot.margin = margin(l=50,r=60,t=20,b=20,unit="pt"),
+        legend.text=element_text(size=20,color="black"))+
+  coord_cartesian(clip="off")+
+  guides(color=guide_legend(title=""),shape="none")+
+  scale_color_manual(values=c(exposure="#7b9ed9",outcome="#424a53",adjusted="#ed6b5e",unadjusted="#feaf88"))
+
+ggsave(dag_plot,filename=paste0(figpath,"DAG_",trait,"_",metric,"_",group,"_simple_dag1_wsymbionts.png"),width=15,height=10,dpi=320)
+
+
+graph=dagitty("dag{
+MMM->Genotype->Phenotype
+MMM->Symbionts
+Symbionts->Phenotype
+Phenotype->Symbionts
+DHWsampling->Phenotype
+Population_structure->Genotype
+Population_structure->Phenotype
+Genotype->Phenotype
+}")
+
+adjustmentSets(graph,exposure="Genotype",outcome="Phenotype")
+
+
+#Plot the DAG
+dag_plot=ggdag_adjustment_set(graph,
+                              exposure="Genotype",
+                              outcome = "Phenotype",
+                              text=F,
+                              text_col="black",
+                              text_size=6)+
+  geom_dag_text(color="black",size=6,vjust=-1)+
+  geom_dag_edges(arrow_directed =arrow(length=unit(0.4,"cm"),type="closed"))+
+  theme_dag()+
+  theme(plot.background = element_rect(fill="white"),
+        plot.margin = margin(l=50,r=60,t=20,b=20,unit="pt"),
+        legend.text=element_text(size=20,color="black"))+
+  coord_cartesian(clip="off")+
+  guides(color=guide_legend(title=""),shape="none")+
+  scale_color_manual(values=c(exposure="#7b9ed9",outcome="#424a53",adjusted="#ed6b5e",unadjusted="#feaf88"))
+
+ggsave(dag_plot,filename=paste0(figpath,"DAG_",trait,"_",metric,"_",group,"_simple_dag2_wsymbionts.png"),width=15,height=10,dpi=320)
+
+graph=dagitty("dag{
+MMM->Genotype
+MMM->Symbionts
+Symbionts->Phenotype
+Phenotype->Symbionts
+MMM->Phenotype
+DHWsampling->Phenotype
+Population_structure->Genotype
+Population_structure->Phenotype
+Genotype->Phenotype
+}")
+
+adjustmentSets(graph,exposure="Genotype",outcome="Phenotype")
+
+
+#Plot the DAG
+dag_plot=ggdag_adjustment_set(graph,
+                              exposure="Genotype",
+                              outcome = "Phenotype",
+                              text=F,
+                              text_col="black",
+                              text_size=6)+
+  geom_dag_text(color="black",size=6,vjust=-1)+
+  geom_dag_edges(arrow_directed =arrow(length=unit(0.4,"cm"),type="closed"))+
+  theme_dag()+
+  theme(plot.background = element_rect(fill="white"),
+        plot.margin = margin(l=50,r=60,t=20,b=20,unit="pt"),
+        legend.text=element_text(size=20,color="black"))+
+  coord_cartesian(clip="off")+
+  guides(color=guide_legend(title=""),shape="none")+
+  scale_color_manual(values=c(exposure="#7b9ed9",outcome="#424a53",adjusted="#ed6b5e",unadjusted="#feaf88"))
+
+ggsave(dag_plot,filename=paste0(figpath,"DAG_",trait,"_",metric,"_",group,"_simple_dag3_wsymbionts.png"),width=15,height=10,dpi=320)
+
+graph=dagitty("dag{
+MMM->Phenotype
+Genotype->Symbionts
+MMM->Symbionts
+Symbionts->Phenotype
+Phenotype->Symbionts
+DHWsampling->Phenotype
+Population_structure->Genotype
+Population_structure->Phenotype
+Genotype->Phenotype
+}")
+
+adjustmentSets(graph,exposure="Genotype",outcome="Phenotype")
+
+
+#Plot the DAG
+dag_plot=ggdag_adjustment_set(graph,
+                              exposure="Genotype",
+                              outcome = "Phenotype",
+                              text=F,
+                              text_col="black",
+                              text_size=6)+
+  geom_dag_text(color="black",size=6,vjust=-1)+
+  geom_dag_edges(arrow_directed =arrow(length=unit(0.4,"cm"),type="closed"))+
+  theme_dag()+
+  theme(plot.background = element_rect(fill="white"),
+        plot.margin = margin(l=50,r=60,t=20,b=20,unit="pt"),
+        legend.text=element_text(size=20,color="black"))+
+  coord_cartesian(clip="off")+
+  guides(color=guide_legend(title=""),shape="none")+
+  scale_color_manual(values=c(exposure="#7b9ed9",outcome="#424a53",adjusted="#ed6b5e",unadjusted="#feaf88"))
+
+ggsave(dag_plot,filename=paste0(figpath,"DAG_",trait,"_",metric,"_",group,"_simple_dag4_wsymbionts.png"),width=15,height=10,dpi=320)
+```
+
+#2. Plot the relationship between phenotypes and covariates
+
+#2.1. Plot symbiont PCoA within each population
+```{r}
+symbiont_plots=list()
+
+for(group in c("Group1","Group2","Group3")){
+  pheno=read.table(paste0(path,"Phenotypic_data/",trait,"_",metric,"_",group,".txt"),header=T)
+
+  symbiont_colors=c("#424a53","#7b9ed9","#2f7351","#a1f6b9")
+  names(symbiont_colors)=c("C3k","C3k/C3bo","C50b","C50c")
+  
+  #Subset the kmer distance matrix to retain only samples in that population
+  pheno$wgsID_short=sub("_","-",sub(".*Aspat_","",sub(".*2023_","",pheno$IID)))
+  
+  kmer_mat_group=kmer_mat[rownames(kmer_mat) %in% pheno$wgsID_short,colnames(kmer_mat) %in% pheno$wgsID_short]
+    
+  #Plot the results of each PcoA
+  pcoa <- cmdscale(as.dist(kmer_mat_group), eig = TRUE, k = 10,add=TRUE)
+  
+  pcoa_scores <- data.frame(pcoa$points)
+  colnames(pcoa_scores)=paste0("PCo",seq(1,10))
+  pcoa_scores$wgsID_short=rownames(pcoa_scores)
+  
+  pcoa_eigenvalues <- pcoa$eig
+  expl=pcoa_eigenvalues / sum(pcoa_eigenvalues) * 100
+  
+  pcoa_scores=pcoa_scores %>% merge(symb %>% dplyr::select("wgsID_short","ITS2"),by="wgsID_short",all.x=T)
+  
+  Coef=3
+  text_size=25
+    
+  axis1=2
+  axis2=axis1+1
+  pco1_percent1 <- round(expl[axis1], 1)
+  pco2_percent1 <- round(expl[axis2], 1)
+  
+  pcoa_plot <- ggplot(aes_string(x = paste0("PCo",axis1), y = paste0("PCo",axis2),color="ITS2"),data = pcoa_scores)+
+    geom_point( size = 5,alpha=1) +
+    labs(x = paste0("PCo",axis1," (",pco1_percent1,"%)"),
+         y = paste0("PCo",axis2," (",pco2_percent1,"%)"),
+         color="Majority ITS2",
+         shape="Host Population",
+         title = "") +
+    theme_classic()+
+    theme(plot.title=element_text(size=text_size,color="black"),
+          axis.text.x=element_text(size=text_size-5,color="black",angle=0),
+          axis.text.y=element_text(size=text_size-5,color="black"),
+          axis.title.x = element_text(size=text_size,color="black"),
+          axis.title.y = element_text(size=text_size,color="black",margin = margin(t = 0, r = 7, b = 0, l = 0)),
+          legend.title = element_text(size=text_size,color="black",margin = margin(t = 0, r = 40, b = 0, l = 0)),
+          legend.text = element_text(size=text_size-5,color="black",margin = margin(t = 0, r = 20, b = 0, l = 0)),
+          legend.position ="bottom",
+          legend.background = element_rect(fill = "transparent"),
+          panel.background = element_rect(colour = "black", size=1.5),
+          plot.background = element_rect(fill="white",color="white"),
+          legend.key = element_blank(),
+          legend.box="vertical",
+          legend.key.width=unit(0.7,"cm"),
+          legend.key.height=unit(1,"cm"),
+          axis.ticks = element_line(size=1),
+          axis.ticks.length = unit(0.4,"cm")) +
+    scale_color_manual(values=symbiont_colors) +
+    guides(
+      color = guide_legend( nrow = 1),
+      shape = guide_legend( nrow = 1))
+  
+  symbiont_plots[[group]]=pcoa_plot
+}
+```
+
+#2.2 Plot the distribution of MMM and DHWsampling within each population
+```{r}
+host_colors=c("#724b5e","#ed6b5e","#bfbff1","#feaf88")
+names(host_colors)=c("Group1","Group2","Group3","Group4")
+
+site_labels=c("CB2"="BELO","CB1"="BELS","CB6"="CHNE","CB5"="CHNO","CB4"="CHSO",  "OCCH"="OCCH","OCDA"="OCDA","FITI"="FITI","FITR"="FITR","CBHE"="CBHE","HICK"="HICK",         
+"NC5"="ILCO","NC6"="ILDE","CB3"="ILLO","KELS"="KELS","CBLM"="CBLM","MACK"="MACK","MART"="MART","ONMO"="ONMO","NONA"="NONA","NDIR"="NDIR","PAPE"="PAPE","NC7"="KONI","NC8"="POUM","NC2"="MARA","NC3"="SNARK","NC1"="PRON","STCR"="STCR","NC4"="ILVE")
+
+dhw_plots=list()
+
+for(group in c("Group1","Group2","Group3")){
+  pheno=read.table(paste0(path,"Phenotypic_data/",trait,"_",metric,"_",group,".txt"),header=T)
+
+  #Subset the kmer distance matrix to retain only samples in that population
+  pheno$wgsID_short=sub("_","-",sub(".*Aspat_","",sub(".*2023_","",pheno$IID)))
+  pheno$locationID=sub("-.*","",pheno$wgsID_short)
+  
+  dhw_data=pheno %>% distinct(locationID) %>% merge(env_data %>% dplyr::select(locationID,DHW_collection),by="locationID") %>% mutate(Pop=group)
+  
+  dhw_plot=dhw_data %>% ggplot(aes(x = locationID, y = DHW_collection, fill = Pop)) +
+    geom_bar(color="black",size=0.5,stat="identity")+ 
+    scale_fill_manual(values=host_colors) +
+    theme_classic()+
+    theme(plot.background = element_rect(fill="transparent",color="transparent"),
+          panel.background = element_rect(fill="white",color="black",size=1.5),
+          axis.text.x=element_text(color="black",size=20,angle=45,hjust=0.95),
+          axis.text.y=element_text(color="black",size=20),
+          axis.title.x = element_text(color="black",size=25),
+          axis.title.y = element_text(color="black",size=25,margin = margin(t = 0, r = 7, b = 0, l = 0)),
+          axis.ticks.length = unit(0.3, "cm"),axis.ticks = element_line(size = 1.2),
+          strip.text=element_text(size=25,color="black"),
+          strip.background = element_rect(fill="white",color="black",size=1.5),
+          legend.position="none")  +
+    labs(y="DHW at time of sampling (°C weeks)",x="Reef site")+
+    scale_x_discrete(labels = as_labeller(site_labels))+ylim(c(0,5))
+  
+  dhw_plots[[group]]=dhw_plot
+}
+
+
+mmm_plots=list()
+
+for(group in c("Group1","Group2","Group3")){
+  pheno=read.table(paste0(path,"Phenotypic_data/",trait,"_",metric,"_",group,".txt"),header=T)
+
+  #Subset the kmer distance matrix to retain only samples in that population
+  pheno$wgsID_short=sub("_","-",sub(".*Aspat_","",sub(".*2023_","",pheno$IID)))
+  pheno$locationID=sub("-.*","",pheno$wgsID_short)
+  
+  mmm_data=pheno %>% distinct(locationID) %>% merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID") %>% mutate(Pop=group)
+  
+  mmm_plot=mmm_data %>% ggplot(aes(x = locationID, y = MMM_5km, fill = Pop)) +
+    geom_bar(color="black",size=0.5,stat="identity")+ 
+    scale_fill_manual(values=host_colors) +
+    theme_classic()+
+    theme(plot.background = element_rect(fill="transparent",color="transparent"),
+          panel.background = element_rect(fill="white",color="black",size=1.5),
+          axis.text.x=element_text(color="black",size=20,angle=45,hjust=0.95),
+          axis.text.y=element_text(color="black",size=20),
+          axis.title.x = element_text(color="black",size=25),
+          axis.title.y = element_text(color="black",size=25,margin = margin(t = 0, r = 7, b = 0, l = 0)),
+          axis.ticks.length = unit(0.3, "cm"),axis.ticks = element_line(size = 1.2),
+          strip.text=element_text(size=25,color="black"),
+          strip.background = element_rect(fill="white",color="black",size=1.5),
+          legend.position="none")  +
+    labs(y="Maximum Monthly Mean (°C)",x="Reef site")+
+    scale_x_discrete(labels = as_labeller(site_labels))+
+    coord_cartesian(ylim=c(26,29))
+  
+  mmm_plots[[group]]=mmm_plot
+}
+```
+
+#2.3. Make a single covariate distribution plot
+```{r}
+total_plot=cowplot::ggdraw() +
+  draw_plot(symbiont_plots[["Group1"]],x=0,y=0.66,width=0.33,height=0.33) +
+  draw_plot(symbiont_plots[["Group2"]],x=0,y=0.33,width=0.33,height=0.33) +
+  draw_plot(symbiont_plots[["Group3"]],x=0,y=0,width=0.33,height=0.33)+
+  draw_plot(mmm_plots[["Group1"]],x=0.36,y=0.665,width=0.3,height=0.305) +
+  draw_plot(mmm_plots[["Group2"]],x=0.36,y=0.335,width=0.3,height=0.305) +
+  draw_plot(mmm_plots[["Group3"]],x=0.36,y=0.005,width=0.3,height=0.305)+
+  draw_plot(dhw_plots[["Group1"]],x=0.69,y=0.665,width=0.3,height=0.305) +
+  draw_plot(dhw_plots[["Group2"]],x=0.69,y=0.335,width=0.3,height=0.305) +
+  draw_plot(dhw_plots[["Group3"]],x=0.69,y=0.005,width=0.3,height=0.305)+
+  draw_plot_label(label=c("A","B","C"),x=c(0,0.33,0.66),y=c(1,1,1),size=40)+ 
+  theme(legend.key.width =unit(5,"cm"),plot.background = element_rect(fill="white",color="transparent"))
+
+ggsave(total_plot,filename=paste0(figpath,"Acute_stress_GWAS_covariates.png"),width=34,height=24,dpi=320)
+```
+
+
+#3. Assess the relationship between environmental predictors and heat tolerance traits 
+
+#3.1 Symbiont correlation with acute heat tolerance traits 
+```{r}
+symbiont_cor=list()
+
+for(group in c("Group1","Group2","Group3")){
+  pheno=read.table(paste0(path,"Phenotypic_data/",trait,"_",metric,"_",group,".txt"),header=T)
+
+  symbiont_colors=c("#424a53","#7b9ed9","#2f7351","#a1f6b9")
+  names(symbiont_colors)=c("C3k","C3k/C3bo","C50b","C50c")
+  
+  #Subset the kmer distance matrix to retain only samples in that population
+  pheno$wgsID_short=sub("_","-",sub(".*Aspat_","",sub(".*2023_","",pheno$IID)))
+  
+  kmer_mat_group=kmer_mat[rownames(kmer_mat) %in% pheno$wgsID_short,colnames(kmer_mat) %in% pheno$wgsID_short]
+    
+  #Plot the results of each PcoA
+  pcoa <- cmdscale(as.dist(kmer_mat_group), eig = TRUE, k = 10,add=TRUE)
+  
+  pcoa_scores <- data.frame(pcoa$points)
+  colnames(pcoa_scores)=paste0("PCo",seq(1,10))
+  pcoa_scores$wgsID_short=rownames(pcoa_scores)
+  
+  pheno=pheno %>% merge(pcoa_scores %>% dplyr::select(wgsID_short,PCo2,PCo3),by="wgsID_short") %>% subset(Phenotype!=-9) %>% mutate(Pop=group)
+  
+  cor_plot=pheno %>% pivot_longer(PCo2:PCo3,names_to="Axis",values_to="Value") %>%
+    ggplot(aes(x=Value,y=Phenotype,color=Pop))+
+    geom_point( size = 5,alpha=1) +
+    geom_smooth(method='lm', formula= y~x,size=1.5) + 
+    theme_classic()+
+    facet_wrap(~Axis,scales="free_x")+
+    labs(x="Symbiont principal coordinates",y=paste0(trait," ",metric))+
+    theme(axis.text.x=element_text(size=30,color="black"),
+          axis.text.y=element_text(size=30,color="black"),
+          axis.title.x = element_text(size=30,color="black"),
+          axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+          legend.text=element_text(size=25,color="black"),
+          legend.position ="none",
+          legend.background = element_rect(fill = "transparent"),
+          panel.background = element_rect(colour = "transparent", size=1.5),
+          strip.text=element_text(size=30,color="black"),
+          strip.background = element_rect(fill="white",color="black"),
+          axis.ticks.length = unit(0.3, "cm"),
+          axis.ticks = element_line(size = 1),
+          legend.key.width =  unit(1,"cm"))+
+    stat_cor(
+    show.legend = F,
+    method = "pearson",
+    label.x.npc = "left",
+    label.y.npc = "bottom",
+    color="black",
+    size = 8,
+    digits = 3,
+    aes(label = paste(
+      ..r.label..,  # correlation coefficient
+      ..p.label..,  # p-value
+      sep = "~`,`~"
+    ))
+  )+
+    labs(color="") + 
+    scale_color_manual(values=host_colors)
+  
+  symbiont_cor[[group]]=cor_plot
+  
+  
+}
+```
+
+#3.2 DHWsampling and MMM correlation with acute heat tolerance traits 
+```{r}
+dhw_cor=list()
+
+for(group in c("Group1","Group2","Group3")){
+  pheno=read.table(paste0(path,"Phenotypic_data/",trait,"_",metric,"_",group,".txt"),header=T)
+
+  #Subset the kmer distance matrix to retain only samples in that population
+  pheno$wgsID_short=sub("_","-",sub(".*Aspat_","",sub(".*2023_","",pheno$IID)))
+  pheno$locationID=sub("-.*","",pheno$wgsID_short)
+  
+  dhw_data=pheno %>% merge(env_data %>% dplyr::select(locationID,DHW_collection),by="locationID") %>% mutate(Pop=group)
+  
+  cor_plot=dhw_data %>% ggplot(aes(x=DHW_collection,y=Phenotype,color=Pop))+
+    geom_point(size=4,alpha=0.8)+ 
+    theme_classic()+
+    labs(x="DHW at time of sampling (°C-weeks)",y=paste0(trait," ",metric))+
+    theme(axis.text.x=element_text(size=30,color="black"),
+          axis.text.y=element_text(size=30,color="black"),
+          axis.title.x = element_text(size=30,color="black"),
+          axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+          legend.position ="none",
+          legend.background = element_rect(fill = "transparent"),
+          panel.background = element_rect(colour = "transparent", size=1.5),
+          axis.ticks.length = unit(0.3, "cm"),
+          axis.ticks = element_line(size = 1))+
+  stat_cor(
+    method = "pearson",
+    label.x.npc = "left",
+    label.y.npc = "bottom",
+    size = 10,
+    digits = 3,
+    color="black",
+    aes(label = paste(
+      ..r.label..,  # correlation coefficient
+      ..p.label..,  # p-value
+      sep = "~`,`~"
+    ))
+  )+ 
+  geom_smooth(method='lm', formula= y~x,size=1.5)
+  
+  dhw_cor[[group]]=cor_plot
+}
+
+mmm_cor=list()
+
+for(group in c("Group1","Group2","Group3")){
+  pheno=read.table(paste0(path,"Phenotypic_data/",trait,"_",metric,"_",group,".txt"),header=T)
+
+  #Subset the kmer distance matrix to retain only samples in that population
+  pheno$wgsID_short=sub("_","-",sub(".*Aspat_","",sub(".*2023_","",pheno$IID)))
+  pheno$locationID=sub("-.*","",pheno$wgsID_short)
+  
+  dhw_data=pheno %>% merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID") %>% mutate(Pop=group)
+  
+  cor_plot=dhw_data %>% ggplot(aes(x=MMM_5km,y=Phenotype,color=Pop))+
+    geom_point(size=4,alpha=0.8)+ 
+    theme_classic()+
+    labs(x="Maximum Montly Mean (°C)",y=paste0(trait," ",metric))+
+    theme(axis.text.x=element_text(size=30,color="black"),
+          axis.text.y=element_text(size=30,color="black"),
+          axis.title.x = element_text(size=30,color="black"),
+          axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+          legend.position ="none",
+          legend.background = element_rect(fill = "transparent"),
+          panel.background = element_rect(colour = "transparent", size=1.5),
+          axis.ticks.length = unit(0.3, "cm"),
+          axis.ticks = element_line(size = 1))+
+  stat_cor(
+    method = "pearson",
+    label.x.npc = "left",
+    label.y.npc = "bottom",
+    size = 10,
+    digits = 3,
+    color="black",
+    aes(label = paste(
+      ..r.label..,  # correlation coefficient
+      ..p.label..,  # p-value
+      sep = "~`,`~"
+    ))
+  )+ 
+  geom_smooth(method='lm', formula= y~x,size=1.5)
+  
+  mmm_cor[[group]]=cor_plot
+}
+```
+
+#3.3. Make a single covariate correlation plot
+```{r}
+total_plot=cowplot::ggdraw() +
+  draw_plot(symbiont_cor[["Group1"]],x=0,y=0.66,width=0.4,height=0.33) +
+  draw_plot(symbiont_cor[["Group2"]],x=0,y=0.33,width=0.4,height=0.33) +
+  draw_plot(symbiont_cor[["Group3"]],x=0,y=0,width=0.4,height=0.33)+
+  draw_plot(mmm_cor[["Group1"]],x=0.42,y=0.665,width=0.25,height=0.305) +
+  draw_plot(mmm_cor[["Group2"]],x=0.42,y=0.335,width=0.25,height=0.305) +
+  draw_plot(mmm_cor[["Group3"]],x=0.42,y=0.005,width=0.25,height=0.305)+
+  draw_plot(dhw_cor[["Group1"]],x=0.71,y=0.665,width=0.25,height=0.305) +
+  draw_plot(dhw_cor[["Group2"]],x=0.71,y=0.335,width=0.25,height=0.305) +
+  draw_plot(dhw_cor[["Group3"]],x=0.71,y=0.005,width=0.25,height=0.305)+
+  draw_plot_label(label=c("A","B","C"),x=c(0,0.4,0.69),y=c(1,1,1),size=40)+ 
+  theme(legend.key.width =unit(5,"cm"),plot.background = element_rect(fill="white",color="transparent"))
+
+ggsave(total_plot,filename=paste0(figpath,"Acute_stress_GWAS_covariates_correlations.png"),width=34,height=24,dpi=320)
+```
+
+#4. Assess the relationship between environmental predictors and host PCs
+
+
+```{r}
+host_cor=list()
+
+for(group in c("Group1","Group2","Group3")){
+  pheno=read.table(paste0(path,"Phenotypic_data/",trait,"_",metric,"_",group,".txt"),header=T)
+
+  #Subset the kmer distance matrix to retain only samples in that population
+  pheno$wgsID_short=sub("_","-",sub(".*Aspat_","",sub(".*2023_","",pheno$IID)))
+  pheno$locationID=sub("-.*","",pheno$wgsID_short)
+  
+  #Load host data 
+  #Host PCs
+  cov=readRDS(paste0("/home/hdenis/Github/Aspat_Assoc_studies/results/cov_matrices/","aspat_clean_all_chr_SNP_GQ20_20mis_maf0.05_LD0.2_",group,".cov.rds"))
+  cov.scores=as.data.frame(cov$scores)
+  cov.scores$ID=rownames(cov.scores)
+  
+  host_pheno=pheno %>% merge(cov.scores %>% dplyr::select(PC1,PC2,PC3,ID),by.x="IID",by.y="ID") %>% pivot_longer(cols=c("PC1","PC2","PC3"),names_to="Component",values_to = "Coordinate")
+  
+  
+  cor_plot=host_pheno %>% ggplot(aes(x=Coordinate,y=Phenotype))+
+    geom_point(size=4,alpha=0.8)+ 
+    facet_wrap(~Component,scales="free_x",ncol=3)+
+    theme_classic()+
+    labs(x="Host PCs",y=paste0(trait," ",metric))+
+    theme(axis.text.x=element_text(size=30,color="black"),
+          axis.text.y=element_text(size=30,color="black"),
+          axis.title.x = element_text(size=30,color="black"),
+          axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+          legend.position ="none",
+          legend.background = element_rect(fill = "transparent"),
+          panel.background = element_rect(colour = "transparent", size=1.5),
+          axis.ticks.length = unit(0.3, "cm"),
+          strip.text=element_text(size=30,color="black"),
+          strip.background = element_rect(fill="white",color="black"),
+          axis.ticks = element_line(size = 1))+
+  stat_cor(
+    method = "pearson",
+    label.x.npc = "left",
+    label.y.npc = "bottom",
+    size = 10,
+    digits = 3,
+    color="black",
+    aes(label = paste(
+      ..r.label..,  # correlation coefficient
+      ..p.label..,  # p-value
+      sep = "~`,`~"
+    ))
+  )+ 
+  geom_smooth(method='lm', formula= y~x,size=1.5)
+  
+  host_cor[[group]]=cor_plot
+}
+
+total_plot=cowplot::ggdraw() +
+  draw_plot(host_cor[["Group1"]],x=0,y=0.66,width=1,height=0.33) +
+  draw_plot(host_cor[["Group2"]],x=0,y=0.33,width=1,height=0.33) +
+  draw_plot(host_cor[["Group3"]],x=0,y=0,width=1,height=0.33)+
+  draw_plot_label(label=c("A","B","C"),x=c(0,0,0),y=c(1,0.66,0.33),size=40)+ 
+  theme(legend.key.width =unit(5,"cm"),plot.background = element_rect(fill="white",color="transparent"))
+
+ggsave(total_plot,filename=paste0(figpath,"Acute_stress_GWAS_host_pcs_correlations.png"),width=34,height=24,dpi=320)
+```
+
+
+#5. Assess  the relationship between covariates and in-situ bleaching traits 
+
+```{r}
+
+```
+
+#Plot symbiont community results 
+#Here we retain all samples, even those having less than 50M reads as we want to include it as covariates in GEMMA analyses 
+```{r}
+
+```
+
+#Plot the distribution of DHW collection at the time of sampling 
+```{r}
+
+```
+
+#Plot the effect of DHW collection on RINT ED50
+```{r}
+pheno_env=rbind(chl_ED50_group1) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% merge(metadata %>% dplyr::select(wgsID_short,locationID,Geographic_cluster),by="wgsID_short") %>% merge( env %>% dplyr::select(Site.name,DHW_collection_5km),by.x="locationID",by.y="Site.name" ) %>% subset(Phenotype!=-9)
+
+cor_plot=pheno_env %>% subset(Geographic_cluster=="Central/North GBR") %>% ggplot(aes(x=DHW_collection_5km,y=Phenotype,group=Geographic_cluster))+ geom_point(size=4,alpha=0.8)+ theme_classic()+labs(x="DHW at time of sampling (°C-weeks)",y="RINT ED50")+ theme(axis.text.x=element_text(size=35,color="black"),axis.text.y=element_text(size=35,color="black"),axis.title.x = element_text(size=40,color="black"),axis.title.y = element_text(size=40,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),legend.position ="none",legend.background = element_rect(fill = "transparent"),panel.background = element_rect(colour = "transparent", size=1.5),axis.ticks.length = unit(0.3, "cm"),axis.ticks = element_line(size = 1))  +
+  stat_cor(
+    method = "pearson",
+    label.x.npc = "left",
+    label.y.npc = "top",
+    size = 10,
+    digits = 3,
+    aes(label = paste(
+      "Pearson",
+      ..r.label..,  # correlation coefficient
+      ..p.label..,  # p-value
+      sep = "~`,`~"
+    ))
+  )  + 
+  geom_smooth(method='lm', formula= y~x,size=1.5)
+
+ggsave(cor_plot,filename=paste0(figpath,"RINT_ED50_DHW_collection_correlation_Group1.png"),width=11,height=9,dpi=320)
+```
+
+#PLot the correlation of symbionts PCs with phenotypes 
+```{r}
+pcoa_scores_pheno=pcoa_scores3 %>% merge(rbind(chl_ED50_group1,chl_ED50_group2,chl_ED50_group3) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% dplyr::select(wgsID_short,Phenotype),by="wgsID_short")
+pcoa_scores_pheno$Phenotype[pcoa_scores_pheno$Phenotype==-9]=NA
+pcoa_scores_pheno=pcoa_scores_pheno %>% subset(!is.na(Phenotype))
+
+host_colors=c("#CC6677","#56c4c7","#deaed2","#D38B46")
+names(host_colors)=c("CB","Central/North GBR","South GBR","NC")
+
+
+#Correlation with symbionts PCo3
+cor_plot_symbionts_pco4=pcoa_scores_pheno %>% ggplot(aes(x=PCo4,y=Phenotype,group=Geographic_cluster,color=Geographic_cluster))+ theme_classic()+labs(x="Symbiont PCo4",y="RINT ED50")+ theme(axis.text.x=element_text(size=30,color="black"),axis.text.y=element_text(size=30,color="black"),axis.title.x = element_text(size=30,color="black"),axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),legend.text=element_text(size=25,color="black"),legend.position ="bottom",legend.background = element_rect(fill = "transparent"),panel.background = element_rect(colour = "transparent", size=1.5),axis.ticks.length = unit(0.3, "cm"),axis.ticks = element_line(size = 1),legend.key.width =  unit(1,"cm"))  +
+  stat_cor(
+    show.legend = F,
+    method = "pearson",
+    label.x.npc = "left",
+    label.y.npc = "top",
+    size = 10,
+    digits = 3,
+    aes(label = paste(
+      "Pearson",
+      ..r.label..,  # correlation coefficient
+      ..p.label..,  # p-value
+      sep = "~`,`~"
+    ))
+  )  + 
+  geom_smooth(method='lm', formula= y~x,size=1.5) + labs(color="") + scale_color_manual(values=host_colors)
+
+cor_plot_symbionts_pco3=pcoa_scores_pheno %>% ggplot(aes(x=PCo3,y=Phenotype,group=Geographic_cluster,color=Geographic_cluster))+ theme_classic()+labs(x="Symbiont PCo3",y="RINT ED50")+ theme(axis.text.x=element_text(size=30,color="black"),axis.text.y=element_text(size=30,color="black"),axis.title.x = element_text(size=30,color="black"),axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),legend.text=element_text(size=25,color="black"),legend.position ="none",legend.background = element_rect(fill = "transparent"),panel.background = element_rect(colour = "transparent", size=1.5),axis.ticks.length = unit(0.3, "cm"),axis.ticks = element_line(size = 1),legend.key.width =  unit(1,"cm"))  +
+  stat_cor(
+    show.legend = F,
+    method = "pearson",
+    label.x.npc = "left",
+    label.y.npc = "top",
+    size = 10,
+    digits = 3,
+    aes(label = paste(
+      "Pearson",
+      ..r.label..,  # correlation coefficient
+      ..p.label..,  # p-value
+      sep = "~`,`~"
+    ))
+  )  + 
+  geom_smooth(method='lm', formula= y~x,size=1.5) + labs(color="") + scale_color_manual(values=host_colors)
+```
+
+
+#Group everything into a single plot 
+```{r}
+#Combine plots
+# covariate_plot=cowplot::ggdraw() +draw_plot(pcoa_plot,x=0,y=0.5,width=0.5,height=0.5) +draw_plot(dhw_plot,x=0.5,y=0.5,width=0.5,height=0.44)+draw_plot(cor_plot,x=0.5,y=0,width=0.5,height=0.5)+draw_plot(cor_plot_symbionts_pco3,x=0,y=0,width=0.5,height=0.25)+draw_plot(cor_plot_symbionts_pco4,x=0,y=0.25,width=0.5,height=0.25)+draw_plot(dhw_plot,x=0.5,y=0.12,width=0.5,height=0.66) +theme(plot.background = element_rect(fill="white",color="transparent"))+draw_plot_label(label=c("a","b","c","d"),x=c(0,0.47,0,0.47),y=c(0.8,0.8,0.5,0.5),size=35)
+
+#Save global plot
+ggsave(covariate_plot,filename=paste0(figpath,"GWAS_covariates.png"),width=25,height=12,dpi=500)
+
+covariate_effect_plot=cowplot::ggdraw()+draw_plot(cor_plot,x=0.5,y=0,width=0.5,height=1)+draw_plot(cor_plot_symbionts_pco3,x=0,y=0.5,width=0.5,height=0.5)+draw_plot(cor_plot_symbionts_pco4,x=0,y=0,width=0.5,height=0.5) +theme(plot.background = element_rect(fill="white",color="transparent"))+draw_plot_label(label=c("c","d"),x=c(0,0.47),y=c(1,1),size=35)
+
+ggsave(covariate_effect_plot,filename=paste0(figpath,"GWAS_covariates_effects.png"),width=25,height=12,dpi=500)
+```
+
+
+
+#Save covariates per genomic cluster 
+```{r}
+#After considering the different option, we will use Pco3 from the global PcoA which provides the better discrimination of symbion types within each cluster to use as a covariate in the GWAS 
+for(c in clusters){
+  for(r1 in c(0.2,0.4)){
+    #Save covariate details for each group to use in GWAS
+    g=if_else(c=="Central/North GBR","Group1",if_else(c=="NC","Group3","Group2"))
+    #Combine symbiont info with individual 
+    Covariate_group=indivs %>% subset(r==r1 & Group==g) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% merge(pcoa_scores3 %>% dplyr::select(PCo3,PCo4,wgsID_short),by="wgsID_short",all.x=T)
+    
+    print(c)
+    print(r1)
+    print("Number of missing covariates")
+    print(sum(is.na(Covariate_group$PCo3)))
+      
+    #Add intercept and DHW collection
+    Covariate_group=Covariate_group %>% merge(metadata %>% dplyr::select(locationID,wgsID_short),by="wgsID_short") %>% merge(env %>% dplyr::select(Site.name,DHW_collection_5km),by.x="locationID",by.y="Site.name") %>% mutate(Intercept=1)
+      
+    #Output in txt format readily readable to convert to ped
+    Covariate_group=Covariate_group[,c("IID","Intercept","PCo3","PCo4","DHW_collection_5km")]
+    colnames(Covariate_group)=c("IID","Intercept","Symb_PCo3","Symb_PCo4","DHW_collection")
+    
+    #Round values
+    Covariate_group[,3:4]=round(Covariate_group[,3:4],3)
+      
+    write.table(Covariate_group,paste0(path,"GWAS_covariates/Covariates_symb_DHWcol_",g,"_relat",r1,".txt"),quote=F,row.names=F)
+  }
+}
+
+```
+
+
+#Save covariates into single dataframe for Group1,Group2,Group3 to perform a GWAS
+```{r}
+r1="0.2"
+global_indivs=read.table(paste0(path,"Genotype_data/Group123_Global_GWAS_relat",r1,".filelist.txt"),header=F,col.names=c("IID")) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID)))
+
+global_pop=read.table(paste0(path,"Genotype_data/Group123_Global_GWAS_relat",r1,"_popfile.txt"),header=F,col.names=c("IID","Group"),sep=" ")
+
+Covariate_global=global_indivs %>% merge(pcoa_scores3 %>% dplyr::select(PCo3,PCo4,wgsID_short),by="wgsID_short",all.x=T)
+  
+print(r1)
+print("Number of missing covariates")
+print(sum(is.na(Covariate_global$PCo3)))
+      
+#Add intercept and DHW collection
+Covariate_global=Covariate_global %>% merge(meta_colony %>% dplyr::select(locationID,wgsID_short),by="wgsID_short") %>% merge(env %>% dplyr::select(Site.name,DHW_collection_5km),by.x="locationID",by.y="Site.name") %>% mutate(Intercept=1)
+
+#Add group encoding 
+Covariate_global=Covariate_global %>% merge(global_pop,by="IID") %>% mutate(Group_X=if_else(Group!="Group3",0,1),Group_Y=if_else(Group!="Group1",1,0))
+
+#Output in txt format readily readable to convert to ped
+Covariate_global=Covariate_global[,c("IID","Intercept","PCo3","PCo4","DHW_collection_5km","Group_X","Group_Y")]
+colnames(Covariate_global)=c("IID","Intercept","Symb_PCo3","Symb_PCo4","DHW_collection","Group_X","Group_Y")
+    
+#Round values
+Covariate_global[,3:6]=round(Covariate_global[,3:6],3)
+      
+write.table(Covariate_global,paste0(path,"GWAS_covariates/Covariates_symb_DHWcol_","Group123","_relat",r1,".txt"),quote=F,row.names=F)
+```
+
+#Save covariates into single dataframe for Group1,Group2 to perform a GBR-wide GWAS 
+```{r}
+r1="0.2"
+global_indivs=read.table(paste0(path,"Genotype_data/Group12_Global_GWAS_relat",r1,".filelist.txt"),header=F,col.names=c("IID")) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID)))
+
+global_pop=read.table(paste0(path,"Genotype_data/Group12_Global_GWAS_relat",r1,"_popfile.txt"),header=F,col.names=c("IID","Group"),sep=" ")
+
+Covariate_global=global_indivs %>% merge(pcoa_scores3 %>% dplyr::select(PCo3,PCo4,wgsID_short),by="wgsID_short",all.x=T)
+  
+print(r1)
+print("Number of missing covariates")
+print(sum(is.na(Covariate_global$PCo3)))
+      
+#Add intercept and DHW collection
+Covariate_global=Covariate_global %>% merge(meta_colony %>% dplyr::select(locationID,wgsID_short),by="wgsID_short") %>% merge(env %>% dplyr::select(Site.name,DHW_collection_5km),by.x="locationID",by.y="Site.name") %>% mutate(Intercept=1)
+
+
+#Output in txt format readily readable to convert to ped
+Covariate_global=Covariate_global[,c("IID","Intercept","PCo3","PCo4","DHW_collection_5km")]
+colnames(Covariate_global)=c("IID","Intercept","Symb_PCo3","Symb_PCo4","DHW_collection")
+    
+#Round values
+Covariate_global[,3:4]=round(Covariate_global[,3:4],3)
+      
+write.table(Covariate_global,paste0(path,"GWAS_covariates/Covariates_symb_DHWcol_","Group12","_relat",r1,".txt"),quote=F,row.names=F)
+```
+
+#Create a covariate file for the in-situ mortality data that includes the max SST during the marine heatwave
+#This is to account for the fact not all corals experienced the same heat stress across environments 
+```{r}
+thermal_summary=read.csv(paste0(path,"In_situ_bleaching_mortality_data/Coralwatch_2023_2024_bleaching_summary.csv"),header=T)
+thermal_summary=thermal_summary %>% merge(metadata %>% dplyr::select(locationID,Lat) %>% distinct(locationID,.keep_all = T),by.x="locality",by.y="locationID")%>% arrange(desc(Lat))
+
+Covariate_group=indivs %>% subset(r==r1 & Group=="Group1") %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% merge(pcoa_scores3 %>% dplyr::select(PCo3,PCo4,wgsID_short),by="wgsID_short",all.x=T) %>% merge(metadata %>% dplyr::select(locationID,wgsID_short),by="wgsID_short") %>% merge(thermal_summary %>% distinct(locality,.keep_all = T) %>% dplyr::select(locality,SST_peak),by.x="locationID",by.y="locality")  %>% mutate(Intercept=1)
+
+Covariate_group=Covariate_group[,c("IID","Intercept","PCo3","PCo4","SST_peak")]
+colnames(Covariate_group)=c("IID","Intercept","Symb_PCo3","Symb_PCo4","SST_peak")
+    
+#Round values
+Covariate_group[,3:4]=round(Covariate_group[,3:4],3)
+      
+write.table(Covariate_group,paste0(path,"GWAS_covariates/Covariates_symb_DHWcol_Mortality_","Group1","_relat",r1,".txt"),quote=F,row.names=F)
+```
+

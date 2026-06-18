@@ -1,0 +1,184 @@
+---
+title: "Popgen_Assoc_studies"
+author: "Hugo DENIS"
+date: "2025-02-18"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# R script to select the environmental variable used in GEA analyses
+#And save the dataframes to use in RDA script
+
+#The probleme is to accomodate different sets of predictors among different populations with different number of reefs, collinearity between predictors
+#While allowing to separate as much as possible what is being driven from thermal environment from other predictors (e.g. Irradiance, Turbidity, Depth, etc..)
+
+```{r}
+library(ggplot2)
+library(dplyr)
+library(vegan)
+library(tibble)
+library(corrplot)
+```
+
+#Load data 
+```{r}
+path="C:/Users/Hugo/Documents/Data/3rd_manuscript_data/"
+figpath="C:/Users/Hugo/Documents/Figures/3rd_manuscript_figures/"
+
+#Load environmental data 
+env=read.csv(paste0(path,"Env_data/all_env_metrics_aspat_sites.csv"))
+
+#Load metadata 
+metadata=read.table(paste0(path,"Colony_metadata_Aspat_GBR_NC.txt"),header=T,sep="\t")
+metadata$Lat=as.numeric(metadata$Lat)
+metadata$Lon=as.numeric(metadata$Lon)
+
+#Set missing depths,Lon,Lat to the average depth,lon,lat at that site
+metadata <- metadata %>%
+  group_by(locationID) %>%
+  mutate(Depth_corrected = ifelse(
+    is.na(Depth_corrected),
+    mean(Depth_corrected, na.rm = TRUE),
+    Depth_corrected
+  ),Lat=ifelse(
+    is.na(Lat),
+    mean(Lat, na.rm = TRUE),
+    Lat
+  ),Lon=ifelse(
+    is.na(Lon),
+    mean(Lon, na.rm = TRUE),
+    Lat
+  )) %>%
+  ungroup()
+
+#Load list of individuals retained in each analysis 
+indiv=list.files(paste0(path,"Genotype_data/"),pattern="filelist.txt",full.names=T) %>% lapply(function(x)read.table(x,header=F) %>% mutate(Group=sub(".*filtered2_","",sub("_relat.*","",basename(x))),r=sub(".*relat","",sub(".filelist.*","",basename(x))))) %>% bind_rows()
+indiv$wgsID_short=sub("_.*","",sub(".*Aspat-","",indiv$V1))
+
+#Load PCs from a global PCA on host genotypes (Denis 2025 preprint)
+#GQ>20, Locus missingness<20, MAF>0.05, LD<0.2
+#The first three axis showing most of the significant variation are used 
+host_scores=read.csv(paste0(path,"host_pcscores_miss20_maf0.05_LD0.2.csv"))[,1:4]
+```
+
+1. Select environmental variables for within population RDA 
+```{r}
+#Define priority list of variables to include in order 
+vars=c("MMM_5km","DHW_avg_5km","SST_AR_5km","SSTmean_change_5km","Kd490_median","CF_median","Depth_corrected","Chla_median","UVR_median","SSTmax_99th_percentile_5km","skewness_5km","kurtosis_5km","DHW_max_5km","DHW_freq_sup8_5km","DHW_freq_sup4_5km")
+
+relat=0.2
+for(i in c(1,3,4)){
+  #Create individual environmental data for this population
+  env_indiv=metadata %>% subset(wgsID_short %in% indiv$wgsID_short[indiv$r==relat & indiv$Group==paste0("Group",i)])  %>% dplyr::select(c(wgsID_short,locationID,Depth_corrected)) %>% merge(env[,colnames(env) %in% c("Site.name",vars)],by.x="locationID",by.y="Site.name")
+  
+  #Drop sampling sites with less than 10 individuals 
+  site_counts=env_indiv %>% group_by(locationID) %>% dplyr::summarize(N=n_distinct(wgsID_short)) %>% mutate(Retained=if_else(N>=5,"Yes","No"))
+  env_indiv=env_indiv %>% subset(locationID %in% site_counts$locationID[site_counts$Retained=="Yes"])
+  
+  print(paste0("Excluded sites due to N<5 for Group",i))
+  print(site_counts$locationID[site_counts$Retained=="No"])
+
+  #Create dummy response matrix (not considered in VIF computation)
+  genotypes_matrix=data.matrix(data.table(V1=sample(0:2, nrow(env_indiv), replace = TRUE),V2=sample(0:2, nrow(env_indiv), replace = TRUE)))
+  
+  #Initialize the model predictors using priority list 
+  retained_vars=vars[1]
+  #Gradually increment RDA model complexity, maintaining all VIF<10
+  for(j in 2:(length(vars))){
+    test_vars=c(retained_vars,vars[j])
+    RDA_formula=as.formula(paste("genotypes_matrix",paste(test_vars,collapse="+"),sep="~"))
+    RDA=vegan::rda(RDA_formula,env_indiv)
+    vif=vif.cca(RDA)
+    
+    #If introducing a new variable does not cause any VIF>10 we add it to the list of predictors
+    if(sum(vif>=10)==0){
+      retained_vars=c(retained_vars,vars[j])
+    }
+  }
+  
+  #Get VIF value for final model 
+  RDA_formula_final=as.formula(paste("genotypes_matrix",paste(retained_vars,collapse="+"),sep="~"))
+  RDA_final=vegan::rda(RDA_formula_final,env_indiv)
+  vif_final=vif.cca(RDA_final)
+  
+  print(paste0("Final variables retained for Group",i))
+  print(vif_final)
+  
+  #Save detail of retained variables 
+  df_env=data.frame(Variable=names(vif_final),VIF=vif_final,Group=paste0("Group",i),r=relat,model="RDA")
+  write.csv(df_env,paste0(path,"RDA_predictors/Group",i,"_relat",relat,"_RDA_predictors_list.csv"),row.names=F,quote=F)
+  
+  env_indiv=env_indiv %>% dplyr::select(c(locationID,wgsID_short,retained_vars))
+  write.csv(env_indiv,paste0(path,"RDA_predictors/Group",i,"_relat",relat,"_RDA_predictors_values.csv"),row.names = F,quote=F)
+  
+  #Save the same env dataset for r>0.4 and Group4 for sensitivity analyses
+  if(i==4){
+    env_indiv=metadata %>% subset(wgsID_short %in% indiv$wgsID_short[indiv$r==0.4 & indiv$Group==paste0("Group",i)])  %>% dplyr::select(c(wgsID_short,locationID,Depth_corrected)) %>% merge(env[,colnames(env) %in% c("Site.name",vars)],by.x="locationID",by.y="Site.name")
+    
+    env_indiv=env_indiv %>% dplyr::select(c(locationID,wgsID_short,retained_vars))
+  write.csv(env_indiv,paste0(path,"RDA_predictors/Group",i,"_relat",0.4,"_RDA_predictors_values.csv"),row.names = F,quote=F)
+    
+  }
+
+}
+```
+
+2. Select environmental variables for the global pRDA model
+#Here we use a pRDA to control for population structure given populations are geographically separated 
+```{r}
+#Create individual environmental data for this population
+env_indiv=indiv %>% subset(Group=="Group1234") %>% subset(r==0.2) %>% dplyr::select(wgsID_short) %>% merge(dplyr::select(metadata,c(wgsID_short,locationID,Depth_corrected,Lon,Lat)),by="wgsID_short") %>% merge(env[,colnames(env) %in% c("Site.name",vars)],by.x="locationID",by.y="Site.name") %>% merge(host_scores,by="wgsID_short")
+
+#Drop sampling sites with less than 10 individuals 
+site_counts=env_indiv %>% group_by(locationID) %>% dplyr::summarize(N=n_distinct(wgsID_short)) %>% mutate(Retained=if_else(N>=5,"Yes","No"))
+env_indiv=env_indiv %>% subset(locationID %in% site_counts$locationID[site_counts$Retained=="Yes"])
+
+print(paste0("Excluded sites due to N<5 for "))
+print(site_counts$locationID[site_counts$Retained=="No"])
+
+#Create dummy response matrix (not considered in VIF computation)
+genotypes_matrix=data.matrix(data.table(V1=sample(0:2, nrow(env_indiv), replace = TRUE),V2=sample(0:2, nrow(env_indiv), replace = TRUE)))
+
+
+
+#Initialize the model predictors using priority list 
+retained_vars=vars[1]
+#Gradually increment RDA model complexity, maintaining all VIF<10
+
+#Instead of condtioning the RDA on host PCS (which could eliminate both the effect of IbD and natural selection) we attempt to remove
+#only the signal of IbD by conditioning on geographic coordinates (See Matz 2025)
+#Note that in practive given the spatial sampling design and geographic/env predictors being confounded most of the effect of natural 
+#selection will also be removed by doing so 
+
+for(j in 2:(length(vars))){
+  test_vars=c(retained_vars,vars[j])
+  RDA_formula=as.formula(paste(paste("genotypes_matrix",paste(test_vars,collapse="+"),sep="~"),"+Condition(Lon+Lat)"))
+  RDA=vegan::rda(RDA_formula,data=env_indiv)
+  vif=vif.cca(RDA)
+  
+  #If introducing a new variable does not cause any VIF>10 we add it to the list of predictors
+  if(sum(vif>=10)==0){
+    retained_vars=c(retained_vars,vars[j])
+  }
+}
+retained_vars=c(retained_vars,"Lon","Lat")
+
+#Get VIF value for final model 
+RDA_formula_final=as.formula(paste(paste("genotypes_matrix",paste(retained_vars,collapse="+"),sep="~"),"+Condition(Lon+Lat)"))
+RDA_final=vegan::rda(RDA_formula_final,env_indiv)
+vif_final=vif.cca(RDA_final)
+
+print(paste0("Final variables retained for Global pRDA",i))
+print(vif_final)
+
+#Save detail of retained variables 
+df_env=data.frame(Variable=names(vif_final),VIF=vif_final,Group=paste0("Group",i),r=relat,model="RDA")
+write.csv(df_env,paste0(path,"RDA_predictors/Group1234_relat",relat,"_pRDA_predictors_list.csv"),row.names=F,quote=F)
+
+env_indiv=env_indiv %>% dplyr::select(c(locationID,wgsID_short,retained_vars,Lon,Lat))
+write.csv(env_indiv,paste0(path,"RDA_predictors/Group1234_relat",relat,"_pRDA_predictors_values.csv"),row.names = F,quote=F)
+```
+

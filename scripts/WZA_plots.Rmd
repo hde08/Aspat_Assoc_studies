@@ -1,0 +1,312 @@
+---
+title: "GWAS plots"
+author: "Hugo DENIS"
+date: "2025-03-12"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(qvalue)
+library(vegan)
+library(cowplot)
+library(data.table)
+library(ggpubr)
+library(ggpmisc)
+```
+
+#Script to plot the results of genome scans aggregation using the WZA method (Booker 2023)
+
+#Load the data (p-values for each logi, genomic cluster and model)
+```{r}
+path="C:/Users/Hugo/Documents/Data/3rd_manuscript_data/"
+figpath="C:/Users/Hugo/Documents/Figures/3rd_manuscript_figures/"
+
+#Load metadata 
+metadata=read.table(paste0(path,"Colony_metadata_Aspat_GBR_NC.txt"),header=T,sep="\t")
+
+
+
+bed=read.table(paste0(path,"Reference_genome/Amil_scaffolds_final_v3_windows_10000bp.bed"),col.names=c("chr","start","end","windows_name"))
+chr_size=bed  %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>% arrange(chr_num) %>% group_by(chr_num) %>% summarise(size=max(end)-min(start)) %>% mutate(cumsize=cumsum(size)) %>% mutate(mid_point=round(cumsize-size/2))
+chr_size$cumsize_prev=c(0,chr_size$cumsize[1:13])
+```
+
+#1. Plot WZA results based on RDA genome scans 
+
+#Number of regions under repeated adaptation depending on window size
+```{r}
+Group="Group134"
+r="0.2"
+GQ="15"
+nlineages=3
+
+WINDOW_SIZES=c(5000,10000,20000,30000,40000,50000)
+
+#Set the q value threshold of WZA for different 
+q_LIST=c("0.1","0.05","0.01")
+repeated_windows=data.frame()
+GROUP_LIST=c("Group1","Group3","Group4")
+for(size in WINDOW_SIZES){
+
+  wza=intersect(list.files(paste0(path,"WZA_results/"),"RDA",full.names=T),list.files(paste0(path,"WZA_results/"),paste0("RDA_WZA_",as.character(size),"bp"),full.names=T)) %>% lapply(function(x)read.csv(x,header=T) %>% mutate(Group=paste0("Group",sub(".*Group","",sub("_GQ.*","",basename(x)))),GQ=paste0("GQ",sub(".*GQ","",sub("_relat.*","",basename(x)))),r=sub("_.*","",sub(".*relat","",basename(x))),type=if_else(r=="0.2","RDA","pRDA"),window_size=sub("bp.*","",sub(".*WZA_","",basename(x))))) %>% bind_rows()
+  
+  #Some p values have NA thus we remove them 
+  wza = wza  %>% subset(!is.na(Z_pVal) & Z_pVal!=0)
+  
+  for(q in q_LIST){
+    Group1=wza %>% subset(Group=="Group1"  & type=="RDA" & GQ==GQ)
+    Group3=wza %>% subset(Group=="Group3"  & type=="RDA" & GQ==GQ)
+    Group4=wza %>% subset(Group=="Group4"  & type=="RDA" & GQ==GQ)
+      
+    Group1$Z_qval=p.adjust(Group1$Z_pVal,method="BH")
+    Group3$Z_qval=p.adjust(Group3$Z_pVal,method="BH")
+    Group4$Z_qval=p.adjust(Group4$Z_pVal,method="BH")
+      
+    outlier_Group1=Group1$gene[Group1$Z_qval<q]
+    outlier_Group3=Group3$gene[Group3$Z_qval<q]
+    outlier_Group4=Group4$gene[Group4$Z_qval<q]
+      
+    all_windows <- c(outlier_Group1, outlier_Group3, outlier_Group4)
+    windows_counts <- table(all_windows)
+      
+    N_repeated2=sum(windows_counts==2)
+    N_repeated3=sum(windows_counts==3)
+  
+    repeated_windows=rbind(repeated_windows,data.frame(Window_size=size,GQ=GQ,q=q,Ntaxa=c(2,3),Nrepeated_windows=c(N_repeated2,N_repeated3)))
+    }
+  }
+
+
+#Get number of repeated signals using environmentally permuted data
+WINDOW_SIZES=c(2000,5000,10000,20000,50000)
+GQ_LIST=c("GQ15","GQ20")
+q_LIST=c("0.1","0.05","0.01")
+t="RDA"
+bootstrap_repeated_windows=data.frame()
+for(size in WINDOW_SIZES){
+  wza=intersect(list.files(paste0(path,"WZA/RDA_permuted_WZA/"),"RDA_envpermuted",full.names=T),list.files(paste0(path,"WZA/RDA_permuted_WZA/"),paste0(as.character(size),"bp"),full.names=T)) %>% lapply(function(x)read.csv(x,header=T) %>% mutate(Group=paste0("Group",sub(".*Group","",sub("_GQ.*","",basename(x)))),GQ=paste0("GQ",sub(".*GQ","",sub("_relat.*","",basename(x)))),r=sub("_.*","",sub(".*relat","",basename(x))),type=if_else(r=="0.2","RDA","pRDA"),window_size=sub("bp.*","",sub(".*WZA_","",basename(x))),Bootstrap=sub(".*permuted_","",sub("_WZA.*","",basename(x))))) %>% bind_rows()
+
+  #Some p values have NA thus we remove them 
+  wza = wza  %>% subset(!is.na(Z_pVal) & Z_pVal!=0)
+  
+  for(gq in GQ_LIST){
+    for(q in q_LIST){
+      Group1_all=wza %>% subset(Group=="Group1"  & type==t & GQ==gq)
+      Group3_all=wza %>% subset(Group=="Group3"  & type==t & GQ==gq)
+      Group4_all=wza %>% subset(Group=="Group4"  & type==t & GQ==gq)
+      
+      bootstrap_list=intersect(intersect(unique(Group1_all$Bootstrap),unique(Group3_all$Bootstrap)),unique(Group4_all$Bootstrap))
+      for(b in bootstrap_list){
+        Group1=Group1_all %>% subset(Bootstrap==b)
+        Group3=Group3_all %>% subset(Bootstrap==b)
+        Group4=Group4_all %>% subset(Bootstrap==b)
+        
+        Group1$Z_qval=p.adjust(Group1$Z_pVal,method="BH")
+        Group3$Z_qval=p.adjust(Group3$Z_pVal,method="BH")
+        Group4$Z_qval=p.adjust(Group4$Z_pVal,method="BH")
+        
+        outlier_Group1=Group1$gene[Group1$Z_qval<q]
+        outlier_Group3=Group3$gene[Group3$Z_qval<q]
+        outlier_Group4=Group4$gene[Group4$Z_qval<q]
+        
+        all_windows <- c(outlier_Group1, outlier_Group3, outlier_Group4)
+        windows_counts <- table(all_windows)
+        
+        N_repeated2=sum(windows_counts==2)
+        N_repeated3=sum(windows_counts==3)
+        
+         bootstrap_repeated_windows=rbind(bootstrap_repeated_windows,data.frame(Window_size=size,GQ=gq,Bootstrap=b,q=q,Ntaxa=c(2,3),Nrepeated_windows=c(N_repeated2,N_repeated3)))
+        
+      }
+      
+      
+  
+     
+      
+      
+    }
+  }
+}
+
+write.table(bootstrap_repeated_windows,paste0(path,"WZA/RDA_permuted_WZA/RDA_envpermuted_summary_pRDA_Group4.txt"),quote=F,row.names=F)
+
+bootstrap_summary=bootstrap_repeated_windows %>% group_by(Window_size,GQ,q,Ntaxa) %>% dplyr::summarize(meanRep=mean(Nrepeated_windows),sd=sd(Nrepeated_windows))
+colnames(bootstrap_summary)[5]="Nrepeated_windows"
+bootstrap_summary$q=paste0("Zw q.value <",bootstrap_summary$q)
+
+#Combine datasets together 
+repeated_windows=rbind(repeated_windows %>% mutate(sd=0,Type="real data"),bootstrap_env_summary %>% mutate(Type="env permutations" ))
+
+
+type_colors=c("#00724E","#551633")
+names(type_colors)=c("real data","env permutations")
+
+repeated_windows$Ntaxa=factor(repeated_windows$Ntaxa,levels=c("2","3"))
+repeated_windows$Type=factor(repeated_windows$Type,levels=c("real data","env permutations"))
+
+repeated_windows$Window_size=repeated_windows$Window_size/1000
+repeated_windows$q=paste0("q<",repeated_windows$q)
+
+repeated_plot=repeated_windows %>%  ggplot(aes(y=Nrepeated_windows,x=Window_size,color=Type,shape=Ntaxa))+
+  geom_line(size=1.5,linetype="dashed")+
+  geom_errorbar(
+    aes(ymin = Nrepeated_windows - sd, ymax = Nrepeated_windows+ sd,color=Type),
+    width = 0.4,
+    alpha = 1,size=1
+  )+
+  geom_point(alpha = 0.8, size = 6)  + theme_classic() +  # Scatter plot
+  scale_color_manual(values = type_colors,name="Dataset")+ theme(title=element_text(size=30,colour="black"),axis.text.x = element_text(size=30,colour="black",angle=45,vjust=1,hjust=1),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm")) + labs(x="Window size (kb)",y ="Number of windows",shape="N populations") +theme(legend.position="right",plot.background = element_rect(fill="white",color="transparent")) + facet_wrap(~q,ncol=3)+ 
+       theme(strip.text.x = element_text(size = 20,color="black"),strip.text.y = element_text(size = 20),strip.background = element_rect(fill = "white", color = NA))
+
+ggsave(repeated_plot,filename=paste0(figpath,"RDA_WZA_Nrepeated_windows_bysize.png"),width=16,height=10,dpi=320)
+
+
+#Same thing for single predictor RDA 
+Group="Group134"
+r="0.2"
+GQ="15"
+nlineages=3
+
+WINDOW_SIZES=c(5000,10000,20000,30000,40000,50000)
+
+#Set the q value threshold of WZA for different 
+q_LIST=c("0.1","0.05","0.01")
+repeated_windows=data.frame()
+GROUP_LIST=c("Group1","Group3","Group4")
+for(size in WINDOW_SIZES){
+
+  wza=intersect(list.files(paste0(path,"WZA_results/"),"RDA",full.names=T),list.files(paste0(path,"WZA_results/"),paste0("RDA_MMMonly_WZA_",as.character(size),"bp"),full.names=T)) %>% lapply(function(x)read.csv(x,header=T) %>% mutate(Group=paste0("Group",sub(".*Group","",sub("_GQ.*","",basename(x)))),GQ=paste0("GQ",sub(".*GQ","",sub("_relat.*","",basename(x)))),r=sub("_.*","",sub(".*relat","",basename(x))),type=if_else(r=="0.2","RDA","pRDA"),window_size=sub("bp.*","",sub(".*WZA_","",basename(x))))) %>% bind_rows()
+  
+  #Some p values have NA thus we remove them 
+  wza = wza  %>% subset(!is.na(Z_pVal) & Z_pVal!=0)
+  
+  for(q in q_LIST){
+    Group1=wza %>% subset(Group=="Group1"  & type=="RDA" & GQ==GQ)
+    Group3=wza %>% subset(Group=="Group3"  & type=="RDA" & GQ==GQ)
+    Group4=wza %>% subset(Group=="Group4"  & type=="RDA" & GQ==GQ)
+      
+    Group1$Z_qval=p.adjust(Group1$Z_pVal,method="BH")
+    Group3$Z_qval=p.adjust(Group3$Z_pVal,method="BH")
+    Group4$Z_qval=p.adjust(Group4$Z_pVal,method="BH")
+      
+    outlier_Group1=Group1$gene[Group1$Z_qval<q]
+    outlier_Group3=Group3$gene[Group3$Z_qval<q]
+    outlier_Group4=Group4$gene[Group4$Z_qval<q]
+      
+    all_windows <- c(outlier_Group1, outlier_Group3, outlier_Group4)
+    windows_counts <- table(all_windows)
+      
+    N_repeated2=sum(windows_counts==2)
+    N_repeated3=sum(windows_counts==3)
+    
+    #Find which groups had repeated window
+    repeated2=names(windows_counts[windows_counts==2])
+    data.frame(window=repeated2,Group1=repeated2 %in% outlier_Group1,Group3=repeated2 %in% outlier_Group3,Group4=repeated2 %in% outlier_Group4)
+  
+    repeated_windows=rbind(repeated_windows,data.frame(Window_size=size,GQ=GQ,q=q,Ntaxa=c(2,3),Nrepeated_windows=c(N_repeated2,N_repeated3)))
+    }
+  }
+
+repeated_windows$Type="real data"
+repeated_windows$sd=0
+
+type_colors=c("#00724E","#551633")
+names(type_colors)=c("real data","env permutations")
+
+repeated_windows$Ntaxa=factor(repeated_windows$Ntaxa,levels=c("2","3"))
+repeated_windows$Type=factor(repeated_windows$Type,levels=c("real data","env permutations"))
+
+repeated_windows$Window_size=repeated_windows$Window_size/1000
+repeated_windows$q=paste0("q<",repeated_windows$q)
+
+repeated_plot=repeated_windows %>%  ggplot(aes(y=Nrepeated_windows,x=Window_size,color=Type,shape=Ntaxa))+
+  geom_line(size=1.5,linetype="dashed")+
+  geom_errorbar(
+    aes(ymin = Nrepeated_windows - sd, ymax = Nrepeated_windows+ sd,color=Type),
+    width = 0.4,
+    alpha = 1,size=1
+  )+
+  geom_point(alpha = 0.8, size = 6)  + theme_classic() +  # Scatter plot
+  scale_color_manual(values = type_colors,name="Dataset")+ theme(title=element_text(size=30,colour="black"),axis.text.x = element_text(size=30,colour="black",angle=45,vjust=1,hjust=1),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm")) + labs(x="Window size (kb)",y ="Number of windows",shape="N populations") +theme(legend.position="right",plot.background = element_rect(fill="white",color="transparent")) + facet_wrap(~q,ncol=3)+ 
+       theme(strip.text.x = element_text(size = 20,color="black"),strip.text.y = element_text(size = 20),strip.background = element_rect(fill = "white", color = NA))
+
+ggsave(repeated_plot,filename=paste0(figpath,"RDA_MMMonly_WZA_Nrepeated_windows_bysize.png"),width=16,height=10,dpi=320)
+```
+
+#1. Plot WZA results based on acute stress GWAS 
+
+#Number of regions under repeated adaptation depending on window size
+```{r}
+r="0.2"
+GQ="15"
+nlineages=3
+
+WINDOW_SIZES=c(5000,10000,20000,30000,40000,50000)
+
+#Set the q value threshold of WZA for different 
+q_LIST=c("0.1","0.05","0.01")
+repeated_windows=data.frame()
+GROUP_LIST=c("Group1","Group2","Group3")
+for(size in WINDOW_SIZES){
+
+  wza=intersect(list.files(paste0(path,"WZA_results/"),"GEMMA",full.names=T),list.files(paste0(path,"WZA_results/"),paste0(size,"bp"),full.names=T)) %>% lapply(function(x)read.csv(x,header=T) %>% mutate(Group=paste0("Group",sub(".*Group","",sub("_GQ.*","",basename(x)))),GQ=paste0("GQ",sub(".*GQ","",sub("_relat.*","",basename(x)))),r=sub("_.*","",sub(".*relat","",basename(x))),window_size=sub("bp.*","",sub(".*WZA_","",basename(x))))) %>% bind_rows()
+  
+  #Some p values have NA thus we remove them 
+  wza = wza  %>% subset(!is.na(Z_pVal) & Z_pVal!=0)
+  
+  for(q in q_LIST){
+    Group1=wza %>% subset(Group=="Group1"   & GQ==GQ)
+    Group2=wza %>% subset(Group=="Group2"   & GQ==GQ)
+    Group3=wza %>% subset(Group=="Group3"   & GQ==GQ)
+      
+    Group1$Z_qval=p.adjust(Group1$Z_pVal,method="BH")
+    Group2$Z_qval=p.adjust(Group2$Z_pVal,method="BH")
+    Group3$Z_qval=p.adjust(Group3$Z_pVal,method="BH")
+      
+    outlier_Group1=Group1$gene[Group1$Z_qval<q]
+    outlier_Group2=Group2$gene[Group2$Z_qval<q]
+    outlier_Group3=Group3$gene[Group3$Z_qval<q]
+      
+    all_windows <- c(outlier_Group1, outlier_Group2, outlier_Group3)
+    windows_counts <- table(all_windows)
+      
+    N_repeated2=sum(windows_counts==2)
+    N_repeated3=sum(windows_counts==3)
+  
+    repeated_windows=rbind(repeated_windows,data.frame(Window_size=size,GQ=GQ,q=q,Ntaxa=c(2,3),Nrepeated_windows=c(N_repeated2,N_repeated3)))
+    }
+  }
+
+repeated_windows$Type="real data"
+repeated_windows$sd=0
+
+type_colors=c("#2cb5c0","#551633")
+names(type_colors)=c("real data","env permutations")
+
+repeated_windows$Ntaxa=factor(repeated_windows$Ntaxa,levels=c("2","3"))
+repeated_windows$Type=factor(repeated_windows$Type,levels=c("real data","env permutations"))
+
+repeated_windows$Window_size=repeated_windows$Window_size/1000
+repeated_windows$q=paste0("q<",repeated_windows$q)
+
+repeated_plot=repeated_windows %>%  ggplot(aes(y=Nrepeated_windows,x=Window_size,color=Type,shape=Ntaxa))+
+  geom_line(size=1.5,linetype="dashed")+
+  geom_errorbar(
+    aes(ymin = Nrepeated_windows - sd, ymax = Nrepeated_windows+ sd,color=Type),
+    width = 0.4,
+    alpha = 1,size=1
+  )+
+  geom_point(alpha = 0.8, size = 6)  + theme_classic() +  # Scatter plot
+  scale_color_manual(values = type_colors,name="Dataset")+ theme(title=element_text(size=30,colour="black"),axis.text.x = element_text(size=30,colour="black",angle=45,vjust=1,hjust=1),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm")) + labs(x="Window size (kb)",y ="Number of windows",shape="N populations") +theme(legend.position="right",plot.background = element_rect(fill="white",color="transparent")) + facet_wrap(~q,ncol=3)+ 
+       theme(strip.text.x = element_text(size = 20,color="black"),strip.text.y = element_text(size = 20),strip.background = element_rect(fill = "white", color = NA))
+
+ggsave(repeated_plot,filename=paste0(figpath,"GEMMA_WZA_Nrepeated_windows_bysize.png"),width=16,height=10,dpi=320)
+```
+
+

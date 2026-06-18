@@ -1,0 +1,210 @@
+---
+title: "GWAS_covariates"
+author: "Hugo DENIS"
+date: "2025-05-13"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Save symbionts Pco2 coordinates and DHW at time of collection to include as covariates in GWAS models
+
+#Install packages
+```{r}
+library(ggplot2)
+library(dplyr)
+library(ggpmisc)
+library(ggpubr)
+library(cowplot)
+```
+
+#Load the necessary data 
+```{r}
+path="C:/Users/Hugo/Documents/Data/3rd_manuscript_data/"
+figpath="C:/Users/Hugo/Documents/Figures/3rd_manuscript_figures/"
+
+#Metadata
+metadata=read.table(paste0(path,"Colony_metadata_Aspat_GBR_NC.txt"),header=T,sep="\t")
+
+env=read.csv(paste0(path,"Env_data/all_env_metrics_aspat_sites.csv"))
+
+#Load details of genotyped individuals 
+indivs=list.files(paste0(path,"Genotype_data/"),".filelist",full.names=T) %>% lapply(function(x)read.table(x,col.names=c("IID")) %>% mutate(r=sub(".*relat","",sub(".filelist.*","",basename(x))),Group=sub(".*filtered2_","",sub("_relat.*","",basename(x))))) %>% bind_rows()
+
+#Symbiont ITS2 assignation
+symb=read.table(paste0(path,"Symbiont_data/","D2s_50M_dist_matrix_ITS2_assignation.txt"),check.names=F,sep="\t",header=T)
+
+#Symbiont kmer D2S data 
+kmer_mat=as.matrix(read.table(paste0(path,"Symbiont_data/D2s_dist_matrix_aspat_clean.txt"),check.names = F))
+Nreads=read.table(paste0(path,"Symbiont_data/Mapped_symbiont_read_counts_fasta.txt"),col.names=c("sample","Nreads")) %>% mutate(wgsID_short=sub("_.*","",sub(".*Aspat-","",basename(sample))))
+```
+
+#Plot symbiont community results 
+#Here we retain all samples, even those having less than 50M reads as we want to include it as covariates in GEMMA analyses 
+```{r}
+#Single PCoA plot using all samples 
+indivs=indivs %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID)))
+kmer_mat3=kmer_mat[rownames(kmer_mat) %in% indivs$wgsID_short,colnames(kmer_mat) %in% indivs$wgsID_short]
+  
+N3=nrow(kmer_mat3)
+  
+library(ggExtra)
+  
+#Plot the results of each PcoA
+pcoa3 <- cmdscale(as.dist(kmer_mat3), eig = TRUE, k = 10,add=TRUE)
+pcoa_scores3 <- data.frame(pcoa3$points)
+colnames(pcoa_scores3)=paste0("PCo",seq(1,10))
+pcoa_scores3$wgsID_short=rownames(pcoa_scores3)
+pcoa_eigenvalues3 <- pcoa3$eig
+expl3=pcoa_eigenvalues3 / sum(pcoa_eigenvalues3) * 100
+pcoa_scores3=pcoa_scores3 %>% merge(symb %>% dplyr::select("wgsID_short","ITS2"),by="wgsID_short",all.x=T) %>% merge(meta_colony %>% dplyr::select(wgsID_short,Geographic_cluster),by="wgsID_short")
+  
+cluster_colors=c("#6E3610","#D38B46","#4EC49B","#00724E")
+names(cluster_colors)=c("C3k","C3k/C3bo","C50b","C50c")
+Coef=3
+text_size=30
+  
+#Plot the ordination for best discriminating axes (3 and 4)
+i=3
+axis1=i
+axis2=i+1
+pco1_percent1 <- round(expl3[axis1], 1)
+pco2_percent1 <- round(expl3[axis2], 1)
+
+pcoa_plot <- ggplot(aes_string(x = paste0("PCo",axis1), y = paste0("PCo",axis2),color="ITS2",shape="Geographic_cluster"),data = pcoa_scores3) +
+  # Plot site scores
+  geom_point( size = 5,alpha=0.8) +
+  # Labels and theme
+  labs(x = paste0("PCo",axis1," (",pco1_percent1,"%)"), y = paste0("PCo",axis2," (",pco2_percent1,"%)"), title = "") + theme_classic()+ theme(plot.title=element_text(size=text_size,color="black"),axis.text.x=element_text(size=text_size,color="black",angle=0,hjust=0.95),axis.text.y=element_text(size=text_size,color="black"),axis.title.x = element_text(size=text_size,color="black"),axis.title.y = element_text(size=text_size,color="black",margin = margin(t = 0, r = 7, b = 0, l = 0)),legend.title = element_text(size=text_size,color="black",margin = margin(t = 0, r = 20, b = 15, l = 0)),legend.text = element_text(size=text_size,color="black"),legend.position ="bottom",legend.background = element_rect(fill = "transparent"),panel.background = element_rect(colour = "black", size=1.5),plot.background = element_rect(fill="white",color="white"),legend.key = element_blank(),legend.box="vertical")+ theme(legend.key.width=unit(0.7,"cm"),legend.key.height=unit(1,"cm")) + scale_color_manual(values=cluster_colors) + labs(color="Majority ITS2",shape="Host Population") +
+  guides(
+    color = guide_legend( nrow = 1),
+    shape = guide_legend( nrow = 1)
+  ) + scale_shape_manual(values=c(15,16,17,3),
+  labels = c("CB" = "CB", 
+             "NC" = "NC", 
+             "Central/North GBR" = "C/N GBR", 
+             "South GBR" = "S GBR")
+)
+
+pcoa_plot <- ggExtra::ggMarginal(
+  pcoa_plot, 
+  type = "density",  # This will add density plots on the sides
+  size = 3,          # Size of the marginal plot
+  fill = "white",groupColour = TRUE,  # Use color aesthetic for line color
+  groupFill = TRUE
+) 
+```
+
+#Plot the distribution of DHW collection at the time of sampling 
+```{r}
+host_colors=c("#CC6677","#56c4c7","#deaed2","#D38B46")
+names(host_colors)=c("CB","Central/North GBR","South GBR","NC")
+
+site_labels=c("Bellona Ouest"="BELO","Bellona Sud"="BELS","Chesterfields NE"="CHNE","Chesterfields NO"="CHNO","Chesterfields SO"="CHSO",  "Chicken"="OCCH","Davies"="OCDA","Fitzroy Island"="FITI","Fitzroy Reef"="FITR","Heron"="CBHE","Hicks"="HICK","Ile Verte"="ILVE",         
+"Ilot Contrariete"="ILCO","Ilot Deverd"="ILDE","Ilot Loop"="ILLO","Kelso"="KELS","Lady Musgrave"="CBLM","Mackay"="MACK","Martin"="MART"   ,"Moore"="ONMO","No Name"="NONA","North Direction"="NDIR","Pelorus"="PAPE","Plateau de Koniene"="KONI","Pointe de Poum"="POUM","Recif Mara"="MARA","Recif Snark"="SNARK","Recif du Prony"="PRON","St Crispin"="STCR")
+
+dhw_data=env %>% subset(Country=="Australia") %>% merge(metadata %>% dplyr::select(locationID,Geographic_cluster) %>% distinct(locationID,.keep_all = T),by.x="Site.name",by.y="locationID") %>% arrange(Geographic_cluster,Lat)
+dhw_data$Site.name=factor(dhw_data$Site.name,levels=dhw_data$Site.name)
+
+dhw_plot=env %>% subset(Country=="Australia") %>% merge(metadata %>% dplyr::select(locationID,Geographic_cluster) %>% distinct(locationID,.keep_all = T),by.x="Site.name",by.y="locationID") %>% ggplot(aes(x = Site.name, y = DHW_collection_5km, fill = Geographic_cluster)) +
+  geom_bar(color="black",size=0.5,stat="identity")+ scale_fill_manual(values=host_colors) + theme_classic()+
+    theme(plot.background = element_rect(fill="transparent",color="transparent"),panel.background = element_rect(fill="white",color="black",size=1.5),axis.text.x=element_text(color="black",size=20,angle=45,hjust=0.95),axis.text.y=element_text(color="black",size=20),axis.title.x = element_text(color="black",size=25),axis.title.y = element_text(color="black",size=25),axis.ticks.length = unit(0.3, "cm"),axis.ticks = element_line(size = 1.2),strip.text=element_text(size=25,color="black"),strip.background = element_rect(fill="white",color="black",size=1.5),legend.position="none")  + labs(y="DHW at time of sampling (°C weeks)",x="Reef site")+
+  scale_x_discrete(labels = as_labeller(site_labels)) + facet_wrap(~Geographic_cluster,ncol=2,scales="free_x")
+
+
+#Combine plots
+covariate_plot=cowplot::ggdraw() +draw_plot(pcoa_plot,x=0,y=0,width=0.5,height=1) +draw_plot(dhw_plot,x=0.5,y=0.12,width=0.5,height=0.66) +theme(plot.background = element_rect(fill="white",color="transparent"))+draw_plot_label(label=c("a","b"),x=c(0,0.47),y=c(0.8,0.8),size=35)
+
+#Save global plot
+ggsave(covariate_plot,filename=paste0(figpath,"GWAS_covariates.png"),width=25,height=12,dpi=500)
+```
+
+
+#Save covariates per genomic cluster 
+```{r}
+#After considering the different option, we will use Pco3 from the global PcoA which provides the better discrimination of symbion types within each cluster to use as a covariate in the GWAS 
+for(c in clusters){
+  for(r1 in c(0.2,0.4)){
+    #Save covariate details for each group to use in GWAS
+    g=if_else(c=="Central/North GBR","Group1",if_else(c=="NC","Group3","Group2"))
+    #Combine symbiont info with individual 
+    Covariate_group=indivs %>% subset(r==r1 & Group==g) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% merge(pcoa_scores3 %>% dplyr::select(PCo3,PCo4,wgsID_short),by="wgsID_short",all.x=T)
+    
+    print(c)
+    print(r1)
+    print("Number of missing covariates")
+    print(sum(is.na(Covariate_group$PCo3)))
+      
+    #Add intercept and DHW collection
+    Covariate_group=Covariate_group %>% merge(metadata %>% dplyr::select(locationID,wgsID_short),by="wgsID_short") %>% merge(env %>% dplyr::select(Site.name,DHW_collection_5km),by.x="locationID",by.y="Site.name") %>% mutate(Intercept=1)
+      
+    #Output in txt format readily readable to convert to ped
+    Covariate_group=Covariate_group[,c("IID","Intercept","PCo3","PCo4","DHW_collection_5km")]
+    colnames(Covariate_group)=c("IID","Intercept","Symb_PCo3","Symb_PCo4","DHW_collection")
+    
+    #Round values
+    Covariate_group[,3:4]=round(Covariate_group[,3:4],3)
+      
+    write.table(Covariate_group,paste0(path,"GWAS_covariates/Covariates_symb_DHWcol_",g,"_relat",r1,".txt"),quote=F,row.names=F)
+  }
+}
+
+```
+
+#Save covariates into single dataframe for Group1,Group2,Group3 to perform a GWAS
+```{r}
+r1="0.2"
+global_indivs=read.table(paste0(path,"Genotype_data/Group123_Global_GWAS_relat",r1,".filelist.txt"),header=F,col.names=c("IID")) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID)))
+
+global_pop=read.table(paste0(path,"Genotype_data/Group123_Global_GWAS_relat",r1,"_popfile.txt"),header=F,col.names=c("IID","Group"),sep=" ")
+
+Covariate_global=global_indivs %>% merge(pcoa_scores3 %>% dplyr::select(PCo3,PCo4,wgsID_short),by="wgsID_short",all.x=T)
+  
+print(r1)
+print("Number of missing covariates")
+print(sum(is.na(Covariate_global$PCo3)))
+      
+#Add intercept and DHW collection
+Covariate_global=Covariate_global %>% merge(meta_colony %>% dplyr::select(locationID,wgsID_short),by="wgsID_short") %>% merge(env %>% dplyr::select(Site.name,DHW_collection_5km),by.x="locationID",by.y="Site.name") %>% mutate(Intercept=1)
+
+#Add group encoding 
+Covariate_global=Covariate_global %>% merge(global_pop,by="IID") %>% mutate(Group_X=if_else(Group!="Group3",0,1),Group_Y=if_else(Group!="Group1",1,0))
+
+#Output in txt format readily readable to convert to ped
+Covariate_global=Covariate_global[,c("IID","Intercept","PCo3","PCo4","DHW_collection_5km","Group_X","Group_Y")]
+colnames(Covariate_global)=c("IID","Intercept","Symb_PCo3","Symb_PCo4","DHW_collection","Group_X","Group_Y")
+    
+#Round values
+Covariate_global[,3:6]=round(Covariate_global[,3:6],3)
+      
+write.table(Covariate_global,paste0(path,"GWAS_covariates/Covariates_symb_DHWcol_","Group123","_relat",r1,".txt"),quote=F,row.names=F)
+```
+
+#Save covariates into single dataframe for Group1,Group2 to perform a GBR-wide GWAS 
+```{r}
+r1="0.2"
+global_indivs=read.table(paste0(path,"Genotype_data/Group12_Global_GWAS_relat",r1,".filelist.txt"),header=F,col.names=c("IID")) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID)))
+
+global_pop=read.table(paste0(path,"Genotype_data/Group12_Global_GWAS_relat",r1,"_popfile.txt"),header=F,col.names=c("IID","Group"),sep=" ")
+
+Covariate_global=global_indivs %>% merge(pcoa_scores3 %>% dplyr::select(PCo3,PCo4,wgsID_short),by="wgsID_short",all.x=T)
+  
+print(r1)
+print("Number of missing covariates")
+print(sum(is.na(Covariate_global$PCo3)))
+      
+#Add intercept and DHW collection
+Covariate_global=Covariate_global %>% merge(meta_colony %>% dplyr::select(locationID,wgsID_short),by="wgsID_short") %>% merge(env %>% dplyr::select(Site.name,DHW_collection_5km),by.x="locationID",by.y="Site.name") %>% mutate(Intercept=1)
+
+
+#Output in txt format readily readable to convert to ped
+Covariate_global=Covariate_global[,c("IID","Intercept","PCo3","PCo4","DHW_collection_5km")]
+colnames(Covariate_global)=c("IID","Intercept","Symb_PCo3","Symb_PCo4","DHW_collection")
+    
+#Round values
+Covariate_global[,3:4]=round(Covariate_global[,3:4],3)
+      
+write.table(Covariate_global,paste0(path,"GWAS_covariates/Covariates_symb_DHWcol_","Group12","_relat",r1,".txt"),quote=F,row.names=F)
+```

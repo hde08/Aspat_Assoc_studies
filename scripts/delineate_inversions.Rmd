@@ -1,0 +1,83 @@
+---
+title: "RDA"
+author: "Hugo DENIS"
+date: "2025-03-10"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Quick custom script to delineate inversions based on SNP-level statistic (e.g. pvalue) from genome scans tools (e.g. pcadapt)
+
+```{r}
+library(dplyr)
+library(tidyr)
+```
+
+#Load the test statistic
+```{r}
+Group="Group1"
+
+path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/Inversions_files/"
+
+result_all=readRDS(paste0(path,"pcadapt_results_",Group,".rds"))
+
+#Load chromosome sizes from the reference genome
+chr_size=read.table(paste0("/nvme/disk0/lecellier_data/WGS_GBR_data/Ref_genomes/Amil_scaffolds_final_v3.fa.fai"),col.names=c("chr","size","offset","nbase","width")) %>% subset(chr %in% paste0("scaffold_",seq(1,14))) %>% mutate(cumsize=cumsum(size)) %>% mutate(mid_point=round(cumsize-size/2))
+chr_size$cumsize_prev=c(0,chr_size$cumsize[1:13])
+chr_size$chr_num=sub("scaffold_","",chr_size$chr)
+```
+
+#Look at the distribution of the test statistic to set significance threshold
+```{r}
+summary(-log10(result$pval))
+```
+
+#Delineate and name inversions 
+```{r}
+threshold=15
+
+inversions_df=data.frame()
+inversion_number=1
+
+for(c in unique(result_all$chr)){
+  result=result_all %>% subset(chr==c) %>% arrange(pos)
+  sig=-log10(result$pval)>=threshold
+  
+  #Smooth the signal 
+  for(i in 2:(length(sig)-1)){
+    if(!sig[i] & sig[i-1] & sig[i+1]){
+      sig[i]=TRUE
+    }
+  }
+  
+  for(i in 2:nrow(result)){
+    
+    #Initialize inversion
+    if(sig[i]& !sig[i-1]){
+      chr=result$chr[i]
+      start=result$pos[i]
+      end=start
+    #Increment inversion coordinates 
+    } else if(sig[i]& sig[i-1]){
+      end=result$pos[i]
+    #End inversion 
+    } else if(!sig[i] & sig[i-1]){
+      inversion_name=paste0("L",as.character(inversion_number))
+      inversion_number=inversion_number+1
+      inversions_df=rbind(inversions_df,data.frame(inversion=inversion_name,chr=chr,start=start,end=end))
+    }
+  }
+}
+
+#Visualy there are only 1 inversion per chromosome
+#So we concatenate regions to smooth the signal
+inversions_df_smooth=inversions_df %>% group_by(chr) %>% mutate(min_start=min(start),max_end=max(end)) %>% slice_head(n=1)
+inversions_df_smooth$inversion=paste0("L",seq(1,nrow(inversions_df_smooth)))
+inversions_df_smooth=inversions_df_smooth %>% mutate(size=max_end-min_start) %>% mutate(start=min_start,end=max_end)
+
+write.table(inversions_df_smooth %>% dplyr::select(-c(min_start,max_end)),paste0(path,"inversion_coordinates_",Group,"_pcadapt.txt"),quote=F,row.names=F)
+```
+

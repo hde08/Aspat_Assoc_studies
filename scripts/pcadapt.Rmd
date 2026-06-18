@@ -1,0 +1,938 @@
+---
+title: "RDA"
+author: "Hugo DENIS"
+date: "2025-03-10"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Rscript to find loci under natural selection in the hard coral Acropora spathulata
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(tidyr)
+library(pcadapt)
+library(stats)
+```
+
+#Load VCF file data 
+#20% missing data
+#MAF>0.05
+#Within each population 
+```{r}
+#Load metadata
+metadata=read.table(paste0("/nvme/disk0/lecellier_data/WGS_GBR_NC_data/","Colony_metadata_Aspat_GBR_NC.txt"),header=T,sep="\t")
+
+Group="Group1"
+
+path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/Inversions_files/"
+figpath="/home/hdenis/Coral-Genomics/Figures/Inversions/"
+
+filename=read.pcadapt(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_",Group,".bed"),type="bed")
+
+#Load chromosome sizes from the reference genome
+chr_size=read.table(paste0("/nvme/disk0/lecellier_data/WGS_GBR_data/Ref_genomes/Amil_scaffolds_final_v3.fa.fai"),col.names=c("chr","size","offset","nbase","width")) %>% subset(chr %in% paste0("scaffold_",seq(1,14))) %>% mutate(cumsize=cumsum(size)) %>% mutate(mid_point=round(cumsize-size/2))
+chr_size$cumsize_prev=c(0,chr_size$cumsize[1:13])
+chr_size$chr_num=sub("scaffold_","",chr_size$chr)
+```
+
+#Run pcadapt using a large number of principal components 
+```{r}
+x=pcadapt(input=filename,K=10)
+
+
+
+png(paste0(figpath,"pcadapt_",Group,"_screeplot.png"),width=400,height=400)
+plot(x,option="screeplot")
+dev.off()
+```
+
+#Do a quick visualization of results 
+#It does look like there is a bit of structure here, need to check for presence of clones or related individuals 
+```{r}
+scores_df=as.data.frame(x$scores)
+colnames(scores_df)=paste0("PC",seq(1,10,1))
+
+#Add metadata to color by location
+
+fam=read.table(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_",Group,".fam"))
+colnames(fam)=c("FID","IID","PID","MID","SEX","PHENO")
+fam$wgsID_short=sub("_pe_aln.*","",sub(".*Aspat-","",sub("_L.*","",fam$IID)))
+
+scores_df$wgsID_short=fam$wgsID_short
+scores_df=scores_df %>% merge(metadata %>% dplyr::select(locationID,wgsID_short),by="wgsID_short")
+
+PCA_plot=ggplot(scores_df,aes(x=PC1,y=PC2,color=locationID))+
+  geom_point(size=2)+
+  theme_minimal()+
+  labs(x="PC1",y="PC2")+
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 35),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1),
+    legend.position = "right",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  )
+
+ggsave(PCA_plot,filename=paste0(figpath,"Global_PCA_",Group,".png"),width=20,height=10,dpi=320)
+```
+
+#Test performing the same PCA on LD-pruned dataset
+#As expected the peak is no longer visible the LD pruned dataset 
+```{r}
+filename=read.pcadapt(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_LD0.2_",Group,".bed"),type="bed")
+
+x=pcadapt(input=filename,K=10)
+
+scores_df=as.data.frame(x$scores)
+colnames(scores_df)=paste0("PC",seq(1,10,1))
+
+#Add metadata to color by location
+
+fam=read.table(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_",Group,".fam"))
+colnames(fam)=c("FID","IID","PID","MID","SEX","PHENO")
+fam$wgsID_short=sub("_pe_aln.*","",sub(".*Aspat-","",sub("_L.*","",fam$IID)))
+
+scores_df$wgsID_short=fam$wgsID_short
+scores_df=scores_df %>% merge(metadata %>% dplyr::select(locationID,wgsID_short),by="wgsID_short")
+
+PCA_plot=ggplot(scores_df,aes(x=PC1,y=PC2,color=locationID))+
+  geom_point(size=4)+
+  theme_minimal()+
+  labs(x="PC1",y="PC2")+
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 35),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1),
+    legend.position = "right",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  )
+
+ggsave(PCA_plot,filename=paste0(figpath,"Global_PCA_",Group,"_LD0.2.png"),width=15,height=10,dpi=320)
+
+#Make the manhattan plot 
+#Read genomic coordinates
+x=pcadapt(input=filename,K=1)
+
+bim=read.table(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_LD0.2_",Group,".bim"))
+colnames(bim)=c("chr","snp","cm","pos","a1","a2")
+
+#Extract necessary data
+pvals=x$pvalues
+
+df=data.frame(chr=bim$chr,pos=bim$pos,pval=pvals)
+
+#Filter out SNPs with NA values
+df=df %>% subset(!is.na(pval))
+
+#Assing SNPs with 0 values to finite values
+df$pval[df$pval==0]=min(df$pval[df$pval!=0])
+
+#Create cumulative genomic positions for plotting
+df=df %>%
+    arrange(chr, pos) %>%
+    left_join(chr_size, by = "chr") %>%
+    mutate(
+      cumpos =pos+cumsize_prev) %>%
+    ungroup()
+
+#Determine a significance threshold 
+df$p.adj=p.adjust(df$pval,method="bonferroni")
+
+#Encode chromosome numbers as numeric
+df$chr_num=sub("scaffold_","",df$chr)
+
+#Encode differently SNPs with pvalue above significance threshold (Bonferroni correction, alpha=0.05)
+significance_threshold=0.05
+df$chr_num[df$p.adj<significance_threshold]=15
+
+df$optimal_K=K
+
+chr_colors <- rep(c("grey60", "lightgrey"), length.out = length(unique(chr_size$chr)))
+chr_colors=c(chr_colors,"darkred")
+names(chr_colors)=seq(1,15)
+
+#Define maximum value for y axis 
+max_y <- max(-log10(df$p.adj), na.rm = TRUE) + 10
+      
+#Make Manhatan plot and save
+man_plot=df %>%  ggplot(aes(y=-log10(pval),x=cumpos,color=factor(chr_num)))  + theme_linedraw()+
+      geom_hline(yintercept = -log10(max(df$pval[df$chr_num==15])),color="black", linetype = "dashed",size=1.5)+
+    geom_point(alpha = 1, size = 4,show.legend = F)+
+    scale_color_manual(values = chr_colors) +
+    scale_x_continuous(breaks=chr_size$mid_point,labels=chr_size$chr_num,expand=c(0.01,0)) +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 35),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1),
+    legend.position = "none",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  ) + labs(x="Chromosome #",y = expression(-log[10](P)),title="")+ scale_y_continuous(expand=c(0,0),limits = c(0,max_y))
+
+ggsave(man_plot,filename=paste0(figpath,"pcadapt_",Group,"_LD0.2_manhatan_plot.png"),width=20,height=10,dpi=320)
+
+```
+
+#Test repeating the process for Group3 after thinning to the same amount of SNPs as Group1
+```{r}
+filename=read.pcadapt(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_",Group,"_thinned13k_random.bed"),type="bed")
+
+x=pcadapt(input=filename,K=10)
+
+png(paste0(figpath,"pcadapt_",Group,"thinned130k_screeplot.png"),width=400,height=400)
+plot(x,option="screeplot")
+dev.off()
+
+
+scores_df=as.data.frame(x$scores)
+colnames(scores_df)=paste0("PC",seq(1,10,1))
+
+#Add metadata to color by location
+
+fam=read.table(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_",Group,".fam"))
+colnames(fam)=c("FID","IID","PID","MID","SEX","PHENO")
+fam$wgsID_short=sub("_pe_aln.*","",sub(".*Aspat-","",sub("_L.*","",fam$IID)))
+
+scores_df$wgsID_short=fam$wgsID_short
+scores_df=scores_df %>% merge(metadata %>% dplyr::select(locationID,wgsID_short),by="wgsID_short")
+
+PCA_plot=ggplot(scores_df,aes(x=PC1,y=PC2,color=locationID))+
+  geom_point(size=4)+
+  theme_minimal()+
+  labs(x="PC1",y="PC2")+
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 35),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1),
+    legend.position = "right",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  )
+
+ggsave(PCA_plot,filename=paste0(figpath,"Global_PCA_",Group,"_thinned_130k.png"),width=15,height=10,dpi=320)
+
+#Make the manhattan plot 
+#Read genomic coordinates
+x=pcadapt(input=filename,K=3)
+
+bim=read.table(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_",Group,"_thinned13k_random.bim"))
+colnames(bim)=c("chr","snp","cm","pos","a1","a2")
+
+#Extract necessary data
+pvals=x$pvalues
+
+df=data.frame(chr=bim$chr,pos=bim$pos,pval=pvals)
+
+#Filter out SNPs with NA values
+df=df %>% subset(!is.na(pval))
+
+#Assing SNPs with 0 values to finite values
+df$pval[df$pval==0]=min(df$pval[df$pval!=0])
+
+#Create cumulative genomic positions for plotting
+df=df %>%
+    arrange(chr, pos) %>%
+    left_join(chr_size, by = "chr") %>%
+    mutate(
+      cumpos =pos+cumsize_prev) %>%
+    ungroup()
+
+#Determine a significance threshold 
+df$p.adj=p.adjust(df$pval,method="bonferroni")
+
+#Encode chromosome numbers as numeric
+df$chr_num=sub("scaffold_","",df$chr)
+
+#Encode differently SNPs with pvalue above significance threshold (Bonferroni correction, alpha=0.05)
+significance_threshold=0.05
+df$chr_num[df$p.adj<significance_threshold]=15
+
+df$optimal_K=K
+
+chr_colors <- rep(c("grey60", "lightgrey"), length.out = length(unique(chr_size$chr)))
+chr_colors=c(chr_colors,"darkred")
+names(chr_colors)=seq(1,15)
+
+#Define maximum value for y axis 
+max_y <- max(-log10(df$p.adj), na.rm = TRUE) + 10
+      
+#Make Manhatan plot and save
+man_plot=df %>%  ggplot(aes(y=-log10(pval),x=cumpos,color=factor(chr_num)))  + theme_linedraw()+
+      geom_hline(yintercept = -log10(max(df$pval[df$chr_num==15])),color="black", linetype = "dashed",size=1.5)+
+    geom_point(alpha = 1, size = 4,show.legend = F)+
+    scale_color_manual(values = chr_colors) +
+    scale_x_continuous(breaks=chr_size$mid_point,labels=chr_size$chr_num,expand=c(0.01,0)) +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 35),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1),
+    legend.position = "none",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  ) + labs(x="Chromosome #",y = expression(-log[10](P)),title="")+ scale_y_continuous(expand=c(0,0),limits = c(0,max_y))
+
+ggsave(man_plot,filename=paste0(figpath,"pcadapt_",Group,"_thinned130k_manhatan_plot.png"),width=20,height=10,dpi=320)
+
+```
+
+#Run again pcadpat using the optimal number of clusters K=1
+```{r}
+K=3
+x=pcadapt(input=filename,K=K)
+```
+
+#Visualize the distribution of p-values along the genome 
+```{r}
+plot(x,option="manhattan")
+
+png(paste0(figpath,"pcadapt_",Group,"_qq_plot.png"),width=400,height=400)
+plot(x,option="qqplot")
+dev.off()
+
+ggsave(man_plot,filename=paste0(figpath,"pcadapt_",Group,"_manhatan_plot.png"),width=20,height=10,dpi=320)
+```
+#Format data for custom plot to include real genomic coordinates 
+```{r}
+#Read genomic coordinates
+bim=read.table(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_",Group,".bim"))
+colnames(bim)=c("chr","snp","cm","pos","a1","a2")
+
+#Extract necessary data
+pvals=x$pvalues
+
+df=data.frame(chr=bim$chr,pos=bim$pos,pval=pvals)
+
+#Filter out SNPs with NA values
+df=df %>% subset(!is.na(pval))
+
+#Assing SNPs with 0 values to finite values
+df$pval[df$pval==0]=min(df$pval[df$pval!=0])
+
+#Create cumulative genomic positions for plotting
+df=df %>%
+    arrange(chr, pos) %>%
+    left_join(chr_size, by = "chr") %>%
+    mutate(
+      cumpos =pos+cumsize_prev) %>%
+    ungroup()
+
+#Determine a significance threshold 
+df$p.adj=p.adjust(df$pval,method="bonferroni")
+
+#Encode chromosome numbers as numeric
+df$chr_num=sub("scaffold_","",df$chr)
+
+#Encode differently SNPs with pvalue above significance threshold (Bonferroni correction, alpha=0.05)
+significance_threshold=0.05
+df$chr_num[df$p.adj<significance_threshold]=15
+
+df$optimal_K=K
+```
+
+#Save pvalues results 
+```{r}
+saveRDS(df,paste0(path,"pcadapt_results_",Group,".rds"))
+```
+
+
+#Custom manhattan plot 
+```{r}
+chr_colors <- rep(c("grey60", "lightgrey"), length.out = length(unique(chr_size$chr)))
+chr_colors=c(chr_colors,"darkred")
+names(chr_colors)=seq(1,15)
+
+#Define maximum value for y axis 
+max_y <- max(-log10(df$p.adj), na.rm = TRUE) + 10
+      
+#Make Manhatan plot and save
+man_plot=df %>%  ggplot(aes(y=-log10(pval),x=cumpos,color=factor(chr_num)))  + theme_linedraw()+
+      geom_hline(yintercept = -log10(max(df$pval[df$chr_num==15])),color="black", linetype = "dashed",size=1.5)+
+    geom_point(alpha = 1, size = 4,show.legend = F)+
+    scale_color_manual(values = chr_colors) +
+    scale_x_continuous(breaks=chr_size$mid_point,labels=chr_size$chr_num,expand=c(0.01,0)) +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 35),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1),
+    legend.position = "none",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  ) + labs(x="Chromosome #",y = expression(-log[10](P)),title="")+ scale_y_continuous(expand=c(0,0),limits = c(0,max_y))
+
+ggsave(man_plot,filename=paste0(figpath,"pcadapt_",Group,"_manhatan_plot.png"),width=20,height=10,dpi=320)
+    
+```
+
+#Test for correlation between marker density and pvalues 
+```{r}
+window_size=20000 #20kb
+
+df$window=floor(df$pos/window_size)
+
+marker_density=aggregate(pos~chr+window,data=df,FUN=length)
+colnames(marker_density)[3]="n_snps"
+marker_density=marker_density[order(marker_density$chr,marker_density$window),]
+
+pvalue_window=df %>% group_by(chr,window) %>% summarise(logp=mean(-log10(pval))) %>% arrange(chr,window)
+
+marker_density$meanpval=pvalue_window$logp
+
+cor_plot=marker_density %>%  ggplot(aes(y=meanpval,x=n_snps))  + theme_linedraw()+
+    geom_point(alpha = 1, size = 4,show.legend = F,color="black") +
+  geom_smooth(method="lm",color="mediumblue")+
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 35),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1),
+    legend.position = "none",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  ) + labs(x="N SNPs in window",y = expression(-log[10](P)),title="")
+
+ggsave(cor_plot,filename=paste0(figpath,"pcadapt_",Group,"_correlation_N_snps_pval.png"),width=12,height=10,dpi=320)
+
+cor_plot=marker_density %>% subset(meanpval<20) %>%  ggplot(aes(y=meanpval,x=n_snps))  + theme_linedraw()+
+    geom_point(alpha = 1, size = 4,show.legend = F,color="black") +
+  geom_smooth(method="lm",color="mediumblue")+
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 35),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1),
+    legend.position = "none",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  ) + labs(x="N SNPs in window",y = expression(-log[10](P)),title="")
+
+ggsave(cor_plot,filename=paste0(figpath,"pcadapt_",Group,"_correlation_N_snps_pval_min20.png"),width=12,height=10,dpi=320)
+```
+
+
+#Genotype inversions for the major one in Chr 9
+#To split in different file if relevant 
+```{r}
+inversion_coordinates=read.table(paste0(path,"inversion_coordinates_",Group,"_pcadapt.txt"),header=T)
+
+#For now don't consider inversions smaller than 1kb
+inversion_coordinates=inversion_coordinates %>% subset(size>100)
+
+inversion_target="L6"
+
+filename=read.pcadapt(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_",Group,"_inversion_",inversion_target,".bed"),type="bed")
+
+fam=read.table(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_",Group,"_inversion_",inversion_target,".fam"))
+colnames(fam)=c("FID","IID","PID","MID","SEX","PHENO")
+
+bim=read.table(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_",Group,"_inversion_",inversion_target,".bim"))
+
+x=pcadapt(input=filename,K=2)
+
+scores_df=as.data.frame(x$scores)
+colnames(scores_df)=c("PC1","PC2")
+```
+
+#Make custom PCA plot with ggplot
+```{r}
+PCA_plot=ggplot(scores_df,aes(x=PC1,y=PC2))+
+  geom_point(size=2)+
+  theme_minimal()+
+  labs(x="PC1",y="PC2")+
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 35),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1),
+    legend.position = "none",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  )
+
+ggsave(PCA_plot,filename=paste0(figpath,"inversion_genotyping_",Group,"_inversion",inversion_target,".png"),width=20,height=10,dpi=320)
+```
+
+#Check whether the same SNPs drive both PC axes 
+```{r}
+loadings=data.frame(x$loadings)
+colnames(loadings)=c("PC1","PC2")
+loadings$SNPs=bim$V2
+
+loadings[,1:2]=abs(loadings[,1:2])
+
+loadings_plot=ggplot(loadings,aes(x=PC1,y=PC2))+
+  geom_point(size=2)+
+  theme_minimal()+
+  labs(x="SNP PC1 loading",y="SNP PC2 loading")+
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 35),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1),
+    legend.position = "none",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  )
+
+ggsave(loadings_plot,filename=paste0(figpath,"SNP_loadings_",Group,"_inversion",inversion_target,".png"),width=13,height=10,dpi=320)
+```
+
+#Map SNP loadings along the genome 
+```{r}
+man_plot=loadings %>% mutate(pos=as.numeric(sub(".*\\:","",sub("\\[.*","",SNPs)))) %>% gather(PC1:PC2,key="PC",value="loading") %>%  ggplot(aes(y=loading,x=pos,color=PC))  + theme_linedraw()+
+    geom_point(size = 4,show.legend = F,alpha=0.8) +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 35),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1),
+    legend.position = "bottom",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  ) + labs(x="Position on Chromosome 9",y = "SNP loadings",title="",color="PC axis")
+
+ggsave(man_plot,filename=paste0(figpath,"pcadapt_",Group,"_inversion",inversion_target,"_SNP_loadings_along_genome_plot.png"),width=20,height=10,dpi=320)
+```
+
+
+#Genotype the major potential inversion on chromosome 9
+
+#Perform kmeans clustering of samples following https://github.com/bakeronit/acropora_kenti_wgs/blob/main/08.genotyping_inversions.md
+
+#Using k=3
+#Starting centroid at min(PC1), max(PC1) and (max(PC1)+min(PC1))/2
+```{r}
+set.seed(123)
+
+k=3
+kmeans_res=kmeans(scores_df$PC1,centers=c(min(scores_df$PC1),(max(scores_df$PC1)+min(scores_df$PC1))/2,max(scores_df$PC1)))
+
+scores_df$Cluster=as.factor(kmeans_res$cluster)
+scores_df=scores_df %>% mutate(Inversion_Genotype=if_else(Cluster==1,"A/A",if_else(Cluster==2,"A/B","B/B")))
+
+scores_df$IID=fam$IID
+scores_df$wgsID_short=sub(".*Aspat-","",sub("_L.*","",scores_df$IID))
+
+
+
+#PLot with individuals colored by inversion genotype 
+PCA_plot=ggplot(scores_df,aes(x=PC1,y=PC2,color=Inversion_Genotype))+
+  geom_point(size=2)+
+  ggrepel::geom_label_repel(aes(label=wgsID_short))+
+  theme_minimal()+
+  labs(x="PC1",y="PC2",color="Inversion Genotype")+
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 30),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1),
+    legend.position = "bottom",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  )
+
+ggsave(PCA_plot,filename=paste0(figpath,"inversion_genotyping_",Group,"_inversion",inversion_target,"_genotypes.png"),width=13,height=10,dpi=320)
+
+```
+
+#Genotyping based on both PC1 and PC2 
+```{r}
+set.seed(123)
+
+k=3
+kmeans_res_PC1=kmeans(scores_df$PC1,centers=c(min(scores_df$PC1),(max(scores_df$PC1)+min(scores_df$PC1))/2,max(scores_df$PC1)))
+kmeans_res_PC2=kmeans(scores_df$PC2,centers=c(min(scores_df$PC2),(max(scores_df$PC2)+min(scores_df$PC2))/2,max(scores_df$PC2)))
+
+scores_df$Cluster1=as.factor(kmeans_res_PC1$cluster)
+scores_df$Cluster2=as.factor(kmeans_res_PC2$cluster)
+
+scores_df$Inversion_Genotype[scores_df$Cluster1==1 & scores_df$Cluster2==1]="A/A - R/R"
+scores_df$Inversion_Genotype[scores_df$Cluster1==1 & scores_df$Cluster2==2]="A/A - R/F"
+scores_df$Inversion_Genotype[scores_df$Cluster1==1 & scores_df$Cluster2==3]="A/A - F/F"
+
+scores_df$Inversion_Genotype[scores_df$Cluster1==2 & scores_df$Cluster2==1]="A/B - R/R"
+scores_df$Inversion_Genotype[scores_df$Cluster1==2 & scores_df$Cluster2==2]="A/B - R/F"
+scores_df$Inversion_Genotype[scores_df$Cluster1==2 & scores_df$Cluster2==3]="A/B - F/F"
+
+scores_df$Inversion_Genotype[scores_df$Cluster1==3 & scores_df$Cluster2==1]="B/B - R/R"
+scores_df$Inversion_Genotype[scores_df$Cluster1==3 & scores_df$Cluster2==2]="B/B - R/F"
+scores_df$Inversion_Genotype[scores_df$Cluster1==3 & scores_df$Cluster2==3]="B/B - F/F"
+
+scores_df$IID=fam$IID
+scores_df$wgsID_short=sub(".*Aspat-","",sub("_L.*","",scores_df$IID))
+
+write.table(scores_df %>% dplyr::select(IID,wgsID_short,Inversion_Genotype),paste0(path,"Group1_Chr9_L6_Inversion_genotypes_k9.txt"),quote=F,row.names=F)
+
+#PLot with individuals colored by inversion genotype 
+PCA_plot=ggplot(scores_df,aes(x=PC1,y=PC2,color=Inversion_Genotype))+
+  geom_point(size=2)+
+  ggrepel::geom_label_repel(aes(label=wgsID_short))+
+  theme_minimal()+
+  labs(x="PC1",y="PC2",color="Inversion Genotype")+
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 30),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1),
+    legend.position = "bottom",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  )
+
+ggsave(PCA_plot,filename=paste0(figpath,"inversion_genotyping_",Group,"_inversion",inversion_target,"PC1_PC2_genotypes.png"),width=13,height=10,dpi=320)
+
+#Save dataframe with individual inversions genotyped
+#Pick individuals that are the closest to cluster centroids 
+representative_individuals=scores_df %>%
+  group_by(Inversion_Genotype) %>%
+  mutate(centroid_PC1=mean(PC1),
+         centroid_PC2=mean(PC2),
+         dist_to_centroid=sqrt((PC1-centroid_PC1)^2+(PC2-centroid_PC2)^2)) %>%
+  arrange(dist_to_centroid) %>%
+  slice_head(n=3) %>%
+  ungroup()
+
+representative_individuals$file=paste0(representative_individuals$IID,"_MARKED_DUP_scaffold_9_956326_1473443.bam")
+
+write.table(representative_individuals %>% dplyr::select(IID,Inversion_Genotype),paste0(path,"inversion_genotypes_",inversion_target,"_",Group,"_PC1_PC2_pcadapt.txt"),quote=F,row.names=F)
+
+write.table(representative_individuals %>% dplyr::select(file,Inversion_Genotype),paste0(path,"inversion_genotypes_",inversion_target,"_",Group,"_PC1_PC2_pcadapt_filenames.txt"),quote=F,row.names=F,sep="\t")
+```
+
+#Overlay the same plot with het and missingness
+```{r}
+inversion_target="L6"
+het=read.table(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_nomaf_",Group,"_inversion_",inversion_target,".het"),header=T)
+het$Ho=(het$N.NM.-het$O.HOM.)/het$N.NM.
+
+scores_df2=scores_df %>% merge(het %>% dplyr::select(IID,Ho),by="IID")
+
+PCA_plot=ggplot(scores_df2,aes(x=PC1,y=PC2,color=Ho))+
+  geom_point(size=2)+
+  theme_minimal()+
+  labs(x="PC1",y="PC2",color="Ho")+
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 30),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1),
+    legend.position = "right",
+    legend.key.height = unit(3,"cm"),
+    legend.key.width =  unit(1,"cm"),
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black"))
+    
+ggsave(PCA_plot,filename=paste0(figpath,"inversion_genotyping_",Group,"_inversion_",inversion_target,"_PC1_PC2_Ho.png"),width=15,height=10,dpi=320)
+
+#Check if the pattern is consistent for genome-wide Het
+het_gw=read.table(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_nomaf_",Group,".het"),header=T)
+het_gw$Ho=(het_gw$N.NM.-het_gw$O.HOM.)/het_gw$N.NM.
+
+scores_df2=scores_df %>% merge(het_gw %>% dplyr::select(IID,Ho),by="IID")
+
+PCA_plot=ggplot(scores_df2,aes(x=PC1,y=PC2,color=Ho))+
+  geom_point(size=2)+
+  theme_minimal()+
+  labs(x="PC1",y="PC2",color="Ho")+
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 30),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1),
+    legend.position = "right",
+    legend.key.height = unit(3,"cm"),
+    legend.key.width =  unit(1,"cm"),
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black"))
+    
+ggsave(PCA_plot,filename=paste0(figpath,"inversion_genotyping_",Group,"_inversion_",inversion_target,"_PC1_PC2_Ho_GW.png"),width=15,height=10,dpi=320)
+
+miss=read.table(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_nomaf_",Group,"_inversion_",inversion_target,".imiss"),header=T)
+
+scores_df=scores_df %>% merge(miss %>% dplyr::select(IID,F_MISS),by="IID")
+
+PCA_plot=ggplot(scores_df,aes(x=PC1,y=PC2,color=F_MISS*100))+
+  geom_point(size=2)+
+  theme_minimal()+
+  labs(x="PC1",y="PC2",color="MISS %")+
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 30),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1),
+    legend.position = "right",
+    legend.key.height = unit(3,"cm"),
+    legend.key.width =  unit(1,"cm"),
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black"))
+
+ggsave(PCA_plot,filename=paste0(figpath,"inversion_genotyping_",Group,"_inversion_",inversion_target,"_PC1_PC2_MISS.png"),width=15,height=10,dpi=320)
+```
+
+
+#Save dataframe with individual inversions genotyped 
+```{r}
+write.table(scores_df %>% dplyr::select(-c(wgsID_short)),paste0(path,"inversion_genotypes_",inversion_target,"_",Group,"_pcadapt.txt"),quote=F,row.names=F)
+```
+
+
+#Plot all potential inversions on the same graph 
+```{r}
+scores_df_all_inversions=data.frame()
+
+for(L in unique(inversion_coordinates$inversion)){
+  filename=read.pcadapt(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_",Group,"_inversion_",L,".bed"),type="bed")
+  x=pcadapt(input=filename,K=2)
+  scores_df=as.data.frame(x$scores)
+  colnames(scores_df)=c("PC1","PC2")
+  scores_df$inversion=L
+  scores_df_all_inversions=rbind(scores_df_all_inversions,scores_df)
+}
+
+PCA_plot=ggplot(scores_df_all_inversions,aes(x=inversion,y=PC1,color=inversion))+
+  geom_point(size=2,position = position_jitter(width=0.2,height=0))+
+  theme_minimal()+
+  labs(x="Inversion locus",y="PC1")+
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 30),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1),
+    legend.position = "none",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  )
+
+ggsave(PCA_plot,filename=paste0(figpath,"inversion_genotyping_",Group,"_all_potential_inversions.png"),width=22,height=10,dpi=320)
+```
+
+Only the inversion locus L6 shows this clear pattern that is typical of inversions
+
+#Check whether the same inversion genotype are predominant in Central/Northern GBR and Southern GBR 
+```{r}
+ibs_mat=as.matrix(read.table(paste0(path,"chr9_inversion_Group12_all_genotypes_ibs_matrix.mibs")))
+ibs_mat_indivs=read.table(paste0(path,"chr9_inversion_Group12_all_genotypes_ibs_matrix.mibs.id"))
+
+colnames(ibs_mat)=ibs_mat_indivs$V2
+rownames(ibs_mat)=ibs_mat_indivs$V2
+
+#Load samples assignation to each inversion genotype
+group1_geno_inv=read.table(paste0(path,"inversion_genotypes_","L6","_","Group1","_pcadapt.txt"),header=T)
+group2_geno_inv=read.table(paste0(path,"inversion_genotypes_","L3","_","Group2","_pcadapt.txt"),header=T)
+group_inv=rbind(group1_geno_inv %>% mutate(Pop="Group1"),group2_geno_inv %>% mutate(Pop="Group2"))
+
+#Compute average pairwise IBS between each genotype and population
+ibs_mat_group=matrix(nrow=3,ncol=3)
+i=1
+for(g1 in unique(group_inv$Inversion_Genotype)){
+  j=1
+  for(g2 in unique(group_inv$Inversion_Genotype)){
+  mat_sub=ibs_mat[group_inv$IID[group_inv$Inversion_Genotype==g1 & group_inv$Pop=="Group1"],group_inv$IID[group_inv$Inversion_Genotype==g2 & group_inv$Pop=="Group2"]]
+  mean_ibs=mean(upper.tri(mat_sub))
+
+  ibs_mat_group[i,j]=mean_ibs
+  j=j+1
+  }
+  i=i+1
+}
+
+rownames(ibs_mat_group)=c("Group1 B/B","Group1 A/A","Group1 A/B")
+colnames(ibs_mat_group)=c("Group2 B/B","Group2 A/A","Group2 A/B")
+```
+
+#Plot ibs_mat results 
+```{r}
+library(corrplot)
+
+png(height=465,width=465,file=paste0(figpath,"Inversion_genotypes_IBS_Group1_Group2.png"),res=300,units='mm')
+corrplot::corrplot(ibs_mat_group,col.lim=c(0,0.5),col=COL2('RdYlBu',5),cl.pos='b',tl.cex=3,cl.cex=2,tl.col='black')
+dev.off()
+```
+
+#Add Group3 and Group4 individuals to see which genotype is present in these populations
+```{r}
+ibs_mat=as.matrix(read.table(paste0(path,"chr9_inversion_Group1234_all_genotypes_ibs_matrix.mibs")))
+ibs_mat_indivs=read.table(paste0(path,"chr9_inversion_Group1234_all_genotypes_ibs_matrix.mibs.id"))
+
+colnames(ibs_mat)=ibs_mat_indivs$V2
+rownames(ibs_mat)=ibs_mat_indivs$V2
+
+#Load samples assignation to each inversion genotype
+group1_geno_inv=read.table(paste0(path,"inversion_genotypes_","L6","_","Group1","_pcadapt.txt"),header=T)
+group2_geno_inv=read.table(paste0(path,"inversion_genotypes_","L3","_","Group2","_pcadapt.txt"),header=T)
+group_inv=rbind(group1_geno_inv %>% mutate(Pop="Group1"),group2_geno_inv %>% mutate(Pop="Group2"))
+
+#Compute average pairwise IBS between each genotype and population
+ibs_mat_group=matrix(nrow=5,ncol=5)
+i=1
+for(g1 in unique(group_inv$Inversion_Genotype)){
+  j=1
+  for(g2 in unique(group_inv$Inversion_Genotype)){
+  mat_sub=ibs_mat[group_inv$IID[group_inv$Inversion_Genotype==g1 & group_inv$Pop=="Group1"],group_inv$IID[group_inv$Inversion_Genotype==g2 & group_inv$Pop=="Group2"]]
+  mean_ibs=mean(upper.tri(mat_sub))
+
+  ibs_mat_group[i,j]=mean_ibs
+  j=j+1
+  }
+  i=i+1
+}
+
+rownames(ibs_mat_group)=c("Group1 B/B","Group1 A/A","Group1 A/B","Group3","Group4")
+colnames(ibs_mat_group)=c("Group2 B/B","Group2 A/A","Group2 A/B","Group3","Group4")
+
+#Append distance to Group3 and Group4
+i=1
+for(g1 in unique(group_inv$Inversion_Genotype)){
+  mat_sub1=ibs_mat[group_inv$IID[group_inv$Inversion_Genotype==g1 & group_inv$Pop=="Group1"],rownames(ibs_mat)[grepl("^NC",rownames(ibs_mat))]]
+  
+  mat_sub2=ibs_mat[group_inv$IID[group_inv$Inversion_Genotype==g1 & group_inv$Pop=="Group1"],rownames(ibs_mat)[grepl("^CB",rownames(ibs_mat))]]
+  
+  mat_sub3=ibs_mat[group_inv$IID[group_inv$Inversion_Genotype==g1 & group_inv$Pop=="Group2"],rownames(ibs_mat)[grepl("^NC",rownames(ibs_mat))]]
+  
+  mat_sub4=ibs_mat[group_inv$IID[group_inv$Inversion_Genotype==g1 & group_inv$Pop=="Group2"],rownames(ibs_mat)[grepl("^CB",rownames(ibs_mat))]]
+  
+  mean_ibs1=mean(upper.tri(mat_sub1))
+  mean_ibs2=mean(upper.tri(mat_sub2))
+  mean_ibs3=mean(upper.tri(mat_sub3))
+  mean_ibs4=mean(upper.tri(mat_sub4))
+  
+  ibs_mat_group[i,4]=mean_ibs1
+  ibs_mat_group[i,5]=mean_ibs2
+  ibs_mat_group[4,i]=mean_ibs3
+  ibs_mat_group[5,i]=mean_ibs4
+  i=i+1
+}
+
+```
+

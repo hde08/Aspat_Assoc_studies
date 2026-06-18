@@ -1,0 +1,168 @@
+---
+title: "Univariate_models"
+author: "Hugo DENIS"
+date: "2025-03-10"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Rscript to find loci under natural selection in the hard coral Acropora spathulata
+#Using univariate models (LFMM and Spearman's rho)
+
+```{r}
+library(vegan)
+library(dplyr)
+library(data.table)
+library(ggplot2)
+library(parallel)
+library(foreach)
+library(doParallel)
+# library(sp,lib.loc="/home/hdenis/R/x86_64-pc-linux-gnu-library/4.3")
+# library(adegenet)
+# library(dartR)
+```
+
+#Load data 
+```{r}
+path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/Imputed_files/"
+outpath="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_outputs/Univariate/"
+figpath="/home/hdenis/Coral-Genomics/Figures/Assoc_studies/Univariate/"
+
+Group="1"
+GQ="15"
+
+#Genotypes
+genotypes=data.table::fread(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ",GQ,"_0mis_imputed_maf0.05_maxgeno95_Group",Group,".raw"))
+
+#Create subset cor code troubleshooting
+#genotypes=genotypes[,1:1000]
+
+#Edit genotypes names
+genotypes$wgsID_short=sub(".*Aspat-","",genotypes$IID)
+genotypes$wgsID_short=sub("_.*","",genotypes$wgsID_short)
+rownames(genotypes)=genotypes$wgsID_short
+
+
+#Load Environmental data
+# env=read.csv(paste0(path,"all_env_metrics_aspat_sites.csv"))
+# env=env[,c("Site.name","SST_AR","SST_AR_recent","MMM_5km","DHW_avg_5km","DHW_avg_5km_recent","SSTmean_change")]
+#              
+# #Load individuals metadata
+# #Match site data to individual colonies to create table of environmental predictors 
+metadata=read.table(paste0(path,"Colony_metadata_Aspat_GBR_NC.txt"),header=T,sep="\t")
+#              
+# #Restrict to a small subset of thermal variables of interest
+# env_indiv=metadata %>% dplyr::select(c(wgsID_short,locationID,Lon,Lat)) %>% merge(env,by.x="locationID",by.y="Site.name")
+# rownames(env_indiv)=env_indiv$wgsID_short
+# env_indiv_group=env_indiv[genotypes$wgsID_short,]
+# 
+# write.table(env_indiv_group,paste0(path,"Group",Group,"_env_metrics.txt"),row.names = T,quote=F,sep="\t",col.names=T)
+
+env=read.table(paste0(path,"Group",Group,"_env_metrics.txt"),header=T,sep="\t")
+```
+
+#Standardize environmental predictors (Other than Lon/Lat)
+```{r}
+env[,c("SST_AR","SST_AR_recent","MMM_5km","DHW_avg_5km","DHW_avg_5km_recent","SSTmean_change")]=scale(env[,c("SST_AR","SST_AR_recent","MMM_5km","DHW_avg_5km","DHW_avg_5km_recent","SSTmean_change")],center=TRUE,scale=TRUE)
+
+#Recover scaling coefficients
+scale_env=attr(env,'scaled:scale')
+center_env=attr(env,'scaled:center')
+
+rownames(env)=env$wgsID_short
+env=env[genotypes$wgsID_short,]
+
+genotypes_matrix=genotypes %>% dplyr::select(-c("FID","IID","PAT","MAT","SEX","PHENOTYPE","wgsID_short"))
+genotypes_matrix=genotypes_matrix %>% mutate_all(as.numeric)
+```
+
+#Plot correlation between environmental predictors 
+```{r}
+# library(ragg)
+# #Plot correlation between environmental predictors
+# cor=cor(env[,c("SST_AR","SST_AR_recent","MMM_5km","DHW_avg_5km","DHW_avg_5km_recent","SSTmean_change")],method="pearson")
+# 
+# library(corrplot)
+# ragg::agg_png(height=465, width=465, file=paste0(figpath,"Env_predictors_pearson_correlation.png"),res=300,units='mm')
+# corrplot::corrplot(cor, order = 'hclust', addrect = 6,col = COL2('RdYlBu', 10),cl.pos = 'b',tl.cex=2,cl.cex = 2,tl.col='black')
+# dev.off()
+
+```
+
+
+#Perform spearman's rhau correlation between environmental predictors and loci
+```{r}
+# #Create function to perform Spearman correlation on one locus
+# compute_spearman <- function (locus_index,genotypes,env_vars){
+#   results=do.call(rbind,lapply(1:ncol(env_vars),function(i){
+#     test=cor.test(genotypes[,locus_index],env_vars[,i],method="spearman",use="complete.obs")
+#     data.frame(locus=colnames(genotypes)[locus_index],
+#                env=colnames(env_vars)[i],
+#                rho=test$estimate,
+#                pVal=test$p.value
+#               )
+#   }))
+# return(results)
+# }
+# 
+# #Compute pearson correlation in parallel
+# num_cores=5
+# cl=makeCluster(num_cores)
+# clusterExport(cl,list("genotypes_matrix","env","compute_spearman"))
+# 
+# cor_results=parLapply(cl,seq_len(ncol(genotypes_matrix)),function(i){
+#   compute_spearman(locus_index=i,genotypes=genotypes_matrix,env_vars=env[,c("SST_AR","MMM_5km","DHW_avg_5km","SSTmean_change")])})
+# 
+# stopCluster(cl)
+# 
+# #Convert format to dataframe
+# cor_results_df=as.data.frame(do.call(rbind,cor_results))
+# 
+# #Separate results in individual csv file for each env variable and save
+# for(v in unique(cor_results_df$env)){
+#   cor_sub=cor_results_df %>% subset(env==v)
+#   write.csv(cor_sub,paste0(outpath,"Spearman_rho_correlation_",v,"_Group",Group,"_GQ",GQ,".csv"),row.names=F,quote=F)
+# }
+
+```
+
+
+#Perform Kendall's thau correlation between environmental predictors and loci
+```{r}
+#Create function to perform Spearman correlation on one locus
+compute_kendall <- function (locus_index,genotypes,env_vars){
+  results=do.call(rbind,lapply(1:ncol(env_vars),function(i){
+    test=cor.test(genotypes[,locus_index],env_vars[,i],method="kendall",use="complete.obs")
+    data.frame(locus=colnames(genotypes)[locus_index],
+               env=colnames(env_vars)[i],
+               rho=test$estimate,
+               pVal=test$p.value
+              )
+  }))
+return(results)
+}
+
+#Compute pearson correlation in parallel
+num_cores=5
+cl=makeCluster(num_cores)
+clusterExport(cl,list("genotypes_matrix","env","compute_kendall"))
+
+cor_results=parLapply(cl,seq_len(ncol(genotypes_matrix)),function(i){
+  compute_kendall(locus_index=i,genotypes=genotypes_matrix,env_vars=env[,c("SST_AR","MMM_5km","DHW_avg_5km","SSTmean_change")])})
+
+stopCluster(cl)
+
+#Convert format to dataframe
+cor_results_df=as.data.frame(do.call(rbind,cor_results))
+
+#Separate results in individual csv file for each env variable and save
+for(v in unique(cor_results_df$env)){
+  cor_sub=cor_results_df %>% subset(env==v)
+  write.csv(cor_sub,paste0(outpath,"Kendall_thau_correlation_",v,"_Group",Group,"_GQ",GQ,".csv"),row.names=F,quote=F)
+}
+
+```
+

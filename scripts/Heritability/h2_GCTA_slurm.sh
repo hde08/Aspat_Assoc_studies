@@ -1,0 +1,174 @@
+#!/bin/bash
+#Execute file : sbatch /home/hdenis/Github/Aspat_Assoc_studies/scripts/Heritability/h2_GCTA_slurm.sh
+
+##SBATCH --clusters=dell_r740xd
+
+### partition
+##SBATCH --nodelist=nea-sms 
+#SBATCH --partition=local
+
+### JOB NAME
+#SBATCH -J h2
+
+### WALLTIME
+#SBATCH -t 3-00:00:00
+
+#MEMORY
+#SBATCH --mem=20G # RAM per job given in megabytes (M), gigabytes (G), or terabytes (T)
+
+
+#Output and error directory
+#SBATCH -o /home/hdenis/Slurm/h2_%A_%a.o   #Standard output 
+#SBATCH -e /home/hdenis/Slurm/h2_%A_%a.e     # standard error
+
+#SBATCH --nodes=1               # use 1 node
+#SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
+#SBATCH --cpus-per-task=4		# number of cores per job
+
+#SBATCH --array=1-3%3     	# job array
+
+### Ressources
+
+# This job's working directory :
+echo Working Directory is $SLURM_SUBMIT_DIR
+export PBS_O_WORKDIR=$SLURM_SUBMIT_DIR
+
+echo Running on host `hostname`
+echo Time is `date`
+echo Directory is `pwd`
+echo NTASKS $SLURM_NTASKS
+
+echo This job runs on the following processors :
+##PBS_NODEFILE=`srun hostname`
+PBS_NODEFILE=$SLURM_SUBMIT_DIR/node_list_$SLURM_JOB_ID.txt
+printf '%s\n' `srun hostname` > $PBS_NODEFILE
+export PBS_NODEFILE=$PBS_NODEFILE
+
+###echo `cat $SLURM_JOB_NODELIST`
+#`scontrol show hostnames $SLURM_JOB_NODELIST`
+
+NPROCS=`wc -l < $PBS_NODEFILE`
+NNODES=`uniq $PBS_NODEFILE | wc -l`
+echo This job has allocated $NPROCS cpus
+echo This job has allocated $NNODES servers
+
+### Ressources : Load compatible java version
+#module load gcc-11.4.1/jdk/17.0.2_openjdk-rplh5ry
+
+
+# This job's working directory :
+echo Working Directory is $PBS_O_WORKDIR
+cd $PBS_O_WORKDIR
+
+ulimit -s unlimited
+
+rm $PBS_NODEFILE
+
+################################################################################
+########### 1. Compute traits heritability using GREML #########################
+################################################################################
+
+INDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Geno_pheno_data/"
+OUTDIR="/home/hdenis/Github/Aspat_Assoc_studies/results/heritability/"
+
+G=${SLURM_ARRAY_TASK_ID}
+GQ=15
+MISS=30
+
+TRAIT="Chlorophyll"
+METRIC="ED25_RINT"
+#METRIC="ED25_sitecentered_RINT"
+#METRIC="ED50_sitecentered_raw"
+METRIC="ED25_raw"
+#METRIC="9C_raw"
+
+
+#TRAIT="In_situ_MIG"
+#METRIC="raw"
+#
+#TRAIT="In_situ_mortality"
+#METRIC="binary"
+
+BIM="aspat_SNP_GQ${GQ}_${MISS}mis_relat0.2_Group${G}_imputed_maf0.05_gf95_${TRAIT}_${METRIC}"
+
+BIM="aspat_clean_all_chr_SNP_GQ20_10mis_DP10_maf0.05_hwe_allrelated_Group${G}_${TRAIT}_${METRIC}"
+
+#1. Convert bim file to GCTA-compatible format  
+sed 's/\[Aspat\]//g' "${INDIR}${BIM}.bim" > "${INDIR}${BIM}.greml.bim"
+
+awk 'BEGIN{OFS="\t"} {gsub(/scaffold_/,"",$1); print}' \
+"${INDIR}${BIM}.greml.bim" \
+> "${INDIR}${BIM}.greml.tmp.bim"
+
+#Replace the original .bim with the cleaned version
+mv "${INDIR}${BIM}.greml.tmp.bim" "${INDIR}${BIM}.greml.bim"
+
+#Copy the other files 
+cp "${INDIR}${BIM}.fam" "${INDIR}${BIM}.greml.fam"
+cp "${INDIR}${BIM}.ped" "${INDIR}${BIM}.greml.ped"
+cp "${INDIR}${BIM}.bed" "${INDIR}${BIM}.greml.bed"
+
+
+#2. Compute the genomic relationship matrix 
+gcta64 --bfile "${INDIR}${BIM}.greml" --maf 0.05 --make-grm --out "${INDIR}${BIM}.greml" --thread-num 4
+
+
+#Create the .phen file 
+awk '{print $1, $2, $6}' "${INDIR}${BIM}.ped" > "${INDIR}${BIM}.phen"
+
+#Compute narrow-sense heritability 
+gcta64 --grm "${INDIR}${BIM}.greml" \
+       --pheno "${INDIR}${BIM}.phen" \
+       --reml \
+       --out "${OUTDIR}${BIM}_h2"
+       
+        
+#       
+#       
+##Test including covariates
+#
+##Convert covariates to the correct format 
+#
+##Get family and individuals ID from fam file 
+#cut -d' ' -f1,2 ${INDIR}Imputed_files/${BASE}_all_chr_SNP_filtered_2_GQ${g}_0mis_imputed_maf0.05_maxgeno95_Group${G}_relat${r}_geno_pheno_${p}_greml.fam > ids.txt
+#
+##Remove intercept from the GEMMA formated covariate file 
+#awk '{print $2, $3, $4}' "/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/Variables/Covariates_symb_DHWcol_Group${G}_GQ${g}_relat${r}_${p}.txt" > cov_no_intercept.txt
+#
+##Assemble together to create the GCTA covariate file 
+#paste ids.txt cov_no_intercept.txt > ${INDIR}Imputed_files/${BASE}_all_chr_SNP_filtered_2_GQ${g}_0mis_imputed_maf0.05_maxgeno95_Group${G}_relat${r}_geno_pheno_${p}_greml_covar.txt
+#
+##Run the heritability analysis with these covariates
+#gcta64 --grm ${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ${g}_0mis_imputed_maf0.05_maxgeno95_Group${G}_relat${r}_geno_pheno_${p}_greml \
+#       --pheno ${INDIR}Imputed_files/${BASE}_all_chr_SNP_filtered_2_GQ${g}_0mis_imputed_maf0.05_maxgeno95_Group${G}_relat${r}_geno_pheno_${p}_greml.phen \
+#       --reml \
+#       --qcovar ${INDIR}Imputed_files/${BASE}_all_chr_SNP_filtered_2_GQ${g}_0mis_imputed_maf0.05_maxgeno95_Group${G}_relat${r}_geno_pheno_${p}_greml_covar.txt \
+#       --out ${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ${g}_0mis_imputed_maf0.05_maxgeno95_Group${G}_relat${r}_geno_pheno_${p}_greml_covar_h2
+#
+#
+##For binary traits re-encode as 0/1
+#awk '{
+#  if($3==1) $3=0
+#  else if($3==2) $3=1
+#  print
+#}' ${INDIR}Imputed_files/${BASE}_all_chr_SNP_filtered_2_GQ${g}_0mis_imputed_maf0.05_maxgeno95_Group${G}_relat${r}_geno_pheno_${p}_greml.phen \
+#> ${INDIR}Imputed_files/${BASE}_all_chr_SNP_filtered_2_GQ${g}_0mis_imputed_maf0.05_maxgeno95_Group${G}_relat${r}_geno_pheno_${p}_greml_binary.phen
+#
+##Perform the heritability analysis on the liability scale 
+#gcta64 --grm ${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ${g}_0mis_imputed_maf0.05_maxgeno95_Group${G}_relat${r}_geno_pheno_${p}_greml \
+#       --pheno ${INDIR}Imputed_files/${BASE}_all_chr_SNP_filtered_2_GQ${g}_0mis_imputed_maf0.05_maxgeno95_Group${G}_relat${r}_geno_pheno_${p}_greml_binary.phen \
+#       --reml \
+#       --prevalence 0.5 \
+#       --out ${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ${g}_0mis_imputed_maf0.05_maxgeno95_Group${G}_relat${r}_geno_pheno_${p}_greml_h2
+#       
+##Covariates including SST peak for mortality 
+#awk 'NR>1 {print 0, $1, $3, $4, $5}' "/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/Variables/Covariates_symb_DHWcol_Mortality_Group${G}_relat${r}.txt" > "/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/Variables/Covariates_symb_DHWcol_Mortality_Group${G}_relat${r}_greml_covar.txt"
+#
+##Run binary GREML with covariates 
+#gcta64 --grm ${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ${g}_0mis_imputed_maf0.05_maxgeno95_Group${G}_relat${r}_geno_pheno_${p}_greml \
+#       --pheno ${INDIR}Imputed_files/${BASE}_all_chr_SNP_filtered_2_GQ${g}_0mis_imputed_maf0.05_maxgeno95_Group${G}_relat${r}_geno_pheno_${p}_greml_binary.phen \
+#       --reml \
+#       --prevalence 0.5 \
+#       --qcovar "/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/Variables/Covariates_symb_DHWcol_Mortality_Group${G}_relat${r}_greml_covar.txt" \
+#       --out ${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ${g}_0mis_imputed_maf0.05_maxgeno95_Group${G}_relat${r}_geno_pheno_${p}_greml_covar_h2
+#       

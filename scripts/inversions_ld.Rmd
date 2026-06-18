@@ -1,0 +1,118 @@
+---
+title: "RDA"
+author: "Hugo DENIS"
+date: "2025-03-10"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Compute pairwise LD within and around potential inversions
+```{r}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(cowplot)
+library(tidyverse)
+```
+
+#Function to read PLINK LD file 
+```{r}
+read_plink_ld <- function(file, genotype) {
+  read_table(file, col_names = T) %>%
+    mutate(genotype = genotype) %>% as.data.frame()
+}
+```
+
+
+#Load LD in inversions regions computed from plink 
+```{r}
+Group="Group1"
+Group="Group2"
+
+path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/Inversions_files/"
+figpath="/home/hdenis/Coral-Genomics/Figures/Inversions/"
+
+inversion_target="L3"
+inversion_target="L6"
+het="AB"
+hom="BB"
+
+delta="0.2"
+
+#Read r2 values
+ld_all <- bind_rows(
+  read_plink_ld(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_",Group,"_inversion_",inversion_target,"_flanked_",delta,"Mb_",het,".ld"), het),
+  read_plink_ld(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_",Group,"_inversion_",inversion_target,"_flanked_",delta,"Mb_",hom,".ld"), hom)
+)
+ld_all=ld_all %>% dplyr::select(-c(X8))
+
+#Read inversion interval coordinates
+inv_coord<- read.table(paste0(path,"inversion_coordinates_",Group,"_pcadapt.txt"),header=T) %>% subset(inversion==inversion_target) %>%
+  rowwise() %>%
+  mutate(corners=list(tibble(x=c(start,start,end,end),
+                             y=c(start,end,end,start)))) %>%
+  unnest(corners)
+```
+
+#Bin positions for plotting in 30x30 grid 
+```{r}
+#Find global breaks
+n_bins = 30
+breaks=seq(min(c(ld_all$BP_A,ld_all$BP_B)), max(c(ld_all$BP_A,ld_all$BP_B)), length.out = n_bins)
+
+bin_ld <- function(ld) {
+  ld %>% rowwise() %>%
+    mutate(p1_bin = findInterval(BP_A, breaks),
+           p2_bin = findInterval(BP_B, breaks),
+           p1_mid = breaks[p1_bin],
+           p2_mid = breaks[p2_bin]) %>%
+    group_by(CHR_A, p1_bin, p2_bin, genotype) %>%
+    summarise(R2 = mean(R2, na.rm = TRUE),
+              p1_mid=mean(p1_mid,na.rm=TRUE),
+              p2_mid=mean(p2_mid,na.rm=TRUE), .groups = "drop") %>%
+    mutate(p1_plot=ifelse(genotype==het,p1_mid,p2_mid),
+           p2_plot=ifelse(genotype==het,p2_mid,p1_mid),
+           R2_plot=ifelse(p1_plot==p2_plot,0,R2))
+}
+
+ld_summary <- bin_ld(ld_all)%>% as.data.frame()
+
+```
+
+
+```{r}
+# --- Plotting function ---
+plot_ld <- function(ld_df){
+  ggplot(ld_df, aes(x = p1_plot/1e6, y = p2_plot/1e6)) +
+    geom_tile(aes(fill = R2_plot)) +
+    geom_abline(slope = 1, color = "purple", size = 1) +
+    geom_polygon(data = inv_coord, aes(x = x/1e6, y = y/1e6), color = "purple", fill = NA,size=1.5) +
+    scale_fill_viridis_c(name = expression(r^2), option = "H", limits = c(0,max(ld_summary$R2_plot))) +
+    theme_linedraw() +
+    labs(x="",y="") +
+    theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 30),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1),
+    legend.position = "right",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black"))
+  }
+
+# --- Make plots ---
+ldp <- plot_ld(ld_summary)
+
+# Save figure
+ggsave(ldp,filename=paste0(figpath,"inversion_ld_",Group,"_inversion_",inversion_target,".png"),width=13,height=10,dpi=320)
+```

@@ -1,0 +1,397 @@
+---
+title: "GWAS_phenotype_filtration"
+author: "Hugo DENIS"
+date: "2025-03-17"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+
+```{r}
+library(dplyr)
+library(stringr)
+library(tidyr)
+library(drc)
+library(ggpmisc)
+library(ggpubr)
+library(MASS)
+library(patchwork)
+```
+
+
+#This script is used to conduct phenotypic data filtration before conducting Genome wide associaiton studies with Host SNPs
+
+#1/ For each dataset (GBR and NC, ED50 and PR values are loaded)
+#2/ These values are filtered out to remove outliers that could influence the results, a summary of number of individuals removed at each filtration step is saved
+#2/ Additional metrics are computed
+#3/ All datasets are filtered out and aggredated into a single file 
+
+#As the GWAS is conducted by genomic cluster, the data is visualized and filtered out to remove the effect of outliers by genomic clusters
+
+#Load the metadata 
+```{r}
+path="C:/Users/Hugo/Documents/Data/3rd_manuscript_data/"
+figpath="C:/Users/Hugo/Documents/Figures/3rd_manuscript_figures/"
+
+
+#Import colonies metadata
+meta_colony=read.table(paste0(path,"Colony_metadata_Aspat_GBR_NC.txt"),header=T,sep="\t")
+```
+
+#Import raw phenotypic data
+```{r}
+#Hicks and St Crispin that had faulty temperature treatments are not imported 
+FvFm_raw_GBR=read.csv(paste0(path,"Phenotype_data/ECT1_Aspat_FvFm.csv"),header=T,sep=";") %>% subset(!Site.name %in% c("St Crispin","Hicks"))
+  
+NDVI_raw_GBR=read.csv(paste0(path,"Phenotype_data/ECT1_Aspat_Hyperspec_NDVI.csv"),header=T,sep=";")%>% subset(!Site.name %in% c("St Crispin","Hicks"))
+  
+RedInt_raw_NC=read.csv(paste0(path,"Phenotype_data/Data_Mean_RGB_correct_version_filtered.csv")) %>% subset(!Site.name %in% paste0("CB",as.character(seq(1,6))))
+```
+
+#List of individuals retained after filtration of genomic data 
+```{r}
+# indivs=list.files("C:/Users/Hugo/Documents/data/Genomics/Assoc_studies/Vcf_files/",".filelist",full.names=T) %>% lapply(function(x)read.table(x,col.names=c("IID")) %>% mutate(r=sub(".*relat","",sub(".filelist.*","",basename(x))),Group=sub(".*filtered2_","",sub("_relat.*","",basename(x))))) %>% bind_rows()
+```
+
+
+#Import raw ED50 data
+#Following the recommendations of Campo 2024 we also extract ED5/ED95 are also computed to look at the temmperature onset of decline and decline width
+#However ED95 are likely inaccurate given the relatively low decline in phenotypic traits in the +9 treatment 
+
+#Sites were acute heat stress experiments failed (St Crispin & Hicks) or phenotypic traits could not be accurately measured (CB sites) are removed
+```{r,message=F,results="hide",echo=F,warning=F}
+RedInt_ED50_NC=data.frame()
+for(site in paste0("NC",as.character(seq(1,8)))){
+  model_W2.3=readRDS(paste0(path,"Phenotype_data/ED50/RedInt/",site,"_Red_W2.3_colonylevel.rds"))
+  ed_W2.3=data.frame(ED(model_W2.3,c(5,25,50,95),interval="delta")) %>% mutate(Site.name=site)
+  
+  ed_W2.3$ED=paste0("ED",sapply(strsplit(rownames(ed_W2.3),":"),"[[",3))
+  
+  ed_W2.3$Colony=sapply(strsplit(rownames(ed_W2.3),":"),"[[",2)
+    
+  #Reformat into single dataframe 
+  colnames(ed_W2.3)=c("Estimate","Std.error","Lower","Upper","Site.name","Metric","Colony")
+    
+  ed_W2.3$Model="W2.3"
+  ed_W2.3$eventID=paste0(ed_W2.3$Site.name,"_",ed_W2.3$Colony)
+  ed_W2.3$Trait="RedInt"
+  ed_W2.3$CI=ed_W2.3$Upper-ed_W2.3$Lower
+    
+  RedInt_ED50_NC=rbind(RedInt_ED50_NC,ed_W2.3)
+}
+
+
+FvFm_ED50_GBR=data.frame()
+for(site in unique(meta_colony$locationID[meta_colony$Country=="Australia" & !meta_colony$locationID %in% c("Hicks","St Crispin")])){
+  model_W2.3=readRDS(paste0(path,"Phenotype_data/ED50/FvFm/",site,"_W2.3_wconstraint_v2.rds"))
+  
+  ed_W2.3=data.frame(ED(model_W2.3,c(5,25,50,95),interval="delta")) %>% mutate(Site.name=site)
+  
+  ed_W2.3$ED=paste0("ED",sapply(strsplit(rownames(ed_W2.3),":"),"[[",3))
+  
+  ed_W2.3$Colony=sapply(strsplit(rownames(ed_W2.3),":"),"[[",2)
+    
+  #Reformat into single dataframe 
+  colnames(ed_W2.3)=c("Estimate","Std.error","Lower","Upper","Site.name","Metric","Colony")
+    
+  ed_W2.3$Model="W2.3"
+  ed_W2.3$eventID=paste0("Aspat","_",ed_W2.3$Colony)
+  ed_W2.3$Trait="FvFm"
+  ed_W2.3$CI=ed_W2.3$Upper-ed_W2.3$Lower
+  
+  FvFm_ED50_GBR=rbind(FvFm_ED50_GBR,ed_W2.3)
+}
+
+metric="MeanNDVI"
+NDVI_ED50_GBR=data.frame()
+for(m in metric){
+  for(site in unique(meta_colony$locationID[meta_colony$Country=="Australia" & !meta_colony$locationID %in% c("Hicks","St Crispin")])){
+    model_W2.3=readRDS(paste0(path,"Phenotype_data/ED50/NDVI/",site,"_",m,"_W2.3_wconstraint.rds"))
+    
+    ed_W2.3=data.frame(ED(model_W2.3,c(5,25,50,95),interval="delta")) %>% mutate(Site.name=site)
+  
+    ed_W2.3$ED=paste0("ED",sapply(strsplit(rownames(ed_W2.3),":"),"[[",3))
+    
+    ed_W2.3$Colony=sapply(strsplit(rownames(ed_W2.3),":"),"[[",2)
+      
+    #Reformat into single dataframe 
+    colnames(ed_W2.3)=c("Estimate","Std.error","Lower","Upper","Site.name","Metric","Colony")
+      
+    ed_W2.3$Model="W2.3"
+    ed_W2.3$eventID=paste0("Aspat","_",ed_W2.3$Colony)
+    ed_W2.3$Trait="NDVI"
+    ed_W2.3$CI=ed_W2.3$Upper-ed_W2.3$Lower
+    
+    NDVI_ED50_GBR=rbind(NDVI_ED50_GBR,ed_W2.3)
+  }
+}
+
+#Merge ED50 datasets
+ED50_all=rbind(RedInt_ED50_NC,FvFm_ED50_GBR ,NDVI_ED50_GBR)
+ED50_all$Site.code=ED50_all$Site.name
+
+#Correct site names 
+for(i in 1:nrow(ED50_all)){
+  if(ED50_all$Site.name[i] %in% paste0("NC",as.character(seq(1,8)))){
+    ED50_all$Site.name[i]=unique(meta_colony$locationID[meta_colony$Site.code==ED50_all$Site.name[i]])
+  } else{
+    ED50_all$Site.code[i]=unique(meta_colony$Site.code[meta_colony$locationID==ED50_all$Site.name[i]])
+  }
+}
+
+#Create summmary of filtration steps 
+Phenotype_filtration_stats=data.frame(Country=c("Australia","Australia","New_Caledonia"),Nreefs=c(length(unique(FvFm_ED50_GBR$Site.name)),length(unique(NDVI_ED50_GBR$Site.name)),length(unique(RedInt_ED50_NC$Site.name))),Trait=c("FvFm","NDVI","RedInt"),Metric=rep("ED50",3),N_computed=c(nrow(FvFm_ED50_GBR %>% subset(Metric=="ED50")),nrow(NDVI_ED50_GBR %>% subset(Metric=="ED50")),nrow(RedInt_ED50_NC %>% subset(Metric=="ED50"))))
+
+write.csv( ED50_all,paste0(path,"Phenotype_data/Phenotypic_trait_per_genotype_GBR_NC_ED.csv"),quote=F,row.names=F)
+```
+
+#Filter ED50 values and save 
+```{r}
+#Very large outliers are filtered from the dataset to avoid skewing GWAS results
+#Outliers based on the boxplot method + very large CI or CI that can't be computed 
+#n=32 in total across datasets 
+phenotype_outliers=ED50_all %>% subset(Metric=="ED50") %>% group_by(Trait) %>% mutate(mean = mean(Estimate), sd = sd(Estimate), n = n(),lower=Rmisc::CI(Estimate, ci=0.95)[3],upper=Rmisc::CI(Estimate, ci=0.95)[1],q1=quantile(Estimate)[2],q3=quantile(Estimate)[4],median=median(Estimate),IQ=q3-q1,min=q1-1.5*IQ,max=q3+1.5*IQ) %>% subset(((Estimate< q1-1.5*IQ | Estimate>q3+1.5*IQ) & (CI>20|is.na(CI)) ))
+
+ED50_final=ED50_all  %>% subset(Metric=="ED50")
+ED50_final=ED50_final %>% merge(meta_colony %>% mutate(eventID_mod=sub("-","_",eventID)) %>% dplyr::select(wgsID_short,locationID,MMM_5km,eventID_mod),by.x="eventID",by.y="eventID_mod") %>% arrange(Trait,eventID)
+
+ED_values=ED50_all %>% dplyr::select(c(Metric,Estimate,eventID,Trait)) %>% pivot_wider(names_from="Metric",values_from="Estimate") %>% arrange(Trait,eventID)
+
+#Add other ED values to the dataset
+ED50_final=cbind(ED50_final,ED_values[c("ED5","ED25","ED50","ED95")]) %>% mutate(DW=ED95-ED5)
+
+#Add qc column in case we want to filter out outliers 
+#qc=0 -> Not outliers 
+#qc=1 -> Outliers 
+ED50_final=ED50_final %>% rowwise() %>% mutate(qc=if_else(eventID %in% phenotype_outliers$eventID[phenotype_outliers$Trait==Trait],1,0)) 
+
+#Compute relative ED50
+ED50_final=ED50_final %>% mutate(ED50_relat=Estimate-MMM_5km)
+
+#Save the final dataset to be used in future GWAS analyses 
+ED50_final=ED50_final %>% dplyr::select(locationID,wgsID_short,eventID,Trait,Metric,ED50,Std.error,Lower,Upper,CI,ED5,ED25,ED95,DW,MMM_5km,ED50_relat,qc)
+
+write.csv(ED50_final,paste0(path,"Phenotype_data/Phenotypic_trait_per_genotype_GBR_NC_ED50_untransformed.csv"),row.names=F,quote=F)
+```
+
+
+
+#1. ED50 Rank-Based Inverse Normal Transformation
+#BoxCox transformation does not work as data is heavily skewed, would require some filtering of extreme values 
+
+#Some ED50 have large associated confidence intervals and possibly large ED50 values, which make these estimates inaccurate to use to perform GWAS
+#To palliate this issue we will first filter out heavy outliers from the dataset
+#Then ED50 are transformed using a rank-based inverse normal transforamation, to obtain normally distributed phenotypes which is an assumption of most GWAS models 
+
+#1. Standardization for the global chlorophyll dataset
+```{r}
+indivs=intersect(list.files(paste0(path,"Genotype_data/"),".filelist",full.names=T),list.files(paste0(path,"Genotype_data"),"aspat_clean",full.names=T)) %>% lapply(function(x)read.table(x,col.names=c("IID")) %>% mutate(r=sub(".*relat","",sub(".filelist.*","",basename(x))),Group=sub(".*filtered2_","",sub("_relat.*","",basename(x))))) %>% bind_rows()
+
+ED50_final=read.csv(paste0(path,"Phenotype_data/Phenotypic_trait_per_genotype_GBR_NC_ED50_untransformed.csv"))
+
+#Remove related individuals with relatedness > 0.2 
+r1=0.2
+
+global_indivs=indivs %>% subset(r==r1 & Group %in% c("Group1","Group2","Group3"))
+
+write.table(global_indivs %>% dplyr::select(IID),paste0(path,"Genotype_data/Group123_Global_GWAS_relat",r1,".filelist.txt"),row.names=F,col.names=F,quote=F)
+
+write.table(global_indivs %>% dplyr::select(IID,Group),paste0(path,"Genotype_data/Group123_Global_GWAS_relat",r1,"_popfile.txt"),row.names=F,col.names=F,quote=F)
+
+#Select the dataset
+global_gwas_ED50 = global_indivs %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID)))  %>% merge(ED50_final %>% subset(Trait!="FvFm")  %>% subset(qc==0) %>% dplyr::select(ED50,wgsID_short),by="wgsID_short",all.x=T)%>% mutate(FID=0)  %>% dplyr::select(FID,IID,ED50)
+colnames(global_gwas_ED50)=c("FID","IID","Phenotype")
+
+new_palette=c("#1ba3c6" ,"#2cb5c0","#FFF880","#FFE135","#C60012") 
+#Print distribution before transformation
+original_hist=global_gwas_ED50 %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID)))  %>% merge(meta_colony %>% dplyr::select(wgsID_short,MMM_5km),by="wgsID_short") %>% ggplot(aes(x=Phenotype,fill=MMM_5km,group=MMM_5km))+ geom_histogram(binwidth = 0.1)  +scale_fill_gradientn(colours = new_palette,limits=c(min(meta_colony$MMM_5km),max(meta_colony$MMM_5km)))+ theme_void() + theme(legend.position="none") +
+  theme(plot.margin = margin(b = 0))
+
+ED50_comparison=global_gwas_ED50 %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% dplyr::select(Phenotype,wgsID_short)  %>% merge(meta_colony %>% dplyr::select(wgsID_short,MMM_5km),by="wgsID_short")
+colnames(ED50_comparison)[2]="ED50_original"
+    
+#1. Perform transformation on individuals with no missing data
+global_gwas_ED50_nomiss=global_gwas_ED50 %>% subset(!is.na(Phenotype))
+ranks <- rank(global_gwas_ED50_nomiss$Phenotype, ties.method = "average")
+Phenotype_quantile_normalized <- qnorm((ranks - 0.5) / length(ranks))
+global_gwas_ED50_nomiss=cbind(global_gwas_ED50_nomiss,Phenotype_qn=Phenotype_quantile_normalized)
+
+#Append to previous dataset and encode missing phenotypes to run in GEMMA
+global_gwas_ED50=global_gwas_ED50 %>% merge(global_gwas_ED50_nomiss %>% dplyr::select(IID,Phenotype_qn),by="IID",all.x=T) %>% mutate(Phenotype_qn=if_else(is.na(Phenotype_qn),-9,Phenotype_qn)) %>% dplyr::select(FID,IID,Phenotype_qn)
+colnames(global_gwas_ED50)=c("FID","IID","Phenotype")
+
+ED50_comparison=ED50_comparison %>% merge(global_gwas_ED50 %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% dplyr::select(Phenotype,wgsID_short),by="wgsID_short")
+colnames(ED50_comparison)[4]="ED50_standardized"
+    
+write.table(global_gwas_ED50,paste0(path,"Phenotype_data/","Chlorophyll_ED50_Group123_relat",r1,"_quantile_normalized.txt"),quote=F,row.names=F)
+
+#Save summary of filtration steps 
+GWAS_stats_global=data.frame(Dataset="Global",Trait="Chl",Metric="ED50",Standardization="Quantile normalization",Ngenotypes=nrow(global_indivs),Nphenotypes_measured=length(unique(NDVI_raw_GBR$eventID))+length(unique(RedInt_ED50_NC$eventID)),Nphenotypes_computed=nrow(global_gwas_ED50 %>% subset(Phenotype!=-9))+sum(ED50_final$qc==1),Nphenotypes_filtered=sum(ED50_final$qc==1),Nphenotypes_retained=nrow(global_gwas_ED50 %>% subset(Phenotype!=-9))) %>% mutate(Nmissing_phenotypes=Ngenotypes-Nphenotypes_retained)
+
+write.table(GWAS_stats_global,paste0(path,"Phenotype_data/","Summary_Global_GWAS_Chl.txt"),row.names=F,quote=F)
+
+```
+
+#Standardization for Group12 only 
+```{r}
+indivs=intersect(list.files(paste0(path,"Genotype_data/"),".filelist",full.names=T),list.files(paste0(path,"Genotype_data"),"aspat_clean",full.names=T)) %>% lapply(function(x)read.table(x,col.names=c("IID")) %>% mutate(r=sub(".*relat","",sub(".filelist.*","",basename(x))),Group=sub(".*filtered2_","",sub("_relat.*","",basename(x))))) %>% bind_rows()
+
+ED50_final=read.csv(paste0(path,"Phenotype_data/Phenotypic_trait_per_genotype_GBR_NC_ED50_untransformed.csv"))
+
+#Remove related individuals with relatedness > 0.2 
+r1=0.2
+
+global_indivs=indivs %>% subset(r==r1 & Group %in% c("Group1","Group2"))
+
+write.table(global_indivs %>% dplyr::select(IID),paste0(path,"Genotype_data/Group12_Global_GWAS_relat",r1,".filelist.txt"),row.names=F,col.names=F,quote=F)
+
+write.table(global_indivs %>% dplyr::select(IID,Group),paste0(path,"Genotype_data/Group12_Global_GWAS_relat",r1,"_popfile.txt"),row.names=F,col.names=F,quote=F)
+
+#Select the dataset
+global_gwas_ED50 = global_indivs %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID)))  %>% merge(ED50_final %>% subset(Trait!="FvFm")  %>% subset(qc==0) %>% dplyr::select(ED50,wgsID_short),by="wgsID_short",all.x=T)%>% mutate(FID=0)  %>% dplyr::select(FID,IID,ED50)
+colnames(global_gwas_ED50)=c("FID","IID","Phenotype")
+
+new_palette=c("#1ba3c6" ,"#2cb5c0","#FFF880","#FFE135","#C60012") 
+#Print distribution before transformation
+original_hist=global_gwas_ED50 %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID)))  %>% merge(meta_colony %>% dplyr::select(wgsID_short,MMM_5km),by="wgsID_short") %>% ggplot(aes(x=Phenotype,fill=MMM_5km,group=MMM_5km))+ geom_histogram(binwidth = 0.1)  +scale_fill_gradientn(colours = new_palette,limits=c(min(meta_colony$MMM_5km),max(meta_colony$MMM_5km)))+ theme_void() + theme(legend.position="none") +
+  theme(plot.margin = margin(b = 0))
+
+ED50_comparison=global_gwas_ED50 %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% dplyr::select(Phenotype,wgsID_short)  %>% merge(meta_colony %>% dplyr::select(wgsID_short,MMM_5km),by="wgsID_short")
+colnames(ED50_comparison)[2]="ED50_original"
+    
+#1. Perform transformation on individuals with no missing data
+global_gwas_ED50_nomiss=global_gwas_ED50 %>% subset(!is.na(Phenotype))
+ranks <- rank(global_gwas_ED50_nomiss$Phenotype, ties.method = "average")
+Phenotype_quantile_normalized <- qnorm((ranks - 0.5) / length(ranks))
+global_gwas_ED50_nomiss=cbind(global_gwas_ED50_nomiss,Phenotype_qn=Phenotype_quantile_normalized)
+
+#Append to previous dataset and encode missing phenotypes to run in GEMMA
+global_gwas_ED50=global_gwas_ED50 %>% merge(global_gwas_ED50_nomiss %>% dplyr::select(IID,Phenotype_qn),by="IID",all.x=T) %>% mutate(Phenotype_qn=if_else(is.na(Phenotype_qn),-9,Phenotype_qn)) %>% dplyr::select(FID,IID,Phenotype_qn)
+colnames(global_gwas_ED50)=c("FID","IID","Phenotype")
+
+ED50_comparison=ED50_comparison %>% merge(global_gwas_ED50 %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% dplyr::select(Phenotype,wgsID_short),by="wgsID_short")
+colnames(ED50_comparison)[4]="ED50_standardized"
+    
+write.table(global_gwas_ED50,paste0(path,"Phenotype_data/","Chlorophyll_ED50_Group12_relat",r1,"_quantile_normalized.txt"),quote=F,row.names=F)
+
+#Save summary of filtration steps 
+GWAS_stats_global=data.frame(Dataset="Global",Trait="Chl",Metric="ED50",Standardization="Quantile normalization",Ngenotypes=nrow(global_indivs),Nphenotypes_measured=length(unique(NDVI_raw_GBR$eventID))+length(unique(RedInt_ED50_NC$eventID)),Nphenotypes_computed=nrow(global_gwas_ED50 %>% subset(Phenotype!=-9))+sum(ED50_final$qc==1),Nphenotypes_filtered=sum(ED50_final$qc==1),Nphenotypes_retained=nrow(global_gwas_ED50 %>% subset(Phenotype!=-9))) %>% mutate(Nmissing_phenotypes=Ngenotypes-Nphenotypes_retained)
+
+write.table(GWAS_stats_global,paste0(path,"Phenotype_data/","Summary_GWAS_Group12_Chl.txt"),row.names=F,quote=F)
+```
+
+
+
+#Make plot to visualize original and standardized values 
+```{r}
+standardized_hist=global_gwas_ED50 %>% subset(Phenotype!=-9) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID)))  %>% merge(meta_colony %>% dplyr::select(wgsID_short,MMM_5km),by="wgsID_short") %>% ggplot(aes(x=Phenotype,fill=MMM_5km,group=MMM_5km))+ geom_histogram(binwidth = 0.1)  +scale_fill_gradientn(colours = new_palette,limits=c(min(meta_colony$MMM_5km),max(meta_colony$MMM_5km)))+ theme_void() + theme(legend.position="none") +
+  theme(plot.margin = margin(l = 0)) + coord_flip()
+
+library(cowplot)
+
+text_size=30
+cor_plot=ED50_comparison %>% subset(ED50_standardized!=-9 & !is.na(ED50_original)) %>% ggplot(aes(x=ED50_original,y=ED50_standardized,color=MMM_5km))+ geom_point(alpha=1,size=4)+ theme_classic()+labs(x="ED50 (°C)",y="Quantile normalized ED50")+ theme(axis.text.x=element_text(size=text_size,color="black",angle=45,hjust=0.95),axis.text.y=element_text(size=text_size,color="black"),axis.title.x = element_text(size=text_size,color="black"),axis.title.y = element_text(size=text_size,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),legend.title = element_text(size=text_size,color="black"),legend.text = element_text(size=text_size,color="black"),legend.position =c(0.3,0.2),legend.background = element_rect(fill = "transparent"),panel.background = element_rect(colour = "black", size=1.5)) + 
+       theme(strip.text.x = element_text(size = text_size)) + stat_cor(method="spearman",label.x.npc="left",color="black",size=9,digits=3,aes(label = paste("Spearman",..r.label.., ..p.label.., sep = "~`,`~")),label.y.npc="top") + theme(title = element_text(size=25))+scale_color_gradientn(colours = new_palette,limits=c(min(meta_colony$MMM_5km),max(meta_colony$MMM_5km))) + ylim(c(-3.5,3.5)) 
+    
+final_plot=ggdraw() +draw_plot(cor_plot,x=0,y=0,width=0.8,height=0.8)+  draw_plot(original_hist,x=0.1,y=0.8,width=0.7,height=0.2) +  draw_plot(standardized_hist,x=0.8,y=0.1,width=0.2,height=0.69) + theme(plot.background = element_rect(fill="white",color="transparent"))
+
+ggsave(final_plot,filename=paste0(figpath,"Global_Raw_normalized_ED50_cor_relat",r1,".png"),width=16,height=14,dpi=320)
+
+```
+
+
+
+#2. Separate standardization for each taxa 
+```{r}
+ED50_final=read.csv(paste0(path,"Phenotype_data/Phenotypic_trait_per_genotype_GBR_NC_ED50_untransformed.csv"))
+
+GWAS_stats_bytaxa=data.frame()
+for(r1 in c(0.2)){
+  for(g in unique(indivs$Group)){
+    
+    #Compute quantile transformation
+    ED50_group=indivs %>% subset(r==r1 & Group==g) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% merge(ED50_final %>% subset(Trait!="FvFm") %>% subset(qc==0) %>% dplyr::select(ED50,wgsID_short),by="wgsID_short",all.x=T)%>% mutate(FID=0)  %>% dplyr::select(FID,IID,ED50)
+    
+    #N individual filtered
+    n_filtered=nrow(indivs %>% subset(r==r1 & Group==g) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% merge(ED50_final %>% subset(Trait!="FvFm") %>% subset(qc!=0)))
+    
+    Trait=if_else(g=="Group3","RedInt","NDVI")
+    
+    N_phenotypes_measured=if_else(g=="Group3",nrow(RedInt_ED50_NC %>% distinct(eventID)),if_else(g=="Group2",nrow((NDVI_raw_GBR %>% subset(Site.name %in% c("Heron","Lady Musgrave","Fitzroy Reef")) %>% distinct(eventID))),nrow((NDVI_raw_GBR %>% subset(!Site.name %in% c("Heron","Lady Musgrave","Fitzroy Reef")) %>% distinct(eventID)))))
+    
+    colnames(ED50_group)=c("FID","IID","Phenotype")
+    ED50_group_nomiss=ED50_group %>% subset(!is.na(Phenotype))
+    ranks <- rank(ED50_group_nomiss$Phenotype, ties.method = "average")
+    
+    
+    #Map ranks to quantiles of the normal distribution
+    normal_ED50_quantiles <- qnorm((ranks - 0.5) / length(ranks))
+    ED50_group_nomiss=cbind(ED50_group_nomiss,ED50_quantile_transf=normal_ED50_quantiles)
+    ED50_group_quantile_transformation=ED50_group %>% merge(ED50_group_nomiss %>% dplyr::select(IID,ED50_quantile_transf),by="IID",all.x=T) %>% mutate(ED50_quantile_transf=if_else(is.na(ED50_quantile_transf),-9,ED50_quantile_transf)) %>% dplyr::select(FID,IID,ED50_quantile_transf)
+    
+    colnames(ED50_group_quantile_transformation)=c("FID","IID","Phenotype")
+    
+    write.table(ED50_group_quantile_transformation,paste0(path,"Phenotype_data/","Chlorophyll_ED50_",g,"_relat",r1,"_quantile_normalized.txt"),quote=F,row.names=F)
+    
+    GWAS_stats_bytaxa=rbind(GWAS_stats_bytaxa,data.frame(Dataset="Taxa_level",Trait=Trait,Metric="ED50",Standardization="Quantile normalization",Taxa=g,relat=r1,Ngenotypes=nrow(indivs %>% subset(r==r1 & Group==g)),Nphenotypes_measured=N_phenotypes_measured,Nphenotypes_computed=nrow(ED50_group_quantile_transformation %>% subset(Phenotype!=-9)),Nphenotypes_filtered=n_filtered,Nphenotypes_retained=nrow(ED50_group_quantile_transformation %>% subset(Phenotype!=-9))) %>% mutate(Nmissing_phenotypes=Ngenotypes-Nphenotypes_retained))
+    
+    original_hist=ED50_group_nomiss %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID)))  %>% merge(meta_colony %>% dplyr::select(wgsID_short,MMM_5km),by="wgsID_short") %>% ggplot(aes(x=Phenotype,fill=MMM_5km,group=MMM_5km))+ geom_histogram(binwidth = 0.1)  +scale_fill_gradientn(colours = new_palette,limits=c(min(meta_colony$MMM_5km),max(meta_colony$MMM_5km)))+ theme_void() + theme(legend.position="none") +
+  theme(plot.margin = margin(b = 0))
+    
+    standardized_hist=ED50_group_nomiss %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID)))  %>% merge(meta_colony %>% dplyr::select(wgsID_short,MMM_5km),by="wgsID_short") %>% ggplot(aes(x=ED50_quantile_transf,fill=MMM_5km,group=MMM_5km))+ geom_histogram(binwidth = 0.1)  +scale_fill_gradientn(colours = new_palette,limits=c(min(meta_colony$MMM_5km),max(meta_colony$MMM_5km)))+ theme_void() + theme(legend.position="none") +
+  theme(plot.margin = margin(l = 0)) + coord_flip()
+    #Plot correlation original and standardized ED50
+    plot=ED50_group_nomiss%>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID)))  %>% merge(meta_colony %>% dplyr::select(wgsID_short,MMM_5km),by="wgsID_short") %>% ggplot(aes(x=Phenotype,y=ED50_quantile_transf,color=MMM_5km))+ geom_point(alpha=1,size=4)+ theme_classic()+labs(x="Raw ED50 (°C)",y="Quantile normalized ED50")+ theme(axis.text.x=element_text(size=text_size,color="black",angle=45,hjust=0.95),axis.text.y=element_text(size=text_size,color="black"),axis.title.x = element_text(size=text_size,color="black"),axis.title.y = element_text(size=text_size,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),legend.title = element_text(size=text_size,color="black"),legend.text = element_text(size=text_size,color="black"),legend.position ="none",legend.background = element_rect(fill = "transparent"),panel.background = element_rect(colour = "black", size=1.5)) + 
+       theme(strip.text.x = element_text(size = text_size)) + stat_cor(method="spearman",label.x.npc="left",color="black",size=9,digits=3,aes(label = paste("Spearman",..r.label.., ..p.label.., sep = "~`,`~")),label.y.npc="top")+ theme(title = element_text(size=25))+scale_color_gradientn(colours = new_palette,limits=c(min(meta_colony$MMM_5km),max(meta_colony$MMM_5km))) + ylim(c(-3.5,3.5)) 
+    
+  final_plot=ggdraw() +draw_plot(plot,x=0,y=0,width=0.8,height=0.8)+  draw_plot(original_hist,x=0.1,y=0.8,width=0.7,height=0.2) +  draw_plot(standardized_hist,x=0.8,y=0.1,width=0.2,height=0.69) + theme(plot.background = element_rect(fill="white",color="transparent"))
+    
+    ggsave(final_plot,filename=paste0(figpath,"Raw_normalized_ED50_cor_",g,"_relat",r1,".png"),width=16,height=14,dpi=320)
+    
+  }
+}
+
+#Save a summary of filtration for each of these datasets 
+write.table(GWAS_stats_bytaxa,paste0(path,"Phenotype_data/","Summary_byTaxa_GWAS_Chl.txt"),row.names=F,quote=F)
+```
+
+#Plot variation in standardized ED50 among reefs within each population
+```{r}
+pastel_MMM_scale=c("#9280C8","#8080D9","#80A1FF","#80E4FF","#FFFC80","#FEDE80","#FFBA80","#FFB180","#FA8380","#ff4b3d")
+
+ED50_standar=list.files(path=paste0(path,"Phenotype_data/"),pattern = "_quantile_normalized.txt",full.names = T) %>% lapply(function(x)read.table(x,header=T) %>% mutate(Group=sub(".*ED50_","",sub("_relat.*","",basename(x))))) %>% bind_rows() %>% subset(Group %in% c("Group1","Group2","Group3")) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% merge(metadata %>% dplyr::select(locationID,wgsID_short,MMM_5km,Lat),by="wgsID_short") %>% arrange(Group,desc(Lat)) %>% subset(Phenotype!=-9)
+ED50_standar$locationID=factor(ED50_standar$locationID,levels=unique(ED50_standar$locationID))
+ED50_standar$MMM_5km=as.numeric(ED50_standar$MMM_5km)
+#Plot the distribution of standardized ED50 
+ED50_plot=ED50_standar %>%  ggplot(aes(x = locationID, y = Phenotype,fill=MMM_5km),color="black")+
+  stat_boxplot(geom = 'errorbar', position = position_dodge(width = 0.75), width = 0.2) +
+  geom_boxplot(position = position_dodge(width = 0.75), outlier.shape = NA)+
+  theme_linedraw() +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 20, angle = 45, hjust = 0.95),
+    axis.text.y = element_text(color = "black", size = 20),
+    axis.title.x = element_text(color = "black", size = 25),
+    axis.title.y = element_text(color = "black", size = 25, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "right",
+    legend.text=element_text(color = "black", size = 20),
+    legend.title=element_text(color = "black", size = 25,margin=margin(b=20))) +
+  labs(
+    y = "RINT ED50",
+    x = "Reef site"
+  ) + scale_fill_gradientn(colours = pastel_MMM_scale,limits=c(26,29),breaks=c(26,27,28,29),labels=c("<26",27,28,">29"),name="MMM °C") + facet_grid(~Group,scales="free_x",space="free_x",labeller=labeller(Group = c("Group1" = "Central/Northern GBR",
+                             "Group2" = "Southern GBR",
+                             "Group3" = "New Caledonia")))+
+  guides(fill = guide_colorbar(barwidth = 3, barheight = 10))
+  
+ggsave(ED50_plot,filename=paste0(figpath,"RINT_Chl_ED50_distribution.png"),width=22,height=10,dpi=500)
+```
+

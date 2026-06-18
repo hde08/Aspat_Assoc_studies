@@ -1,0 +1,60 @@
+library(tidyverse)
+library(cowplot)
+library(viridis)
+
+# --- Function to read PLINK r2 outputs ---
+read_plink_ld <- function(file, genotype) {
+  read_tsv(file, col_names = c("CHR_A","BP_A","SNP_A","CHR_B","BP_B","SNP_B","R2")) %>%
+    mutate(genotype = genotype)
+}
+
+# --- Read AA and BB outputs ---
+ld_all <- bind_rows(
+  read_plink_ld("aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group1_inversion_L6_flanked_1Mb_AA.ld", "AA"),
+  read_plink_ld("aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group1_inversion_L6_flanked_1Mb_BB.ld", "BB")
+)
+
+# --- Bin positions for plotting ---
+bin_ld <- function(ld, n_bins = 30) {
+  ld %>%
+    mutate(pos_min = pmin(BP_A, BP_B),
+           pos_max = pmax(BP_A, BP_B)) %>%
+    group_by(genotype, CHR_A) %>%
+    mutate(breaks = list(seq(min(pos_min), max(pos_max), length.out = n_bins))) %>%
+    ungroup() %>%
+    rowwise() %>%
+    mutate(p1_bin = findInterval(BP_A, breaks),
+           p2_bin = findInterval(BP_B, breaks),
+           p1_mid = breaks[p1_bin],
+           p2_mid = breaks[p2_bin]) %>%
+    group_by(CHR_A, p1_bin, p2_bin, genotype) %>%
+    summarise(R2 = mean(R2, na.rm = TRUE), .groups = "drop")
+}
+
+ld_summary <- bin_ld(ld_all)
+
+# --- Read inversion intervals (BED) ---
+inv_bed <- read_tsv("L6_ragtag.bed", col_names = c("chr","start","end")) %>%
+  mutate(locus = "L6") %>%
+  rowwise() %>%
+  mutate(x = list(c(start,start,end,end)), y = list(c(start,start,end,end))) %>%
+  unnest(c(x,y))
+
+# --- Plotting function ---
+plot_ld <- function(ld_df, locus_name) {
+  ggplot(ld_df %>% filter(CHR_A == locus_name), aes(x = p1_mid/1e6, y = p2_mid/1e6)) +
+    geom_tile(aes(fill = R2)) +
+    geom_abline(slope = 1, color = "pink", size = 1) +
+    geom_polygon(data = inv_bed, aes(x = x/1e6, y = y/1e6), color = "pink", fill = NA) +
+    scale_fill_viridis_c(name = expression(r^2), option = "H", limits = c(0,0.35)) +
+    theme_linedraw() + xlab("") + ylab("")
+}
+
+# --- Make plots ---
+ldp <- plot_ld(ld_summary, "scaffold_9")
+
+# --- Optional: combine multiple loci if needed ---
+# plot_grid(ldp1, ldp2, ..., ncol = 3)
+
+# Save figure
+ggsave("Figure_LD.png", ldp, width = 8, height = 6)

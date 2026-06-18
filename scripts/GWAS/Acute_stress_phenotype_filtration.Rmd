@@ -1,0 +1,1067 @@
+---
+title: "Acute_stress_phenotype_filtration"
+author: "Hugo DENIS"
+date: "2026-04-24"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+#Load package
+```{r}
+library(dplyr)
+library(stringr)
+library(tidyr)
+library(drc)
+library(openxlsx)
+library(ggplot2)
+library(patchwork)
+library(lme4)
+```
+
+
+#This script is used to conduct phenotypic data filtration before conducting Genome wide associaiton studies with Host SNPs
+
+#1/ For each dataset (ECT1=GBR, RECOVER=NC) and trait (FvFm, NDVI/RedInt=Chlorophyll a) raw measurements are loaded
+#2/ Standard heat tolerance metrics are computed from this raw measurements (ED50,ED25,performance under extreme heat +9)
+#3/ These individual metrics are filtered out to remove extreme outliers that could influence the results, a summary of number of individuals removed at each filtration step is saved
+#4/ Metrics are standardized based on their distribution (global + within populations)
+#5/ Phenotypic datasets are saved in plink format to run GWAS with various softwares 
+
+
+#Load the metadata and raw measurements data
+```{r}
+path="/home/hdenis/Github/Aspat_Assoc_studies/data/"
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/phenotypic_data_filtration_standardization/"
+
+#Import colonies metadata
+meta_colony=read.xlsx(paste0(path,"RECOVER_ECT1_Aspat_GEOME.xlsx"),sheet = "Samples")
+
+#Correspondance between phenotype IDs and metadata materialsampleID
+meta_id=read.table(paste0(path,"Colony_metadata_Aspat_GBR_NC.txt"),header=T)
+
+#Env data (for plotting purposes)
+env_data=read.csv(paste0(path,"Env_data/RECOVER_ECT1_Aspat_env_metrics.csv"))
+
+#Import raw phenotypic data 
+#Hicks and St Crispin sites are excluded from the dataset at acute stress temperatures failed to reach target at these sites
+#Similarly CB sites phenotypic data is not usable due to low chl retention in all fragments including controls therefore these sistes are excluded 
+remove_sites=c("St Crispin","Hicks")
+FvFm_raw_GBR=read.csv(paste0(path,"Phenotypic_data/","ECT1_Aspat_FvFm.csv"),header=T,sep=";") %>% subset(!Site.name %in% remove_sites)
+  
+NDVI_raw_GBR=read.csv(paste0(path,"Phenotypic_data/","ECT1_Aspat_NDVI.csv"),header=T,sep=";")%>% subset(!Site.name %in% remove_sites)
+  
+RedInt_raw_NC=read.csv(paste0(path,"Phenotypic_data/","RECOVER_Aspat_RedInt.csv")) %>% subset(!Site.name %in% paste0("CB",as.character(seq(1,6))))
+
+#Append target MMM to the raw data
+NDVI_raw_GBR=NDVI_raw_GBR %>% merge(meta_id,by="eventID") %>% merge(meta_colony %>% mutate(wgsID_short=sub(".*Aspat_","",sub("_L.*","",materialSampleID))) %>% dplyr::select(wgsID_short,locationID,materialSampleID)) %>% merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID")
+
+RedInt_raw_NC=RedInt_raw_NC %>% merge(meta_id,by="eventID") %>% merge(meta_colony %>% mutate(wgsID_short=sub(".*2023_","",sub("_L.*","",materialSampleID))) %>% dplyr::select(wgsID_short,locationID,materialSampleID)) %>% merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID")
+
+#Compute temperature ranges used for each trait
+temp_ranges=rbind(NDVI_raw_GBR %>% group_by(locationID) %>% dplyr::summarize(minTemp=min(meanTemp_hold.adj),maxTemp=max(meanTemp_hold.adj)) %>% mutate(Trait="FvFm"),
+                  NDVI_raw_GBR %>% group_by(locationID) %>% dplyr::summarize(minTemp=min(meanTemp_hold.adj),maxTemp=max(meanTemp_hold.adj)) %>% mutate(Trait="NDVI"),
+                  RedInt_raw_NC %>% group_by(Site.name) %>% dplyr::summarize(minTemp=min(meanTempHold.adj),maxTemp=max(meanTempHold.adj)) %>% mutate(locationID=Site.name,Trait="RedInt") %>% dplyr::select(locationID,minTemp,maxTemp,Trait))
+```
+
+#List of individuals retained after filtration of genomic data 
+```{r}
+genomic_path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
+
+files=intersect(list.files(genomic_path,"aspat_clean_filtered_2_relat0.2_",full.names=T),
+                 list.files(genomic_path,".filelist.txt",full.names=T))
+files=files[!grepl("plinkformat",files)]
+
+indivs=files %>% lapply(function(x)read.table(x,col.names=c("IID")) %>% mutate(r=sub(".*relat","",sub("_Group.*","",basename(x))),Group=sub(".*relat0.2_","",sub(".filelist.*","",basename(x))))) %>% bind_rows()
+```
+
+
+#1. Import results of dose response curves fitted for each individual colony 
+
+#Description and codes for fitting these curves are provided along previous publication and accessible on github
+-Denis, H., et al. (2024). "Thermal tolerance traits of individual corals are widely distributed across the Great Barrier Reef." Proceedings B 291(2030): 20240587.
+-github.com/hde08/Aspat-GBR-HeatTolVar/ &  doi:10.25845/f33h-yv13
+	
+#Sites were acute heat stress experiments failed (St Crispin & Hicks) or phenotypic traits could not be accurately measured (CB sites) are removed
+```{r,message=F,results="hide",echo=F,warning=F}
+RedInt_ED_NC=data.frame()
+for(site in paste0("NC",as.character(seq(1,8)))){
+  model_W2.3=readRDS(paste0(path,"Phenotypic_data/DRC/",site,"_RedInt_W2.3_colonylevel.rds"))
+  ed_W2.3=data.frame(ED(model_W2.3,c(25,50),interval="delta")) %>% mutate(Site.name=site)
+  
+  ed_W2.3$ED=paste0("ED",sapply(strsplit(rownames(ed_W2.3),":"),"[[",3))
+  
+  ed_W2.3$Colony=sapply(strsplit(rownames(ed_W2.3),":"),"[[",2)
+    
+  #Reformat into single dataframe 
+  colnames(ed_W2.3)=c("Estimate","Std.error","Lower","Upper","Site.name","Metric","Colony")
+    
+  ed_W2.3$Model="W2.3"
+  ed_W2.3$eventID=paste0(ed_W2.3$Site.name,"_",ed_W2.3$Colony)
+  ed_W2.3$Trait="RedInt"
+  ed_W2.3$CI=ed_W2.3$Upper-ed_W2.3$Lower
+    
+  RedInt_ED_NC=rbind(RedInt_ED_NC,ed_W2.3)
+}
+
+
+FvFm_ED_GBR=data.frame()
+for(site in unique(meta_colony$locationID[meta_colony$country=="Australia" & !meta_colony$locationID %in% c("STCR","HICK","OCLB")])){
+  model_W2.3=readRDS(paste0(path,"Phenotypic_data/DRC/",site,"_FvFm_W2.3_colonylevel.rds"))
+  
+  ed_W2.3=data.frame(ED(model_W2.3,c(25,50),interval="delta")) %>% mutate(Site.name=site)
+  
+  ed_W2.3$ED=paste0("ED",sapply(strsplit(rownames(ed_W2.3),":"),"[[",3))
+  
+  ed_W2.3$Colony=sapply(strsplit(rownames(ed_W2.3),":"),"[[",2)
+    
+  #Reformat into single dataframe 
+  colnames(ed_W2.3)=c("Estimate","Std.error","Lower","Upper","Site.name","Metric","Colony")
+    
+  ed_W2.3$Model="W2.3"
+  ed_W2.3$eventID=paste0("Aspat","_",ed_W2.3$Colony)
+  ed_W2.3$Trait="FvFm"
+  ed_W2.3$CI=ed_W2.3$Upper-ed_W2.3$Lower
+  
+  FvFm_ED_GBR=rbind(FvFm_ED_GBR,ed_W2.3)
+}
+
+NDVI_ED_GBR=data.frame()
+for(site in unique(meta_colony$locationID[meta_colony$country=="Australia" & !meta_colony$locationID %in% c("STCR","HICK","OCLB")])){
+  model_W2.3=readRDS(paste0(path,"Phenotypic_data/DRC/",site,"_NDVI_W2.3_colonylevel.rds"))
+    
+    ed_W2.3=data.frame(ED(model_W2.3,c(25,50),interval="delta")) %>% mutate(Site.name=site)
+  
+    ed_W2.3$ED=paste0("ED",sapply(strsplit(rownames(ed_W2.3),":"),"[[",3))
+    
+    ed_W2.3$Colony=sapply(strsplit(rownames(ed_W2.3),":"),"[[",2)
+      
+    #Reformat into single dataframe 
+    colnames(ed_W2.3)=c("Estimate","Std.error","Lower","Upper","Site.name","Metric","Colony")
+      
+    ed_W2.3$Model="W2.3"
+    ed_W2.3$eventID=paste0("Aspat","_",ed_W2.3$Colony)
+    ed_W2.3$Trait="NDVI"
+    ed_W2.3$CI=ed_W2.3$Upper-ed_W2.3$Lower
+    
+    NDVI_ED_GBR=rbind(NDVI_ED_GBR,ed_W2.3)
+}
+
+#Merge ED50 datasets
+ED_all=rbind(RedInt_ED_NC,FvFm_ED_GBR ,NDVI_ED_GBR)
+ED_all$locationID=ED_all$Site.name
+ED_all=ED_all %>% dplyr::select(-c(Site.name))
+
+#Add the range in temperature treatments to the dataframe to remove unreliable estimates
+
+
+#Initialize summary of filtration steps 
+Phenotype_filtration_stats=data.frame(Country=c("Australia","Australia","New_Caledonia"),
+                                Nreefs=c(length(unique(FvFm_ED_GBR$Site.name)),
+                                length(unique(NDVI_ED_GBR$Site.name)),
+                                length(unique(RedInt_ED_NC$Site.name))),
+                                Trait=c("FvFm","NDVI","RedInt"),
+                                Metric=rep("ED",3),
+                                N_computed=c(nrow(FvFm_ED_GBR %>% subset(Metric=="ED50")),
+                                             nrow(NDVI_ED_GBR %>% subset(Metric=="ED50")),
+                                             nrow(RedInt_ED_NC %>% subset(Metric=="ED50"))))
+
+```
+
+#Label outlier observations for both ED50 and ED25 metrics and save
+```{r}
+phenotype_outliers=ED_all %>% group_by(Trait,Metric) %>% mutate(mean = mean(Estimate), sd = sd(Estimate), n = n(),lower=Rmisc::CI(Estimate, ci=0.95)[3],upper=Rmisc::CI(Estimate, ci=0.95)[1],q1=quantile(Estimate)[2],q3=quantile(Estimate)[4],median=median(Estimate),IQ=q3-q1,min=q1-1.5*IQ,max=q3+1.5*IQ) %>% subset(((Estimate< q1-1.5*IQ | Estimate>q3+1.5*IQ) & (CI>20|is.na(CI)) ))
+
+#Remove estimates falling outside the range of temperature treatment (only for ED25)
+ED_all=ED_all %>% merge(temp_ranges,by=c("locationID","Trait"))
+
+outrange_outliers=ED_all %>% subset(Estimate<minTemp | Estimate>maxTemp) %>% subset(Metric=="ED25")
+
+phenotype_outliers=rbind(phenotype_outliers,outrange_outliers)
+
+#Add qc value to remove outlier samples easily
+ED_all=ED_all %>% rowwise() %>% mutate(qc=if_else(eventID %in% phenotype_outliers$eventID[phenotype_outliers$Trait==Trait & phenotype_outliers$Metric==Metric],1,0))
+
+#Add metadata to the file 
+ED_all=ED_all %>% merge(meta_id,by="eventID") %>% merge(meta_colony %>% mutate(wgsID_short=sub("_L.*","",sub(".*Aspat_","",tissueID))) %>% dplyr::select(materialSampleID,wgsID_short),by="wgsID_short") %>% arrange(Trait,Metric,eventID)
+
+#Save dataset
+write.csv(ED_all,paste0(path,"Phenotypic_data/ECT1_RECOVER_ED.csv"),quote=F,row.names=F)
+```
+
+#ED statistics
+```{r}
+ED_all %>% subset(qc==0) %>% subset(Estimate>30) %>% group_by(Trait,Metric,Group) %>% dplyr::summarize(sd=sd(Estimate),min=min(Estimate),max=max(Estimate))
+```
+
+
+
+#2. Heat tolerance metrics standardization 
+
+#2.1 Chl ED50 and ED25 rank inverse normal transformation
+#We save the transformed as well as unstandardized values
+
+#2.1.1 Standardization per dataset (= population)
+```{r}
+ED_all=read.csv(paste0(path,"Phenotypic_data/ECT1_RECOVER_ED.csv"),header=T)
+ED_Chl=ED_all %>% subset(Trait %in% c("NDVI","RedInt"))
+
+GWAS_stats_bypop=data.frame()
+for(g in paste0("Group",seq(1,3))){
+  for(m in unique(ED_all$Metric)){
+    
+    ED_subset=indivs %>% 
+      subset(Group==g) %>% 
+      merge(ED_Chl %>% subset(Metric==m & qc==0) %>% dplyr::select(Trait,Estimate,materialSampleID,locationID),by.x="IID",by.y="materialSampleID",all.x=T) %>% 
+      mutate(FID=0)
+    
+    #Create a site centered version for within site variation
+    Site_lm=lm(Estimate~locationID,data=ED_subset)
+    model_rows=as.numeric(rownames(model.frame(Site_lm)))
+    
+    Site_residuals=data.frame(residuals=resid(Site_lm),IID=ED_subset$IID[model_rows])
+    ED_subset=ED_subset %>% merge(Site_residuals,by="IID",all.x=T)
+    ED_subset$Estimate_sc=mean(ED_subset$Estimate,na.rm=T)+ED_subset$residuals
+    
+    Trait=unique(ED_subset$Trait[!is.na(ED_subset$Trait)])
+    
+    ED_subset_sc=ED_subset %>% dplyr::select(FID,IID,Estimate_sc)
+    colnames(ED_subset_sc)=c("FID","IID","Phenotype")
+    
+    ED_subset=ED_subset %>% dplyr::select(FID,IID,Estimate)
+    colnames(ED_subset)=c("FID","IID","Phenotype")
+    
+    #Number of individuals for which we measured phenotypic data
+    N_phenotypes_measured=nrow(ED_Chl %>% subset(Metric==m & eventID %in% meta_id$eventID[meta_id$Group==g]))
+    
+    #Number of individuals that have both high QC genomic data & phenotypic data 
+    N_phenotypes_retained=sum(!is.na(ED_subset$Phenotype))
+    
+    # print(g)
+    # print(m)
+    # print(sd(ED_subset$Phenotype,na.rm=T))
+    
+    #Rank-inverse normal transformation
+    ED_nomiss=ED_subset %>% subset(!is.na(Phenotype))
+    ranks <- rank(ED_nomiss$Phenotype, ties.method = "average")
+    
+    #Map ranks to quantiles of the normal distribution
+    normal_ED_quantiles <- qnorm((ranks - 0.5) / length(ranks))
+    
+    ED_nomiss=cbind(ED_nomiss,RINT_ED=normal_ED_quantiles)
+    
+    #Rank-inverse normal transformation of site centered estimates
+    ED_nomiss_sc=ED_subset_sc %>% subset(!is.na(Phenotype))
+    ranks <- rank(ED_nomiss_sc$Phenotype, ties.method = "average")
+    
+    #Map ranks to quantiles of the normal distribution
+    normal_ED_quantiles <- qnorm((ranks - 0.5) / length(ranks))
+    
+    ED_nomiss_sc=cbind(ED_nomiss_sc,RINT_ED_sc=normal_ED_quantiles)
+    
+    #Save raw and standardized data to plink ped format 
+    ED_RINT=ED_subset %>% 
+      merge(ED_nomiss %>%
+      dplyr::select(IID,RINT_ED),by="IID",all.x=T) %>% mutate(RINT_ED=if_else(is.na(RINT_ED),-9,RINT_ED)) %>%
+      dplyr::select(FID,IID,RINT_ED)
+    colnames(ED_RINT)=c("FID","IID","Phenotype")
+    
+    ED_RINT_sc=ED_subset %>% 
+      merge(ED_nomiss_sc %>%
+      dplyr::select(IID,RINT_ED_sc),by="IID",all.x=T) %>% mutate(RINT_ED_sc=if_else(is.na(RINT_ED_sc),-9,RINT_ED_sc)) %>%
+      dplyr::select(FID,IID,RINT_ED_sc)
+    colnames(ED_RINT)=c("FID","IID","Phenotype")
+    
+    write.table(ED_RINT,paste0(path,"Phenotypic_data/","Chlorophyll_",m,"_RINT_",g,".txt"),quote=F,row.names=F)
+    write.table(ED_RINT_sc,paste0(path,"Phenotypic_data/","Chlorophyll_",m,"_sitecentered_RINT_",g,".txt"),quote=F,row.names=F)
+    write.table(ED_subset,paste0(path,"Phenotypic_data/","Chlorophyll_",m,"_raw_",g,".txt"),quote=F,row.names=F)
+    write.table(ED_subset_sc,paste0(path,"Phenotypic_data/","Chlorophyll_",m,"_sitecentered_raw_",g,".txt"),quote=F,row.names=F)
+
+    GWAS_stats_bypop=rbind(GWAS_stats_bypop,
+                            data.frame(Dataset="Taxa_level",
+                                       Trait=Trait,
+                                       Metric=m,
+                                       Standardization="RINT",
+                                       Pop=g,
+                                       Ngenotypes=nrow(indivs %>% subset(Group==g)),
+                                       Nphenotypes_measured=N_phenotypes_measured,
+                                       Nphenotypes_retained=N_phenotypes_retained) %>%
+                              mutate(Nmissing_phenotypes=Ngenotypes-Nphenotypes_retained))
+  }
+}
+
+#Save a summary of filtration for each of these datasets 
+write.table(GWAS_stats_bypop,paste0(path,"Phenotypic_data/stats/","Summary_byPop_GWAS_Chl.txt"),row.names=F,quote=F)
+```
+
+#Plot original vs filter & standardized data distribution for each trait and metric
+#Global histogram of the distribution
+#Boxplots of distribution per sites
+#All in one image for the different metrics 
+```{r}
+ED_RINT=list.files(paste0(path,"Phenotypic_data/"),pattern="RINT",full.names = T) %>% lapply(function(x)read.table(x,header=T) %>% mutate(Group=sub(".*_RINT_","",sub(".txt","",basename(x))),Metric=sub("_RINT.*","",sub(".*Chlorophyll_","",basename(x))))) %>% bind_rows()
+
+palette=c("#1ba3c6" ,"#2cb5c0","#FFF880","#FFE135","#C60012") 
+
+facet_text_size=20
+axis_text_size=20
+title_text_size=20
+
+#Print distribution before filtration
+original_hist=ED_Chl %>% 
+  merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID")  %>%
+  ggplot(aes(x=Estimate,fill=MMM_5km,group=MMM_5km))+
+  geom_histogram(binwidth = 0.2)+
+  facet_grid(Metric~Group,scales="free",labeller = labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  scale_fill_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black"),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=facet_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "none")+
+  labs(x="ED",y="Count")
+
+original_boxplot=ED_Chl %>% 
+  merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID") %>%
+  ggplot(aes(x=locationID,y=Estimate,fill=MMM_5km,group=locationID))+
+  stat_boxplot(geom = 'errorbar', position = position_dodge(width = 0.75), width = 0.2,color="black")+
+  geom_boxplot(position = position_dodge(width = 0.75), outlier.shape = NA,color="black")+
+  geom_point(aes(color=MMM_5km,size=2))+
+  facet_grid(Metric~Group,scales="free",labeller = labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  scale_fill_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  scale_color_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black",angle=90),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=facet_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "none")+
+  labs(x="location",y="ED")
+
+filtered_hist=ED_Chl %>% 
+  subset(qc==0) %>%
+  merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID")  %>%
+  ggplot(aes(x=Estimate,fill=MMM_5km,group=MMM_5km))+
+  geom_histogram(binwidth = 0.2)+
+  facet_grid(Metric~Group,scales="free",labeller = labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  scale_fill_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black"),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=facet_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "none")+
+  labs(x="ED",y="Count")
+
+filtered_boxplot=ED_Chl %>% 
+  subset(qc==0) %>%
+  merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID") %>%
+  ggplot(aes(x=locationID,y=Estimate,fill=MMM_5km,group=locationID))+
+  stat_boxplot(geom = 'errorbar', position = position_dodge(width = 0.75), width = 0.2,color="black")+
+  geom_boxplot(position = position_dodge(width = 0.75), outlier.shape = NA,color="black")+
+  geom_point(aes(color=MMM_5km,size=2))+
+  facet_grid(Metric~Group,scales="free",labeller = labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  scale_fill_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  scale_color_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black",angle=90),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=facet_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "none")+
+  labs(x="location",y="ED")
+
+standardized_hist=ED_RINT %>% 
+  subset(Phenotype!=-9 & Group %in% paste0("Group",seq(1,3))) %>%
+  merge(meta_colony %>% dplyr::select(materialSampleID,locationID),by.x="IID",by.y="materialSampleID") %>% 
+  merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID") %>%
+  ggplot(aes(x=Phenotype,fill=MMM_5km,group=MMM_5km))+
+  geom_histogram(binwidth = 0.2)+
+  facet_grid(Metric~Group,scales="free",labeller = labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  scale_fill_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black"),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        legend.key.height = unit(30,"pt"), 
+        legend.key.width =  unit(10,"pt"), 
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=facet_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "right")+
+  labs(x="ED",y="Count",fill="Reef MMM (°C)")
+
+standardized_boxplot=ED_RINT %>% 
+  subset(Phenotype!=-9 & Group %in% paste0("Group",seq(1,3))) %>%
+  merge(meta_colony %>% dplyr::select(materialSampleID,locationID),by.x="IID",by.y="materialSampleID") %>% 
+  merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID") %>%
+  ggplot(aes(x=locationID,y=Phenotype,fill=MMM_5km,group=locationID))+
+  stat_boxplot(geom = 'errorbar', position = position_dodge(width = 0.75), width = 0.2,color="black")+
+  geom_boxplot(position = position_dodge(width = 0.75), outlier.shape = NA,color="black")+
+  geom_point(aes(color=MMM_5km,size=2),show.legend = F)+
+  facet_grid(Metric~Group,scales="free",labeller = labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  scale_fill_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  scale_color_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black",angle=90),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        legend.key.height = unit(30,"pt"), 
+        legend.key.width =  unit(10,"pt"), 
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=facet_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "right")+
+  labs(x="location",y="ED",fill="Reef MMM (°C)")
+
+total_hist_plot=original_hist + ggtitle("ED Original") + filtered_hist + ggtitle("ED Filtered") + standardized_hist + ggtitle("ED RINT") + plot_layout(ncol=3)
+
+total_box_plot=original_boxplot + ggtitle("ED Original") + filtered_boxplot + ggtitle("ED Filtered") + standardized_boxplot + ggtitle("ED RINT") + plot_layout(ncol=3)
+
+total_plot=total_hist_plot/total_box_plot
+
+ggsave(total_plot,filename=paste0(figpath,"Chl_ED_filtration_standardization_steps.png"),width=30,height=20,dpi=320)
+```
+
+#2.1.2 Global standardization for all populations 
+```{r}
+ED_all=read.csv(paste0(path,"Phenotypic_data/ECT1_RECOVER_ED.csv"),header=T)
+ED_Chl=ED_all %>% subset(Trait %in% c("NDVI","RedInt"))
+
+GWAS_stats_global=data.frame()
+for(m in unique(ED_all$Metric)){
+    
+    ED_subset=indivs %>% 
+      subset(Group %in% paste0("Group",seq(1,3))) %>% 
+      merge(ED_Chl %>% subset(Metric==m & qc==0) %>% dplyr::select(Trait,Estimate,materialSampleID),by.x="IID",by.y="materialSampleID",all.x=T) %>% 
+      mutate(FID=0) 
+    
+    Trait="Chl"
+    
+    ED_subset=ED_subset %>% dplyr::select(FID,IID,Estimate)
+    colnames(ED_subset)=c("FID","IID","Phenotype")
+    
+    #Number of individuals for which we measured phenotypic data
+    N_phenotypes_measured=nrow(ED_Chl %>% subset(Metric==m ))
+    
+    #Number of individuals that have both high QC genomic data & phenotypic data 
+    N_phenotypes_retained=sum(!is.na(ED_subset$Phenotype))
+    
+    #Rank-inverse normal transformation
+    ED_nomiss=ED_subset %>% subset(!is.na(Phenotype))
+    ranks <- rank(ED_nomiss$Phenotype, ties.method = "average")
+    
+    #Map ranks to quantiles of the normal distribution
+    normal_ED_quantiles <- qnorm((ranks - 0.5) / length(ranks))
+    
+    ED_nomiss=cbind(ED_nomiss,RINT_ED=normal_ED_quantiles)
+    
+    #Save raw and standardized data to plink ped format 
+    ED_RINT=ED_subset %>% 
+      merge(ED_nomiss %>%
+      dplyr::select(IID,RINT_ED),by="IID",all.x=T) %>% mutate(RINT_ED=if_else(is.na(RINT_ED),-9,RINT_ED)) %>%
+      dplyr::select(FID,IID,RINT_ED)
+    colnames(ED_RINT)=c("FID","IID","Phenotype")
+    
+    write.table(ED_RINT,paste0(path,"Phenotypic_data/","Chlorophyll_",m,"_RINT_","Group123",".txt"),quote=F,row.names=F)
+    write.table(ED_subset,paste0(path,"Phenotypic_data/","Chlorophyll_",m,"_raw_","Group123",".txt"),quote=F,row.names=F)
+    
+    GWAS_stats_global=rbind(GWAS_stats_global,
+                            data.frame(Dataset="All pops",
+                                       Trait=Trait,
+                                       Metric=m,
+                                       Standardization="RINT",
+                                       Ngenotypes=nrow(indivs %>% subset(Group %in% paste0("Group",seq(1,3)))),
+                                       Nphenotypes_measured=N_phenotypes_measured,
+                                       Nphenotypes_retained=N_phenotypes_retained) %>%
+                              mutate(Nmissing_phenotypes=Ngenotypes-Nphenotypes_retained))
+    
+}
+
+#Save a summary of filtration for each of these datasets 
+write.table(GWAS_stats_global,paste0(path,"Phenotypic_data/stats/","Summary_Global_GWAS_Chl.txt"),row.names=F,quote=F)
+```
+
+#Plot for the global filtration
+```{r}
+ED_RINT=list.files(paste0(path,"Phenotypic_data/"),pattern="RINT",full.names = T) %>% lapply(function(x)read.table(x,header=T) %>% mutate(Group=sub(".*_RINT_","",sub(".txt","",basename(x))),Metric=sub("_RINT.*","",sub(".*Chlorophyll_","",basename(x))))) %>% bind_rows()
+
+palette=c("#1ba3c6" ,"#2cb5c0","#FFF880","#FFE135","#C60012") 
+
+facet_text_size=20
+axis_text_size=20
+title_text_size=20
+
+#Print distribution before filtration
+original_hist=ED_Chl %>% 
+  merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID")  %>%
+  ggplot(aes(x=Estimate,fill=MMM_5km,group=MMM_5km))+
+  geom_histogram(binwidth = 0.2)+
+  facet_wrap(~Metric,scales="free",nrow=2,labeller = labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  scale_fill_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black"),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=facet_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "none")+
+  labs(x="ED",y="Count")
+
+original_boxplot=ED_Chl %>% 
+  merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID") %>%
+  ggplot(aes(x=locationID,y=Estimate,fill=MMM_5km,group=locationID))+
+  stat_boxplot(geom = 'errorbar', position = position_dodge(width = 0.75), width = 0.2,color="black")+
+  geom_boxplot(position = position_dodge(width = 0.75), outlier.shape = NA,color="black")+
+  geom_point(aes(color=MMM_5km,size=2))+
+  facet_wrap(~Metric,nrow=2,scales="free",labeller = labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  scale_fill_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  scale_color_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black",angle=90),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=facet_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "none")+
+  labs(x="location",y="ED")
+
+filtered_hist=ED_Chl %>% 
+  subset(qc==0) %>%
+  merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID")  %>%
+  ggplot(aes(x=Estimate,fill=MMM_5km,group=MMM_5km))+
+  geom_histogram(binwidth = 0.2)+
+  facet_wrap(~Metric,nrow=2,scales="free",labeller = labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  scale_fill_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black"),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=facet_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "none")+
+  labs(x="ED",y="Count")
+
+filtered_boxplot=ED_Chl %>% 
+  subset(qc==0) %>%
+  merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID") %>%
+  ggplot(aes(x=locationID,y=Estimate,fill=MMM_5km,group=locationID))+
+  stat_boxplot(geom = 'errorbar', position = position_dodge(width = 0.75), width = 0.2,color="black")+
+  geom_boxplot(position = position_dodge(width = 0.75), outlier.shape = NA,color="black")+
+  geom_point(aes(color=MMM_5km,size=2))+
+  facet_wrap(~Metric,nrow=2,scales="free",labeller = labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  scale_fill_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  scale_color_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black",angle=90),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=facet_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "none")+
+  labs(x="location",y="ED")
+
+standardized_hist=ED_RINT %>% 
+  subset(Phenotype!=-9 & Group %in% c("Group123")) %>%
+  merge(meta_colony %>% dplyr::select(materialSampleID,locationID),by.x="IID",by.y="materialSampleID") %>% 
+  merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID") %>%
+  ggplot(aes(x=Phenotype,fill=MMM_5km,group=MMM_5km))+
+  geom_histogram(binwidth = 0.2)+
+  facet_wrap(~Metric,nrow=2,scales="free",labeller = labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  scale_fill_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black"),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        legend.key.height = unit(30,"pt"), 
+        legend.key.width =  unit(10,"pt"), 
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=facet_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "right")+
+  labs(x="ED",y="Count",fill="Reef MMM (°C)")
+
+standardized_boxplot=ED_RINT %>% 
+  subset(Phenotype!=-9 & Group %in% c("Group123")) %>%
+  merge(meta_colony %>% dplyr::select(materialSampleID,locationID),by.x="IID",by.y="materialSampleID") %>% 
+  merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID") %>%
+  ggplot(aes(x=locationID,y=Phenotype,fill=MMM_5km,group=locationID))+
+  stat_boxplot(geom = 'errorbar', position = position_dodge(width = 0.75), width = 0.2,color="black")+
+  geom_boxplot(position = position_dodge(width = 0.75), outlier.shape = NA,color="black")+
+  geom_point(aes(color=MMM_5km,size=2),show.legend = F)+
+  facet_wrap(~Metric,nrow=2,scales="free",labeller = labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  scale_fill_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  scale_color_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black",angle=90),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        legend.key.height = unit(30,"pt"), 
+        legend.key.width =  unit(10,"pt"), 
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=facet_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "right")+
+  labs(x="location",y="ED",fill="Reef MMM (°C)")
+
+total_hist_plot=original_hist + ggtitle("ED Original") + filtered_hist + ggtitle("ED Filtered") + standardized_hist + ggtitle("ED RINT") + plot_layout(ncol=3)
+
+total_box_plot=original_boxplot + ggtitle("ED Original") + filtered_boxplot + ggtitle("ED Filtered") + standardized_boxplot + ggtitle("ED RINT") + plot_layout(ncol=3)
+
+total_plot=total_hist_plot/total_box_plot
+
+ggsave(total_plot,filename=paste0(figpath,"Chl_ED_Global_filtration_standardization_steps.png"),width=30,height=20,dpi=320)
+```
+
+#2.2 Single measurement traits : Chl under high/extreme heat (+6°C/+9°C) 
+
+#First re-run a quick linear mixed effect models on single measurements 
+#Based on these results measurements in the +6°C treatment are more repeatable within colonies and therefore might be a better proxy for heat tolerance 
+```{r}
+#1. For GBR NDVI 
+treatments=unique(NDVI_raw_GBR$Treatment)
+results=list()
+
+for(t in treatments){
+  #Fit linear mixed effect model
+  lme1_ndvi=lme4::lmer(MeanNDVI~1+meanTemp_hold.adj+(1|Site.name)+(1|Site.name:eventID),
+                       data=NDVI_raw_GBR %>% subset(Treatment==t)) 
+  
+  #Extract variance components 
+  vc=as.data.frame(VarCorr(lme1_ndvi))
+  var_site=vc$vcov[vc$grp=="Site.name"]
+  var_colony=vc$vcov[vc$grp=="Site.name:eventID"]
+  var_resid=vc$vcov[vc$grp=="Residual"]
+  total_var=var_site+var_colony+var_resid
+  
+  #Compute metrics
+  sd_site=sqrt(var_site)
+  sd_colony=sqrt(var_colony)
+  sd_resid=sqrt(var_resid)
+  
+  pct_site=100*var_site/total_var
+  pct_colony=100*var_colony/total_var
+  pct_resid=100*var_resid/total_var
+  
+  colony_repeat=var_colony/(var_colony+var_resid)
+  
+  #Save as table
+  results[[t]]=data.frame(Treatment=t,
+                          SD_Site=sd_site,
+                          SD_Colony=sd_colony,
+                          SD_Residual=sd_resid,
+                          Pct_Site=pct_site,
+                          Pct_Colony=pct_colony,
+                          Pct_Residual=pct_resid,
+                          Colony_Repeat=colony_repeat)
+  
+}
+
+final_table=bind_rows(results)
+final_table$Treatment=factor(final_table$Treatment,levels=c("MMM","+3C" ,"+6C" ,"+9C" ))
+final_table=final_table %>% arrange(Treatment)
+
+write.table(final_table,paste0("/home/hdenis/Github/Aspat_Assoc_studies/results/lme_phenotypes/","NDVI_lme_summary.txt"),quote=F,row.names = F)
+
+#2. For GBR Fv/Fm 
+FvFm_raw_GBR=FvFm_raw_GBR %>% merge(NDVI_raw_GBR %>% distinct(Site.name,Treatment,Tank,meanTemp_hold.adj),by=c("Site.name","Treatment","Tank"))
+
+treatments=unique(FvFm_raw_GBR$Treatment)
+results=list()
+
+for(t in treatments){
+  #Fit linear mixed effect model
+  lme1_ndvi=lme4::lmer(mFvFm~1+meanTemp_hold.adj+(1|Site.name)+(1|Site.name:eventID),
+                       data=FvFm_raw_GBR%>% subset(Treatment==t & qc==0)) 
+  
+  #Extract variance components 
+  vc=as.data.frame(VarCorr(lme1_ndvi))
+  var_site=vc$vcov[vc$grp=="Site.name"]
+  var_colony=vc$vcov[vc$grp=="Site.name:eventID"]
+  var_resid=vc$vcov[vc$grp=="Residual"]
+  total_var=var_site+var_colony+var_resid
+  
+  #Compute metrics
+  sd_site=sqrt(var_site)
+  sd_colony=sqrt(var_colony)
+  sd_resid=sqrt(var_resid)
+  
+  pct_site=100*var_site/total_var
+  pct_colony=100*var_colony/total_var
+  pct_resid=100*var_resid/total_var
+  
+  colony_repeat=var_colony/(var_colony+var_resid)
+  
+  #Save as table
+  results[[t]]=data.frame(Treatment=t,
+                          SD_Site=sd_site,
+                          SD_Colony=sd_colony,
+                          SD_Residual=sd_resid,
+                          Pct_Site=pct_site,
+                          Pct_Colony=pct_colony,
+                          Pct_Residual=pct_resid,
+                          Colony_Repeat=colony_repeat)
+  
+}
+
+final_table=bind_rows(results)
+final_table$Treatment=factor(final_table$Treatment,levels=c("MMM","+3C" ,"+6C" ,"+9C" ))
+final_table=final_table %>% arrange(Treatment)
+
+write.table(final_table,paste0("/home/hdenis/Github/Aspat_Assoc_studies/results/lme_phenotypes/","FvFm_lme_summary.txt"),quote=F,row.names = F)
+
+#3. For NC RedInt
+RedInt_raw_NC$Treatment=as.character(RedInt_raw_NC$Treatment)
+treatments=unique(RedInt_raw_NC$Treatment)
+results=list()
+
+for(t in treatments){
+  #Fit linear mixed effect model
+  lme1_redint=lme4::lmer(Median_R_adj~1+meanTempHold.adj+(1|Site)+(1|Site:eventID),
+                       data=RedInt_raw_NC %>% subset(Treatment==t)) 
+  
+  #Extract variance components 
+  vc=as.data.frame(VarCorr(lme1_redint))
+  var_site=vc$vcov[vc$grp=="Site"]
+  var_colony=vc$vcov[vc$grp=="Site:eventID"]
+  var_resid=vc$vcov[vc$grp=="Residual"]
+  total_var=var_site+var_colony+var_resid
+  
+  #Compute metrics
+  sd_site=sqrt(var_site)
+  sd_colony=sqrt(var_colony)
+  sd_resid=sqrt(var_resid)
+  
+  pct_site=100*var_site/total_var
+  pct_colony=100*var_colony/total_var
+  pct_resid=100*var_resid/total_var
+  
+  colony_repeat=var_colony/(var_colony+var_resid)
+  
+  #Save as table
+  results[[t]]=data.frame(Treatment=t,
+                          SD_Site=sd_site,
+                          SD_Colony=sd_colony,
+                          SD_Residual=sd_resid,
+                          Pct_Site=pct_site,
+                          Pct_Colony=pct_colony,
+                          Pct_Residual=pct_resid,
+                          Colony_Repeat=colony_repeat)
+  
+}
+
+final_table=bind_rows(results)
+final_table$Treatment=factor(final_table$Treatment,levels=treatments)
+final_table=final_table %>% arrange(Treatment)
+
+write.table(final_table,paste0("/home/hdenis/Github/Aspat_Assoc_studies/results/lme_phenotypes/","RedInt_lme_summary.txt"),quote=F,row.names = F)
+
+#Compare to variance in mean estimates per colonies
+sd((NDVI_raw_GBR %>% subset(Treatment=="+9C") %>% group_by(eventID) %>% dplyr::summarize(NDVI=mean(MeanNDVI)))$NDVI)
+sd((NDVI_raw_GBR %>% subset(Treatment=="+6C") %>% group_by(eventID) %>% dplyr::summarize(NDVI=mean(MeanNDVI)))$NDVI)
+```
+
+
+#We correct here for deviation between actual and targeted temperature in each experiment 
+```{r}
+#Retain only traits responses in the +9C treatment
+NDVI_raw_GBR_sub=NDVI_raw_GBR%>% subset(Treatment=="+9C") %>% mutate(Target=MMM_5km+9,Delta=Target-meanTemp_hold.adj)
+
+RedInt_raw_NC_sub=RedInt_raw_NC%>% subset(Treatment=="9") %>% mutate(Target=MMM_5km+9,Delta=Target-meanTempHold.adj)
+
+#Build a regression model of performance under +9C by delta to correct for even temperatures in +9C treatment
+NDVI_lm=lm(MeanNDVI~Delta,data=NDVI_raw_GBR_sub)
+NDVI_raw_GBR_sub$residuals=resid(NDVI_lm)
+NDVI_raw_GBR_sub$NDVI_adjusted=mean(NDVI_raw_GBR_sub$MeanNDVI,na.rm=T)+NDVI_raw_GBR_sub$residuals
+
+RedInt_raw_NC_sub=RedInt_raw_NC_sub %>% subset(!is.na(Invert_Red.adj))
+RedInt_lm=lm(Invert_Red.adj~Delta,data=RedInt_raw_NC_sub)
+RedInt_raw_NC_sub$residuals=resid(RedInt_lm)
+RedInt_raw_NC_sub$RedInt_adjusted=mean(RedInt_raw_NC_sub$Invert_Red.adj,na.rm=T)+RedInt_raw_NC_sub$residuals
+
+#Aggregate per colony 
+#Keep colonies with a minimum of 2 fragments
+m="9C"
+NDVI_9C=NDVI_raw_GBR_sub %>% group_by(Group,materialSampleID) %>% mutate(nobs=n()) %>% subset(nobs>1) %>% dplyr::summarize(meanNDVI_adjusted=mean(NDVI_adjusted,na.rm=T))
+
+RedInt_9C=RedInt_raw_NC_sub %>% group_by(Group,materialSampleID) %>% mutate(nobs=n()) %>% subset(nobs>1) %>% dplyr::summarize(meanRedInt_adjusted=mean(RedInt_adjusted,na.rm=T))
+
+#Retain only traits responses in the +6C treatment
+NDVI_raw_GBR_sub=NDVI_raw_GBR%>% subset(Treatment=="+6C") %>% mutate(Target=MMM_5km+6,Delta=Target-meanTemp_hold.adj)
+
+RedInt_raw_NC_sub=RedInt_raw_NC%>% subset(Treatment=="6") %>% mutate(Target=MMM_5km+6,Delta=Target-meanTempHold.adj)
+
+#Build a regression model of performance under +9C by delta to correct for even temperatures in +9C treatment
+NDVI_lm=lm(MeanNDVI~Delta,data=NDVI_raw_GBR_sub)
+NDVI_raw_GBR_sub$residuals=resid(NDVI_lm)
+NDVI_raw_GBR_sub$NDVI_adjusted=mean(NDVI_raw_GBR_sub$MeanNDVI,na.rm=T)+NDVI_raw_GBR_sub$residuals
+
+RedInt_raw_NC_sub=RedInt_raw_NC_sub %>% subset(!is.na(Invert_Red.adj))
+RedInt_lm=lm(Invert_Red.adj~Delta,data=RedInt_raw_NC_sub)
+RedInt_raw_NC_sub$residuals=resid(RedInt_lm)
+RedInt_raw_NC_sub$RedInt_adjusted=mean(RedInt_raw_NC_sub$Invert_Red.adj,na.rm=T)+RedInt_raw_NC_sub$residuals
+
+#Aggregate per colony 
+#Keep colonies with a minimum of 2 fragments
+m="6C"
+NDVI_6C=NDVI_raw_GBR_sub %>% group_by(Group,materialSampleID) %>% mutate(nobs=n()) %>% subset(nobs>1) %>% dplyr::summarize(meanNDVI_adjusted=mean(NDVI_adjusted,na.rm=T))
+
+RedInt_6C=RedInt_raw_NC_sub %>% group_by(Group,materialSampleID) %>% mutate(nobs=n()) %>% subset(nobs>1) %>% dplyr::summarize(meanRedInt_adjusted=mean(RedInt_adjusted,na.rm=T))
+```
+
+#Visualize distribution
+#NC and S GBR distributions are fairly normal 
+#C/N GBR is heavily skewed towards 0 -> no transformation for now 
+```{r}
+NDVI_hist=NDVI_9C %>%
+  ggplot(aes(x=meanNDVI_adjusted))+
+  geom_histogram(binwidth = 0.02)+
+  facet_wrap(~Group,nrow=2,scales="free",labeller = labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black"),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=facet_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "none")+
+  labs(x="NDVI +9C",y="Count")
+
+RedInt_hist=RedInt_9C %>%
+  ggplot(aes(x=meanRedInt_adjusted))+
+  geom_histogram(binwidth = 5)+
+  facet_wrap(~Group,nrow=2,scales="free",labeller = labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black"),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=facet_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "none")+
+  labs(x="Inverted RedInt +9C",y="Count")
+
+total_plot=NDVI_hist + RedInt_hist
+
+ggsave(total_plot,filename=paste0(figpath,"Chl_9C_distribution.png"),width=15,height=10,dpi=320)
+
+NDVI_hist=NDVI_6C %>%
+  ggplot(aes(x=meanNDVI_adjusted))+
+  geom_histogram(binwidth = 0.02)+
+  facet_wrap(~Group,nrow=2,scales="free",labeller = labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black"),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=facet_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "none")+
+  labs(x="NDVI +6C",y="Count")
+
+RedInt_hist=RedInt_6C %>%
+  ggplot(aes(x=meanRedInt_adjusted))+
+  geom_histogram(binwidth = 5)+
+  facet_wrap(~Group,nrow=2,scales="free",labeller = labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black"),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=facet_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "none")+
+  labs(x="Inverted RedInt +6C",y="Count")
+
+total_plot=NDVI_hist + RedInt_hist
+
+ggsave(total_plot,filename=paste0(figpath,"Chl_6C_distribution.png"),width=15,height=10,dpi=320)
+```
+
+#Save to correct format
+```{r}
+m="9C"
+for(g in unique(NDVI_9C$Group)){
+  NDVI_9C_sub=indivs %>% subset(Group==g) %>% merge(NDVI_9C %>% subset(Group==g) %>% mutate(FID=0) %>% ungroup() %>% dplyr::select(FID,materialSampleID,meanNDVI_adjusted),by.x="IID",by.y="materialSampleID",all.x=T) %>% dplyr::select(FID,IID,meanNDVI_adjusted)
+  colnames(NDVI_9C_sub)=c("FID","IID","Phenotype")
+  NDVI_9C_sub$Phenotype[is.na(NDVI_9C_sub$Phenotype)]=-9
+  
+  write.table(NDVI_9C_sub,paste0(path,"Phenotypic_data/","Chlorophyll_",m,"_raw_",g,".txt"),quote=F,row.names=F)
+}
+
+RedInt_9C=indivs %>% subset(Group=="Group3")%>% merge(RedInt_9C %>% mutate(FID=0) %>% ungroup() %>% dplyr::select(FID,materialSampleID,meanRedInt_adjusted),by.x="IID",by.y="materialSampleID",all.x=T)%>% dplyr::select(FID,IID,meanRedInt_adjusted)
+colnames(RedInt_9C)=c("FID","IID","Phenotype")
+
+RedInt_9C$Phenotype[is.na(RedInt_9C$Phenotype)]=-9
+    
+write.table(RedInt_9C,paste0(path,"Phenotypic_data/","Chlorophyll_",m,"_raw_","Group3",".txt"),quote=F,row.names=F)
+
+#Save stats summary
+GWAS_stats_pop=data.frame(Dataset="Per pop",
+                                       Trait="Chlorophyll",
+                                       Metric=m,
+                                       Standardization="raw",
+                                       Ngenotypes=c(nrow(indivs %>% subset(Group=="Group1")),nrow(indivs %>% subset(Group=="Group2")),nrow(indivs %>% subset(Group=="Group3"))),
+                                       Nphenotypes_measured=c(length(unique(NDVI_raw_GBR$eventID[NDVI_raw_GBR$Group=="Group1"])),length(unique(NDVI_raw_GBR$eventID[NDVI_raw_GBR$Group=="Group2"])),length(unique(RedInt_raw_NC$eventID))),
+                                       Nphenotypes_retained=c(nrow(NDVI_9C %>% subset(Group=="Group1")),nrow(NDVI_9C %>% subset(Group=="Group2")),nrow(RedInt_9C))) %>%
+                              mutate(Nmissing_phenotypes=Ngenotypes-Nphenotypes_retained)
+
+write.table(GWAS_stats_pop,paste0(path,"Phenotypic_data/stats/","Summary_byPop_GWAS_Chl_9C.txt"),row.names=F,quote=F)
+
+
+m="6C"
+for(g in unique(NDVI_6C$Group)){
+  NDVI_6C_sub=indivs %>% subset(Group==g) %>% merge(NDVI_6C %>% subset(Group==g) %>% mutate(FID=0) %>% ungroup() %>% dplyr::select(FID,materialSampleID,meanNDVI_adjusted),by.x="IID",by.y="materialSampleID",all.x=T) %>% dplyr::select(FID,IID,meanNDVI_adjusted)
+  colnames(NDVI_6C_sub)=c("FID","IID","Phenotype")
+  NDVI_6C_sub$Phenotype[is.na(NDVI_6C_sub$Phenotype)]=-9
+  
+  write.table(NDVI_6C_sub,paste0(path,"Phenotypic_data/","Chlorophyll_",m,"_raw_",g,".txt"),quote=F,row.names=F)
+}
+
+RedInt_6C=indivs %>% subset(Group=="Group3")%>% merge(RedInt_6C %>% mutate(FID=0) %>% ungroup() %>% dplyr::select(FID,materialSampleID,meanRedInt_adjusted),by.x="IID",by.y="materialSampleID",all.x=T)%>% dplyr::select(FID,IID,meanRedInt_adjusted)
+colnames(RedInt_6C)=c("FID","IID","Phenotype")
+
+RedInt_6C$Phenotype[is.na(RedInt_6C$Phenotype)]=-9
+    
+write.table(RedInt_6C,paste0(path,"Phenotypic_data/","Chlorophyll_",m,"_raw_","Group3",".txt"),quote=F,row.names=F)
+
+#Save stats summary
+GWAS_stats_pop=data.frame(Dataset="Per pop",
+                                       Trait="Chlorophyll",
+                                       Metric=m,
+                                       Standardization="raw",
+                                       Ngenotypes=c(nrow(indivs %>% subset(Group=="Group1")),nrow(indivs %>% subset(Group=="Group2")),nrow(indivs %>% subset(Group=="Group3"))),
+                                       Nphenotypes_measured=c(length(unique(NDVI_raw_GBR$eventID[NDVI_raw_GBR$Group=="Group1"])),length(unique(NDVI_raw_GBR$eventID[NDVI_raw_GBR$Group=="Group2"])),length(unique(RedInt_raw_NC$eventID))),
+                                       Nphenotypes_retained=c(nrow(NDVI_6C %>% subset(Group=="Group1")),nrow(NDVI_6C %>% subset(Group=="Group2")),nrow(RedInt_6C))) %>%
+                              mutate(Nmissing_phenotypes=Ngenotypes-Nphenotypes_retained)
+
+write.table(GWAS_stats_pop,paste0(path,"Phenotypic_data/stats/","Summary_byPop_GWAS_Chl_6C.txt"),row.names=F,quote=F)
+```
+

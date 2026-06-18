@@ -1,0 +1,242 @@
+---
+title: "GWAS plots"
+author: "Hugo DENIS"
+date: "2025-03-12"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(qvalue)
+library(vegan)
+library(cowplot)
+library(data.table)
+library(ggpubr)
+library(ggpmisc)
+```
+
+#Script to plot the results of genome scans aggregation using the WZA method (Booker 2023)
+
+#Load the data (p-values for each logi, genomic cluster and model)
+```{r}
+path="C:/Users/Hugo/Documents/Data/3rd_manuscript_data/"
+figpath="C:/Users/Hugo/Documents/Figures/3rd_manuscript_figures/"
+
+#Load metadata 
+metadata=read.table(paste0(path,"Colony_metadata_Aspat_GBR_NC.txt"),header=T,sep="\t")
+
+
+
+bed=read.table(paste0(path,"Reference_genome/Amil_scaffolds_final_v3_windows_10000bp.bed"),col.names=c("chr","start","end","windows_name"))
+chr_size=bed  %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>% arrange(chr_num) %>% group_by(chr_num) %>% summarise(size=max(end)-min(start)) %>% mutate(cumsize=cumsum(size)) %>% mutate(mid_point=round(cumsize-size/2))
+chr_size$cumsize_prev=c(0,chr_size$cumsize[1:13])
+```
+
+#For each of the Central/Northern GBR and NC populations
+#Test whether the most significant SNPs or regions are found in common between GEA and GWAS on acute stress data 
+```{r}
+GQ="15"
+common_snps=data.frame()
+for(Group in c("Group1","Group3")){
+  rda_topSNps=read.table(paste0(path,"RDA_results/RDA_top10k_SNPs_",Group,"_GQ",GQ,"_relat",r,".txt"),header=T) %>% mutate(locus_short=sub("\\[.*","",sub(":","_",locus)))
+  
+  gwas_topSNps=read.table(paste0(path,"GWAS_results/GWAS_top10k_SNPs_",Group,"_GQ",GQ,"_relat",r,".txt"),header=T) %>% mutate(locus_short=paste0(chr,"_",pos))
+  
+  for(N in c(1,10,100,1000,10000)){
+    N_common=length(intersect(rda_topSNps$locus_short[1:N],gwas_topSNps$locus_short[1:N]))
+    common_snps=rbind(common_snps,data.frame(Group=Group,Comparison="GEA-GWAS acute",Top_N_SNPs=N,N_SNPS_common=N_common))
+  }
+  
+  #Same for GEA on MMM only 
+  rda_topSNps=read.table(paste0(path,"RDA_results/RDA_MMMonly_top10k_SNPs_",Group,"_GQ",GQ,"_relat",r,".txt"),header=T) %>% mutate(locus_short=sub("\\[.*","",sub(":","_",locus)))
+  
+  for(N in c(1,10,100,1000,10000)){
+    N_common=length(intersect(rda_topSNps$locus_short[1:N],gwas_topSNps$locus_short[1:N]))
+    common_snps=rbind(common_snps,data.frame(Group=Group,Comparison="GEA MMM-GWAS acute",Top_N_SNPs=N,N_SNPS_common=N_common))
+  }
+}
+
+```
+
+#For each of the Central/Northern GBR population
+#Test whether the most significant SNPs or regions are found in common between GEA and GWAS and in situ data
+#As well as between in situ and acute GWAS 
+```{r}
+Group="Group1"
+GQ="15"
+for(trait in c("In_situ_bleaching","In_situ_mortality")){
+  rda_topSNps=read.table(paste0(path,"RDA_results/RDA_top10k_SNPs_",Group,"_GQ",GQ,"_relat",r,".txt"),header=T) %>% mutate(locus_short=sub("\\[.*","",sub(":","_",locus)))
+  
+  gwas_topSNps=read.table(paste0(path,"GWAS_results/GWAS_",trait,"_top10k_SNPs_",Group,"_GQ",GQ,"_relat",r,".txt"),header=T) %>% mutate(locus_short=paste0(chr,"_",pos))
+  
+  for(N in c(1,10,100,1000,10000)){
+    N_common=length(intersect(rda_topSNps$locus_short[1:N],gwas_topSNps$locus_short[1:N]))
+    common_snps=rbind(common_snps,data.frame(Group=Group,Comparison=paste0("GEA-GWAS ",trait),Top_N_SNPs=N,N_SNPS_common=N_common))
+  }
+  
+  rda_topSNps=read.table(paste0(path,"RDA_results/RDA_MMMonly_top10k_SNPs_",Group,"_GQ",GQ,"_relat",r,".txt"),header=T) %>% mutate(locus_short=sub("\\[.*","",sub(":","_",locus)))
+  
+  for(N in c(1,10,100,1000,10000)){
+    N_common=length(intersect(rda_topSNps$locus_short[1:N],gwas_topSNps$locus_short[1:N]))
+    common_snps=rbind(common_snps,data.frame(Group=Group,Comparison=paste0("GEA MMM-GWAS",trait),Top_N_SNPs=N,N_SNPS_common=N_common))
+  }
+  
+  gwas_acute_topSNps=read.table(paste0(path,"GWAS_results/GWAS_top10k_SNPs_",Group,"_GQ",GQ,"_relat",r,".txt"),header=T) %>% mutate(locus_short=paste0(chr,"_",pos))
+  
+  for(N in c(1,10,100,1000,10000)){
+    N_common=length(intersect(rda_topSNps$locus_short[1:N],gwas_topSNps$locus_short[1:N]))
+    common_snps=rbind(common_snps,data.frame(Group=Group,Comparison=paste0("GWAS ",trait,"-GWAS acute"),Top_N_SNPs=N,N_SNPS_common=N_common))
+  }
+}
+```
+
+#Aggregate all of the results in a single plot 
+```{r}
+common_snps$Top_N_SNPs=as.factor(common_snps$Top_N_SNPs)
+common_snps$Comparison=sub("In_situ_","in-situ ",common_snps$Comparison)
+common_snps_plot=common_snps %>% subset(Top_N_SNPs!=10000 &!grepl("MMM",Comparison)) %>% ggplot(aes(x = Top_N_SNPs, y = Comparison, size = N_SNPS_common, color = N_SNPS_common)) +
+  geom_point() +
+  viridis::scale_color_viridis(option = "D", direction = -1, limits = c(1, 20),breaks=c(1,5,10,15,20)) +
+  scale_size(range = c(5, 20), limits = c(1, NA)) +
+  theme_linedraw() +
+  labs(x = "Top N SNPs", y = "", color = "Common SNPs", size = "Value")+ guides(size=F)+
+  scale_x_discrete(
+    labels = c(
+      "1" = expression(10^0),
+      "10" = expression(10^1),
+      "100" = expression(10^2),
+      "1000" = expression(10^3)
+    )) +geom_point(data = subset(common_snps, N_SNPS_common == 0 & Top_N_SNPs != 10000 & !grepl("MMM", Comparison)),
+             aes(x = Top_N_SNPs, y = Comparison),
+             color = "black", shape = 4, size = 3, stroke = 1.5) + facet_wrap(~Group,labeller=labeller(c("Group1"="Central/Northern GBR","Group3"="New Caledonia")))+theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 20, angle = 45, hjust = 0.95),
+    axis.text.y = element_text(color = "black", size = 20),
+    axis.title.x = element_text(color = "black", size = 25),
+    axis.title.y = element_text(color = "black", size = 25, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "right",
+    legend.text=element_text(color = "black", size = 20),
+    legend.title=element_text(color = "black", size = 25,margin=margin(b=20)))+
+  guides(color = guide_colorbar(
+    barwidth = 1.5,     # width of the colorbar
+    barheight = 15      # height of the colorbar
+  )) 
+
+ggsave(common_snps_plot,filename=paste0(figpath,"GEA_GWAS_common_plots.png"),width=17,height=10,dpi=500)
+```
+
+#Do the same figure for windows 
+#Test also for a GEA based on MMM only 
+
+#Same question by genomic windows instead of SNPs 
+```{r}
+GQ="15"
+SIZE="20000"
+Group="Group1"
+common_windows=data.frame()
+for(trait in c("In_situ_bleaching_untransformed","In_situ_mortality_binary")){
+  trait_short=sub("_[^_]*$", "", trait)
+  rda_topZ=read.csv(paste0(path,"WZA_results/RDA_","Group1","_GQ",GQ,"_relat",r,"_RDA_WZA_",SIZE,"bp.csv"),header=T) %>% subset(!is.na(Z_pVal) & Z_pVal!=0) %>% arrange(Z_pVal)
+  
+  gwas_topZ=read.csv(paste0(path,"WZA_results/GEMMA_","Group1","_GQ",GQ,"_relat",r,"_",trait,"_lmm_covar_WZA_",SIZE,"bp.csv"),header=T)%>% subset(!is.na(Z_pVal) & Z_pVal!=0) %>% arrange(Z_pVal)
+  
+  for(N in c(1,10,100,1000)){
+    N_common=length(intersect(rda_topZ$gene[1:N],gwas_topZ$gene[1:N]))
+    common_windows=rbind(common_windows,data.frame(Group=Group,Comparison=paste0("GEA -GWAS",trait_short),Top_N_Windows=N,N_WINDOWS_common=N_common))
+  }
+  
+  #Same for GEA on MMM only 
+  rda_topZ=read.csv(paste0(path,"WZA_results/RDA_",Group,"_GQ",GQ,"_relat",r,"_RDA_MMMonly_WZA_",SIZE,"bp.csv"),header=T)%>% subset(!is.na(Z_pVal) & Z_pVal!=0) %>% arrange(Z_pVal)
+  
+  for(N in c(1,10,100,1000)){
+    N_common=length(intersect(rda_topZ$gene[1:N],gwas_topZ$gene[1:N]))
+    common_windows=rbind(common_windows,data.frame(Group=Group,Comparison=paste0("GEA MMM-GWAS",trait_short),Top_N_Windows=N,N_WINDOWS_common=N_common))
+  }
+  
+  #Between acute and in-situ 
+  gwas_topZ_acute=read.csv(paste0(path,"WZA_results/GEMMA_",Group,"_GQ",GQ,"_relat",r,"_quantile_normalized_lmm_covar_WZA_",SIZE,"bp.csv"),header=T)%>% subset(!is.na(Z_pVal) & Z_pVal!=0) %>% arrange(Z_pVal)
+  
+  for(N in c(1,10,100,1000)){
+    N_common=length(intersect(gwas_topZ_acute$gene[1:N],gwas_topZ$gene[1:N]))
+    common_windows=rbind(common_windows,data.frame(Group=Group,Comparison=paste0("GWAS ",trait_short,"-GWAS acute"),Top_N_Windows=N,N_WINDOWS_common=N_common))
+  }
+}
+
+```
+
+#Same question by genomic windows instead of SNPs 
+```{r}
+GQ="15"
+for(Group in c("Group1","Group3")){
+  rda_topZ=read.csv(paste0(path,"WZA_results/RDA_",Group,"_GQ",GQ,"_relat",r,"_RDA_WZA_",SIZE,"bp.csv"),header=T) %>% subset(!is.na(Z_pVal) & Z_pVal!=0) %>% arrange(Z_pVal)
+  
+  gwas_topZ=read.csv(paste0(path,"WZA_results/GEMMA_",Group,"_GQ",GQ,"_relat",r,"_quantile_normalized_lmm_covar_WZA_",SIZE,"bp.csv"),header=T)%>% subset(!is.na(Z_pVal) & Z_pVal!=0) %>% arrange(Z_pVal)
+  
+  for(N in c(1,10,100,1000)){
+    N_common=length(intersect(rda_topZ$gene[1:N],gwas_topZ$gene[1:N]))
+    common_windows=rbind(common_windows,data.frame(Group=Group,Comparison="GEA-GWAS acute",Top_N_Windows=N,N_WINDOWS_common=N_common))
+  }
+  
+  #Same for GEA on MMM only 
+  rda_topZ=read.csv(paste0(path,"WZA_results/RDA_",Group,"_GQ",GQ,"_relat",r,"_RDA_MMMonly_WZA_",SIZE,"bp.csv"),header=T)%>% subset(!is.na(Z_pVal) & Z_pVal!=0) %>% arrange(Z_pVal)
+  
+  for(N in c(1,10,100,1000)){
+    N_common=length(intersect(rda_topZ$gene[1:N],gwas_topZ$gene[1:N]))
+    common_windows=rbind(common_windows,data.frame(Group=Group,Comparison="GEA MMM-GWAS acute",Top_N_Windows=N,N_WINDOWS_common=N_common))
+  }
+}
+
+```
+
+```{r}
+common_windows$Top_N_Windows=as.factor(common_windows$Top_N_Windows)
+common_windows$Comparison=sub("In_situ_","in-situ ",common_windows$Comparison)
+common_windows$Ratio <- 100*common_windows$N_WINDOWS_common / as.numeric(as.character(common_windows$Top_N_Windows))
+common_windows_plot=common_windows %>% subset(Top_N_Windows!=10000 &!grepl("MMM",Comparison)) %>% ggplot(aes(x = Top_N_Windows, y = Comparison, size = Ratio, color = N_WINDOWS_common)) +
+  geom_point() +
+  viridis::scale_color_viridis(option = "magma", direction = -1, limits = c(1, 150),breaks=c(10,50,100,150)) +
+  scale_size(range = c(5, 20), limits = c(1, 100),name="% Common Windows") +
+  theme_linedraw() +
+  labs(x = paste0("Top N ",as.character(as.numeric(SIZE)/1000),"kb Windows"), y = "", color = "N Common Windows", size = "Value")+
+  scale_x_discrete(
+    labels = c(
+      "1" = expression(10^0),
+      "10" = expression(10^1),
+      "100" = expression(10^2),
+      "1000" = expression(10^3)
+    )) +geom_point(data = subset(common_windows, N_WINDOWS_common == 0 & Top_N_Windows != 10000 & !grepl("MMM", Comparison)),
+             aes(x = Top_N_Windows, y = Comparison),
+             color = "black", shape = 4, size = 3, stroke = 1.5) + facet_wrap(~Group,labeller=labeller(c("Group1"="Central/Northern GBR","Group3"="New Caledonia")))+theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 20, angle = 45, hjust = 0.95),
+    axis.text.y = element_text(color = "black", size = 20),
+    axis.title.x = element_text(color = "black", size = 25),
+    axis.title.y = element_text(color = "black", size = 25, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "right",
+    legend.text=element_text(color = "black", size = 20),
+    legend.title=element_text(color = "black", size = 25,margin=margin(b=20)))+
+  guides(color = guide_colorbar(
+    barwidth = 1.5,     # width of the colorbar
+    barheight = 15      # height of the colorbar
+  )) + theme(
+  legend.key = element_blank()
+)
+
+ggsave(common_windows_plot,filename=paste0(figpath,"GEA_GWAS_common_",SIZE,"bp_windows_plots.png"),width=17,height=10,dpi=500)
+```
+

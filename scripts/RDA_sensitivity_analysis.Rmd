@@ -1,0 +1,191 @@
+---
+title: "Popgen_Assoc_studies"
+author: "Hugo DENIS"
+date: "2025-02-18"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# R script to perform sensitivity analyses prior to running final models 
+
+```{r}
+library(ggplot2)
+library(dplyr)
+library(vegan)
+library(tibble)
+library(corrplot)
+library(ggpubr)
+library(ggpmisc)
+```
+
+#Load data 
+```{r}
+path="C:/Users/Hugo/Documents/Data/3rd_manuscript_data/"
+figpath="C:/Users/Hugo/Documents/Figures/3rd_manuscript_figures/"
+
+#Load pvalues from Group1, GQ15 and GQ20 
+rda_pvalues_Group1_GQ15=read.table(paste0(path,"RDA_sensitivity_analysis/RDA_locus_pvalues_Group1_GQ15_relat0.2_RDA.txt"),header=T)
+rda_pvalues_Group1_GQ20=read.table(paste0(path,"RDA_sensitivity_analysis/RDA_locus_pvalues_Group1_GQ20_relat0.2_RDA.txt"),header=T)
+```
+
+1. Sensitivity analysis to the genotype quality filter (GQ)
+
+#Is there an inflation of pvalue higher in GQ>15 (lenient) than GQ>20 dataset 
+```{r}
+qq_df_Group15 <- data.frame(
+    p_obs = sort(rda_pvalues_Group1_GQ15$p.values),
+    p_exp = sort(1:nrow(rda_pvalues_Group1_GQ15) / (nrow(rda_pvalues_Group1_GQ15) + 1)),
+    GQ="GQ>15")
+
+qq_df_Group20 <- data.frame(
+    p_obs = sort(rda_pvalues_Group1_GQ20$p.values),
+    p_exp = sort(1:nrow(rda_pvalues_Group1_GQ20) / (nrow(rda_pvalues_Group1_GQ20) + 1)),
+    GQ="GQ>20")
+          
+z_15=qnorm(rda_pvalues_Group1_GQ15$p.values/2)
+lambda_15=round(median(z_15^2,na.rm=T)/qchisq(0.5,df=1),3)
+
+z_20=qnorm(rda_pvalues_Group1_GQ15$p.values/2)
+lambda_20=round(median(z_20^2,na.rm=T)/qchisq(0.5,df=1),3)
+
+          
+qq_plot=rbind(qq_df_Group15,qq_df_Group20) %>%  ggplot(aes(y=-log10(p_obs),x=-log10(p_exp))) +
+      geom_point(alpha = 0.8, size = 4)  + 
+      theme_minimal() + 
+      theme(title=element_text(size=25,colour="black"),axis.text.x = element_text(size=30,colour="black"),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),strip.text=element_text(size=35,color="black")) + labs(x=expression(-log[10](P)~"Expected"),y = expression(-log[10](P)~"Observed")) +theme(legend.position="right",plot.background = element_rect(fill="white",color="transparent")) + facet_wrap(~GQ,ncol=2)
+
+ggsave(qq_plot,filename=paste0(figpath,"RDA_Group1_relat0.2_QQ_plots_GQ15_GQ20.png"),width=16,height=10,dpi=320)
+```
+
+#Is false positive rate crom environmental permutations different across GQ datasets 
+```{r}
+#Gather results from permutation datasets
+boot_files=list.files(paste0(path,"RDA_sensitivity_analysis/Env_permutations/"),pattern="envpermuted",full.names = T)
+
+boot_df=data.frame()
+
+thresh_bonff=c(0.00001,0.0000001,0.000000001,0.00000000001)
+
+for(i in 1:length(boot_files)){
+  rda=data.table::fread(boot_files[i])
+  GQ=sub(".*_Group1_","",sub("_relat.*","",basename(boot_files[i])))
+  type="RDA"
+  
+  for(t in thresh_bonff){
+    outlier_percentage=sum(rda$p.values<t)/nrow(rda)
+  boot_df=rbind(boot_df,data.frame(Group="Group1",GQ=GQ,type=type,threshold=t,correction="None",Outliers_perc=outlier_percentage,n_snps=nrow(rda)))
+    
+  }
+}
+
+#Save sthis data
+write.table(boot_df,paste0(path,"RDA_sensitivity_analysis/RDA_locus_pvalues_Group1_relat",r,"_envpermuted_summary.txt"),row.names=F,quote=F)
+
+#Merge datasets together
+fill_palette=c("#F6A1A5FF","#39B185FF")
+names(fill_palette)=c("GQ15","GQ20")
+
+#The FPR is higher in the GQ>15 dataset than GQ>20 dataset. However, LD is also playing a role here, and new signals picked up might actually be SNPs in LD with the SNPs that was primarily an outlier
+
+#We compute here a correction factor
+total_chr_size=310000 #size of chromosomes in kb
+n_snps_GQ15=unique(boot_df$n_snps[boot_df$GQ=="GQ15"])
+n_snps_GQ20=unique(boot_df$n_snps[boot_df$GQ=="GQ20"])
+GQ15_spacing=total_chr_size/n_snps_GQ15
+GQ20_spacing=total_chr_size/n_snps_GQ20
+snp_block_GQ15=2.5/GQ15_spacing
+snp_block_GQ20=2.5/GQ20_spacing
+
+
+fpr_plot <-boot_df %>% group_by(GQ,threshold) %>% dplyr::summarize(mean_outliers=mean(100*Outliers_perc),sd_outliers=sd(100*Outliers_perc)) %>%  ggplot(aes(x = threshold, y = mean_outliers, fill = GQ,group=GQ)) +
+  geom_bar(stat = "identity", color = "black", position = position_dodge(width = 1.9)) +
+  geom_errorbar(
+    aes(
+      ymin = mean_outliers - sd_outliers,
+      ymax = mean_outliers + sd_outliers,
+      group = GQ
+    ),
+    width = 0.5,
+    size = 0.8,
+    position = position_dodge(width = 1.9)
+  ) +
+  theme_classic() +
+  labs(
+    y = "% of outlier SNPs",
+    x = "Significance threshold",
+    fill = "GQ filter"
+  ) +
+  theme(
+    title = element_text(size = 20, colour = "black"),
+    axis.text.x = element_text(size = 20, colour = "black"),
+    axis.text.y = element_text(size = 20, colour = "black"),
+    axis.title.y = element_text(size = 25),
+    axis.title.x = element_text(size = 25, margin = unit(c(1, 0, 0, 0), "cm")),
+    strip.text = element_text(size = 25),
+    legend.text = element_text(size = 20),axis.ticks.length = unit(0.3, "cm"),axis.ticks = element_line(size = 1)
+  ) +
+  scale_fill_manual(values = fill_palette,labels=as_labeller(c("GQ15"="GQ>15","GQ20"="GQ>20")))+
+  scale_x_log10(
+    breaks = thresh_bonff,
+    labels = scales::trans_format("log10", scales::math_format(10^.x))
+  ) 
+
+ggsave(fpr_plot,filename=paste0(figpath,"Group1_FPR_GQ_sensitivity.png"),width=16,height=10,dpi=320)
+```
+
+#2. Sensitivity analysis to relatedness
+```{r}
+#1. Correlation of RDA pvalues, including or not the related individuals 
+rda1=read.table(paste0(path,"RDA_sensitivity_analysis/RDA_locus_pvalues_Group4_GQ20_relat0.2_RDA_min5indiv_per_site.txt"),header=T)
+rda2=read.table(paste0(path,"RDA_sensitivity_analysis/RDA_locus_pvalues_Group4_GQ20_relat0.4_RDA_min5indiv_per_site.txt"),header=T)
+
+common_snps=intersect(rda1$locus,rda2$locus)
+rda1_sub=rda1 %>% subset(locus %in% common_snps)
+rda2_sub=rda2 %>% subset(locus %in% common_snps)
+
+#Color significant SNPs from each population 
+text_size=30
+cor_plot=data.frame(p1=rda1_sub$p.values,p2=rda2_sub$p.values)%>% ggplot(aes(x=-log10(p1),y=-log10(p2)))+
+      geom_hline(yintercept=-log10(0.01), linetype="dashed", color = "grey", size=0.6) +
+      geom_vline(xintercept=-log10(0.01), linetype="dashed", color = "grey", size=0.6)+
+      geom_hline(yintercept=-log10(0.05), linetype="dashed", color = "grey", size=0.6) +
+      geom_vline(xintercept=-log10(0.05), linetype="dashed", color = "grey", size=0.6)+ geom_point(alpha=1,size=4,color="darkgrey")+ theme_classic()+labs(x="-log10(SNPs p-value) RDA r<0.2",y="-log10(SNPs p-value) RDA r<0.4")+ theme(axis.text.x=element_text(size=text_size,color="black",angle=45,hjust=0.95),axis.text.y=element_text(size=text_size,color="black"),axis.title.x = element_text(size=text_size,color="black"),axis.title.y = element_text(size=text_size,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),legend.title = element_text(size=text_size,color="black"),legend.text = element_text(size=text_size,color="black"),legend.position ="right",legend.background = element_rect(fill = "transparent"),panel.background = element_rect(colour = "black", size=1.5)) + 
+       theme(strip.text.x = element_text(size = text_size)) + stat_cor(method="spearman",label.x.npc="left",color="black",size=9,digits=3,aes(label = paste("Spearman",..r.label.., ..p.label.., sep = "~`,`~")),label.y.npc="top")+ theme(title = element_text(size=25)) + 
+  geom_smooth(method='lm', formula= y~x,size=1.5,colour="#01386A") +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "black",size=1.5)
+
+ggsave(cor_plot,filename=paste0(figpath,"RDA_relatedness_sensitivity_Group4_relat0.2_relat0.4.png"),width=14,height=10,dpi=320)
+
+#2. Does it have a stronger effect than removing the same number of individuals from other sites
+df_R=data.frame(R=cor(rda1_sub$p.values,rda2_sub$p.values,method="spearman"),Type="Related_individuals")
+for(site in c("Chesterfields NE", "Chesterfields NO", "Chesterfields SO","Ilot Loop")){
+  rda_min8=read.table(paste0(path,"RDA_sensitivity_analysis/RDA_locus_pvalues_Group4_GQ20_relat0.2_RDA_minus8_",site,".txt"),header=T)
+  common_snps=intersect(rda_min8$locus,rda2$locus)
+  rdamin8_sub=rda_min8 %>% subset(locus %in% common_snps)
+  rda2_sub=rda2 %>% subset(locus %in% common_snps)
+  
+  cor=cor(rda2_sub$p.values,rdamin8_sub$p.values,method="spearman")
+  df_R=rbind(df_R,data.frame(R=cor,Type="Random_individuals"))
+}
+
+#3. Does only relying on 5 individuals has a strong bias on the allele frequencies
+rda3=read.table(paste0(path,"RDA_sensitivity_analysis/RDA_locus_pvalues_Group4_GQ20_relat0.2_RDA_min10indiv_per_site_BellonaOuest.txt"),header=T)
+common_snps=intersect(rda1$locus,rda3$locus)
+rda3_sub=rda3 %>% subset(locus %in% common_snps)
+rda1_sub=rda1 %>% subset(locus %in% common_snps)
+
+df_R_site=data.frame(R=cor(rda1_sub$p.values,rda3_sub$p.values,method="spearman"),Type="Bellona Ouest removed")
+for(site in c("Chesterfields NE", "Chesterfields NO", "Chesterfields SO")){
+  rda_minall=read.table(paste0(path,"RDA_sensitivity_analysis/RDA_locus_pvalues_Group4_GQ20_relat0.2_RDA_minusall_",site,".txt"),header=T)
+  common_snps=intersect(rda_min8$locus,rda1$locus)
+  rda_minall_sub=rda_minall %>% subset(locus %in% common_snps)
+  rda1_sub=rda1 %>% subset(locus %in% common_snps)
+  
+  cor=cor(rda1_sub$p.values,rda_minall_sub$p.values,method="spearman")
+  df_R_site=rbind(df_R_site,data.frame(R=cor,Type="Other site"))
+}
+```
+

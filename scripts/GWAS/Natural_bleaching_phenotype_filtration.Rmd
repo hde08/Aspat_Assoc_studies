@@ -1,0 +1,446 @@
+---
+title: "Natural_bleaching_phenotype_filtration"
+author: "Hugo DENIS"
+date: "2025-02-18"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+#Load packages
+```{r}
+library(ggplot2)
+library(dplyr)
+library(vegan)
+library(tibble)
+library(corrplot)
+library(ggpubr)
+library(ggpmisc)
+library(openxlsx)
+library(patchwork)
+library(cowplot)
+library(tidyr)
+```
+
+#This script is used to conduct phenotypic data filtration before conducting Genome wide associaiton studies with Host SNPs
+
+#1/ In-situ bleaching and mortality observations during the 2023-2024 marine heatwave in the Central GBR are loaded
+#2/ Distribution of the data across individuals and reefs is visualized
+#3/ Metrics are standardized based on their distribution
+#5/ Phenotypic datasets are saved in plink format to run GWAS with various softwares 
+
+#Load data 
+```{r}
+path="/home/hdenis/Github/Aspat_Assoc_studies/data/"
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/phenotypic_data_filtration_standardization/"
+
+#Import colonies metadata
+meta_colony=read.xlsx(paste0(path,"RECOVER_ECT1_Aspat_GEOME.xlsx"),sheet = "Samples")
+
+#In-situ bleaching and mortality data from A. spathulata 
+#Subset from https://doi.org/10.21203/rs.3.rs-7863661/v1
+pheno_data=read.csv(paste0(path,"Phenotypic_data/Mortality_Bleaching_2023_2024_aspat.csv"))
+
+#SST data during the 2023-2024 bleaching event
+sst=read.csv(paste0(path,"Env_data/Coralwatch_v3.1_sst_2023_2024_bleaching.csv"),header=T)
+sst$Date=as.Date(sst$Date)
+#Degree Heating weeks data during the 2023-2024 bleaching event 
+dhw=read.csv(paste0(path,"Env_data/Coralwatch_daily_DHW_2023_2024_bleaching.csv"),header=T)
+dhw$Date=as.Date(dhw$Date)
+
+#Correspondance old vs recent nomenclature
+site_id=data.frame(locality_short=c("Pelorus East","Moore","North Direction","Martin","Mackay","Fitzroy Island","Davies","Chicken","Kelso","St Crispin","Hicks","No Name"),locationID=c("PAPE","ONMO","NDIR","MART","MACK","FITI","OCDA","OCCH","KELS","STCR","HICK","NONA"))
+
+#Thermal metrics summary from the bleaching event 
+thermal_summary=read.csv(paste0(path,"Env_data/Coralwatch_2023_2024_bleaching_summary.csv"),header=T)
+thermal_summary$locality[thermal_summary$locality=="Pelorus"]="Pelorus East"
+thermal_summary=thermal_summary %>% merge(site_id,by.x="locality",by.y="locality_short") %>% merge(meta_colony%>% dplyr::select(locationID,decimalLatitude) %>% distinct(locationID,.keep_all = T),by="locationID")%>% arrange(desc(decimalLatitude))
+
+#Long term environmental data
+env_data=read.csv(paste0(path,"Env_data/RECOVER_ECT1_Aspat_env_metrics.csv"))
+
+meta_colony=meta_colony %>% merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID")
+
+#Sites hypothetized to have undergone mortality related to cyclone-related floodings and not thermal stress
+#These sites are removed from subsequent analyses 
+flooded_sites=c("MACK","FITI")
+```
+
+#Preliminary filtration of the data
+```{r}
+summary(pheno_data)
+
+#Remove colonies that could not be re-assigned to the tag of origin 
+print("Number of observations with missing match")
+print(sum(is.na(pheno_data$individualID)))
+pheno_data=pheno_data %>% subset(!is.na(individualID))
+
+#Remove duplicate observations (same day and same individual)
+duplicates=pheno_data  %>%
+  subset(duplicated(cbind(individualID, dateSampled)) | duplicated(cbind(individualID, dateSampled), fromLast = TRUE)) %>% arrange(individualID)
+print("Number of duplicated observations")
+print(nrow(duplicates))
+
+#For duplicated individuals assign the mean MIG and mortality recorded by different teams 
+for(i in 1:nrow(pheno_data)){
+  if(pheno_data$individualID[i] %in% duplicates$individualID){
+    pheno_data$MIG[i]=mean(duplicates$MIG[duplicates$individualID==pheno_data$individualID[i]],na.rm=T)
+    pheno_data$Mortality[i]=mean(duplicates$Mortality[duplicates$individualID==pheno_data$individualID[i]],na.rm=T)
+  }
+}
+
+pheno_data=pheno_data %>% distinct(individualID,dateSampled,.keep_all = T)
+
+#Number of initial observations
+length(unique(pheno_data$individualID))
+```
+
+#Visualize distribution of the raw data 
+```{r}
+#Visualize distribution of bleaching and mortality data
+hist_bleaching=pheno_data %>% ggplot(aes(x=MIG)) + 
+  geom_histogram(colour="black",fill="lightblue",position="identity",bins=20) + 
+  theme_classic()+ 
+  theme(axis.text.x = element_text(size=20,color="black"),
+        axis.text.y = element_text(size=20,color="black"),
+        axis.title.y = element_text(size=20,color="black"),
+        axis.title.x = element_text(size=20,color="black"),
+        legend.text=element_text(size=20,color="black"),
+        legend.title=element_text(size=20,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),
+        panel.border=element_rect(colour="black",fill=NA,linewidth =0.5),
+        legend.key.width = unit(5,"mm"),
+        legend.key.height=unit(15,"mm"),
+        strip.text = element_text(size=25)) +
+  labs(x="Raw Mean Intensity Gray (MIG)",y="#")
+
+hist_mortality=pheno_data %>% ggplot(aes(x=Mortality)) + 
+  geom_histogram(colour="black",fill="lightyellow",position="identity",bins=20) + 
+  theme_classic()+ 
+  theme(axis.text.x = element_text(size=20,color="black"),
+        axis.text.y = element_text(size=20,color="black"),
+        axis.title.y = element_text(size=20,color="black"),
+        axis.title.x = element_text(size=20,color="black"),
+        legend.text=element_text(size=20,color="black"),
+        legend.title=element_text(size=20,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),
+        panel.border=element_rect(colour="black",fill=NA,linewidth =0.5),
+        legend.key.width = unit(5,"mm"),
+        legend.key.height=unit(15,"mm"),
+        strip.text = element_text(size=25)) +
+  labs(x="Raw Colony Survival (%)",y="#")
+
+#Combine plots and save
+in_situ_plot=cowplot::ggdraw() +draw_plot(hist_bleaching,x=0,y=0,width=0.45,height=1) +draw_plot(hist_mortality,x=0.5,y=0,width=0.5,height=1) + theme(plot.background = element_rect("white",color="transparent")) +draw_plot_label(label=c("A","B"),x=c(0,0.49),y=c(1,1),size=35)
+
+ggsave(in_situ_plot ,filename=paste0(figpath,"Raw_In_situ_Mortality_MIG_Aspat_2023_2024.png"),width=20,height=12,dpi=320)
+```
+
+
+#Make summary figure of mortality/bleaching across sites along with thermal stress observed at the different sites
+```{r}
+field_date=data.frame(Fieldtrip=c("February","March","September","November"),meanDate=as.Date(c("2024-02-21","2024-03-10","2024-09-10","2024-11-27")))
+dhw$time=as.POSIXct(dhw$Date)
+sst$time=as.POSIXct(sst$Date)
+
+
+
+coeff=2
+sst_dhw_plot=sst_plot=ggplot()+
+  geom_vline(data = field_date,
+    aes(xintercept = as.POSIXct(meanDate)),
+    color = "grey",
+    linetype = "solid",
+    size = 3)+ 
+  geom_line(aes(x=time,y=analysed_sst,group=locality),
+            size=0.8,
+            linetype="solid",
+            colour="#3E4F6E",
+            data=sst %>% subset(locality %in% site_subset_short))  + 
+  scale_y_continuous(name=expression("Sea Surface Temperature " (degree~C)),
+                     limits=c(0,33),
+                     sec.axis=sec_axis(~./coeff,name=element_text("Degree Heating Weeks",margin=margin(t=0,r=10,b=0,l=10))),
+                     expand=c(0,0)) + 
+  theme_classic() + 
+  labs(x='Year-Month') + 
+  scale_x_datetime(breaks=c(seq(from=min(dhw$time,na.rm=T),to=max(dhw$time,na.rm=T),by="2 month")),
+                   labels=format(seq(from=min(dhw$time,na.rm=T),to=max(dhw$time,na.rm=T),by="2 month"),format="%Y-%m"),
+                   expand=c(0,0)) +
+  theme(axis.text.x = element_text(size=20,angle=45,hjust=0.95,color="black"),
+        axis.text.y = element_text(size=20,color="black"),
+        axis.title.y = element_text(size=23,color="black"),
+        axis.title.y.right=element_text(margin=margin(t=0,r=0,b=0,l=10),size=23,color="black"),
+        axis.title.x = element_text(size=23,color="black"),
+        legend.text=element_text(size=20),
+        legend.title=element_text(size=20),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        legend.key.width = unit(5,"mm"),
+        legend.key.height=unit(15,"mm"),
+        legend.position="none")+ geom_line(aes(x=time,y=DHW*coeff,group=locality),
+                                           colour="#A08B7C",
+                                           size=0.8,
+                                           linetype="solid",
+                                           data=dhw %>% subset(locality %in% site_subset_short)) + 
+  geom_hline(yintercept =mean(meta_colony$MMM_5km[meta_colony$locationID %in% site_subset_short])+1,
+             size=1,
+             linetype="dashed",
+             colour="black") + 
+  scale_color_brewer(palette = "Set3")
+
+
+bleaching_prop=pheno_data %>% merge(meta_colony %>% dplyr::select(locality,locationID,decimalLatitude) %>% distinct(locationID,.keep_all = T),by="locality") %>% arrange(desc(decimalLatitude))
+bleaching_prop$locationID=factor(bleaching_prop$locationID,levels=unique(bleaching_prop$locationID))
+
+
+
+bleaching_plot=bleaching_prop %>% subset(dateSampled<as.Date("2024-06-01")) %>% ggplot(aes(x = locationID, y = 100-MIG),color="black") +
+  stat_boxplot(geom = 'errorbar', position = position_dodge(width = 0.75), width = 0.2) +
+  geom_boxplot(position = position_dodge(width = 0.75), outlier.shape = NA,fill="#A08B7C")+
+  theme_classic() +
+  theme(
+    plot.background = element_rect(fill = "transparent", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 20, angle = 45, hjust = 0.95),
+    axis.text.y = element_text(color = "black", size = 20),
+    axis.title.x = element_text(color = "black", size = 25),
+    axis.title.y = element_text(color = "black", size = 25, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "right",
+    legend.text=element_text(color = "black", size = 20),
+    legend.title=element_text(color = "black", size = 25)) +
+  labs(
+    y = "Pigementation \n(Inverse MIG)",
+    x = "Reef site",
+    fill = ""
+  )
+
+#Categorize mortality and exclude early time points (except if colonies were already dead) as it may lead to an upward bias 
+mortality_prop <- pheno_data %>%
+  mutate(Mortality_cat = if_else(Mortality < 0.05, "A",
+                                 if_else(Mortality > 0.95, "D", NA_character_))) %>%
+  filter(!is.na(Mortality_cat)) %>% subset(Mortality_cat!="A" | dateSampled>as.Date("2024-06-01")) %>% count(locality, Mortality_cat) %>%
+  group_by(locality) %>%
+  mutate(proportion = n / sum(n)) %>% merge(meta_colony %>% dplyr::select(locationID,decimalLatitude,locality) %>% distinct(locationID,.keep_all = T),by="locality") %>% arrange(desc(decimalLatitude))
+
+mortality_prop=rbind(mortality_prop,data.frame(locality="Davies",Mortality_cat="A",n=0,proportion=0,locationID="OCDA",decimalLatitude=-18.825987))
+mortality_prop$locationID=factor(mortality_prop$locationID,levels=unique(bleaching_prop$locationID))
+
+  
+mortality_cat=c("lightgrey","#3E4F6E")
+names(mortality_cat)=c("A","D")
+
+mortality_plot <- ggplot(mortality_prop, aes(x = locationID, y = proportion, fill = Mortality_cat)) +
+  geom_bar(stat = "identity", color = "black", size = 0.5) +
+  scale_fill_manual(values = mortality_cat,labels=as_labeller(c("D"="Dead","A"="Alive"))) +
+  theme_minimal() +
+  theme(
+    plot.background = element_rect(fill = "transparent", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 20, angle = 45, hjust = 0.95),
+    axis.text.y = element_text(color = "black", size = 20),
+    axis.title.x = element_text(color = "black", size = 25),
+    axis.title.y = element_text(color = "black", size = 25, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "right",
+    legend.text=element_text(color = "black", size = 20),
+    legend.title=element_text(color = "black", size = 25)) +
+  labs(
+    y = "Proportion of \ncolonies",
+    x = "Reef site",
+    fill = ""
+  ) + 
+  scale_y_continuous(expand=c(0,0))
+
+heatmap_data <- thermal_summary %>% subset(locality %in% site_subset_short) %>% subset(dateSampled<as.Date("2024-06-01")) %>% distinct(locality,.keep_all = T) %>%
+  select(locality, SST_survey, DHW_survey) %>%
+  pivot_longer(cols = c(SST_survey, DHW_survey), names_to = "variable", values_to = "value") %>% merge(site_id,by.x="locality",by.y="locality_short")
+
+# Prepare lines data in long format
+lines_data <- thermal_summary %>% subset(locality %in% site_subset_short)%>% subset(dateSampled<as.Date("2024-06-01")) %>% distinct(locality,.keep_all = T) %>%
+  select(locality, SST_peak, DHW_peak, SST_survey, DHW_survey) %>%
+  pivot_longer(cols = -locality, names_to = "variable", values_to = "value") %>%
+  mutate(
+    type = case_when(
+      grepl("peak", variable) ~ "peak",
+      grepl("survey", variable) ~ "survey"
+    ),
+    measure = case_when(
+      grepl("SST", variable) ~ "SST",
+      grepl("DHW", variable) ~ "DHW"
+    )
+  )%>% merge(site_id,by.x="locality",by.y="locality_short")
+
+# Separate heatmap by measure for faceting
+heatmap_data <- heatmap_data %>%
+  mutate(measure = ifelse(grepl("SST", variable), "SST", "DHW"))
+
+# Set order of locality for x-axis if needed
+thermal_summary$locationID=factor(thermal_summary$locationID,levels=unique(thermal_summary$locationID))
+heatmap_data$locationID <- factor(heatmap_data$locationID, levels = unique(thermal_summary$locationID))
+lines_data$locationID <- factor(lines_data$locationID, levels = unique(thermal_summary$locationID))
+
+# Split SST and DHW data
+lines_sst <- lines_data %>% dplyr::filter(measure == "SST")
+lines_dhw <- lines_data %>% dplyr::filter(measure == "DHW")
+
+# Plot
+thermal_plot <- ggplot() +
+  # SST tiles with viridis
+  geom_tile(data = lines_sst, aes(x = locationID, y = type, fill = value), color = "white") +
+  scale_fill_viridis_c(option = "viridis", name = "SST") +
+  ggnewscale::new_scale_fill() +
+  
+  # DHW tiles with magma
+  geom_tile(data = lines_dhw, aes(x = locationID, y = type, fill = value), color = "white") +
+  scale_fill_viridis_c(option = "magma", name = "DHW") +
+  
+  facet_wrap(~ measure, ncol = 1, scales = "free_y") +
+  theme_classic() +
+  labs(x = "Location", y = "") +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 20,color="black"),
+    axis.text.y = element_text(size = 20,color="black"),
+    legend.text=element_text(color = "black", size = 20),
+    legend.title=element_text(color = "black", size = 25),
+    axis.title.x = element_text(color = "black", size = 25),
+    axis.title.y = element_text(color = "black", size = 25),
+    legend.position = "right",
+    strip.text = element_blank(),  
+    strip.background = element_blank()) + scale_y_discrete(labels=as_labeller(c("survey"="Survey","peak"="Peak")))
+
+#Arrange plots using patchwork
+library(patchwork)
+pheno_data=pheno_data %>% merge(meta_colony %>% dplyr::select(locality,locationID) %>% distinct(locationID,.keep_all = T),by="locality")
+
+x_levels <- unique(thermal_summary$locationID)
+mortality_plot <- mortality_plot + scale_x_discrete(limits = x_levels)+ theme(axis.text.x = element_blank(), axis.title.x = element_blank(),axis.ticks.x=element_blank())
+bleaching_plot <- bleaching_plot + scale_x_discrete(limits = x_levels)+ theme(axis.text.x = element_blank(), axis.title.x = element_blank(),axis.ticks.x=element_blank())
+thermal_plot <- thermal_plot + scale_x_discrete(limits = x_levels)+ 
+  theme(plot.margin = margin(t = 5, r = 10, b = 5, l = 50))
+combined_plot <-  bleaching_plot/mortality_plot/thermal_plot  + plot_layout(ncol = 1, heights = c(1, 1, 1.3))
+
+#Combine with the sst plot 
+#Aggregate plots 
+total_bleaching_plot=cowplot::ggdraw() +draw_plot(sst_plot,x=0,y=0,width=0.45,height=1) +draw_plot(combined_plot,x=0.5,y=0,width=0.5,height=1) + theme(plot.background = element_rect("white",color="transparent")) +draw_plot_label(label=c("A","B","C","D"),x=c(0,0.49,0.49,0.49),y=c(1,1,0.75,0.5),size=35)
+
+ggsave(total_bleaching_plot,filename=paste0(figpath,"Natural_bleaching_summary.png"),width=22,height=10,dpi=500)
+
+```
+
+#Additional Data filtration
+#Mortality transformed as a binary trait based on its distribution
+```{r}
+#1. Filter mortality data 
+pheno_data=pheno_data %>%
+  mutate(Mortality_cat = if_else(Mortality < 0.05, "A",
+                                 if_else(Mortality > 0.95, "D", "P")))
+
+#To avoid introducing bias in the survival data, mortality records from during the bleaching event are removed, unless the colony was already fully dead at that time (and thus was not surveyed again)
+mortality_data=pheno_data %>% subset(!is.na(Mortality)) %>% subset(Mortality_cat=="D" | dateSampled>as.Date("2024-06-01"))
+
+
+#Check number of records per reef sites
+#There are at least 7 records at each site so we will keep them all
+mortality_data %>% group_by(locationID) %>% dplyr::summarise(n_distinct(individualID))
+
+#Check that there is no duplicated data
+duplicates=mortality_data$individualID[duplicated(mortality_data$individualID)]
+mortality_data %>% subset(individualID %in% duplicates)
+#There are a few duplicates, but mortality is consistent (those colonies must have been surveyed twice)
+#Remove duplicated data
+mortality_data <- mortality_data[!duplicated(mortality_data$individualID), ]
+
+#Check number of colonies in each mortality category 
+sum(mortality_data$Mortality_cat=="A") #ALive
+sum(mortality_data$Mortality_cat=="D") #Dead
+sum(mortality_data$Mortality_cat=="P") #Partial mortality 
+#The mortality dataset is slightly imbalanced but almost bimodal
+
+#We remove individuals with partial mortality from the model as there are very low number of individuals falling in that category
+mortality_data=mortality_data %>% subset(Mortality_cat!="P")
+
+#Final sample size
+print("Final sample size:")
+print(nrow(mortality_data))
+print("Dead colony:")
+print(sum(mortality_data$Mortality_cat=="D"))
+print("Alive colony:")
+print(sum(mortality_data$Mortality_cat=="A"))
+
+#2. Filter final bleaching data 
+bleaching_data=pheno_data %>% subset(!is.na(MIG)) %>% subset(dateSampled<as.Date("2024-06-01"))
+
+#Check that there is no duplicated data
+duplicates=bleaching_data$individualID[duplicated(bleaching_data$individualID)]
+dup=bleaching_data %>% subset(individualID %in% duplicates) %>% arrange(individualID)
+
+#Some colonies were surveyed twice at North Direction
+boxplot(
+  MIG ~ dateSampled,
+  data = dup,
+  subset = dateSampled %in% c("2024-03-07", "2024-03-19"),
+  names = c("Time1", "Time2"),
+  main = "MIG by Sampling Date",
+  xlab = "Sampling Time",
+  ylab = "MIG"
+)
+#MIG has increased significantly at time 2 (e.g. colonies more bleached thus we will retain the second point data )
+bleaching_data=bleaching_data %>% subset(!individualID %in% dup$individualID | dateSampled=="2024-03-19")
+
+#Check number of records per site (Note 3 sites had less than 10 colonies)
+bleaching_data %>% group_by(locationID) %>% dplyr::summarise(n_distinct(individualID))
+
+#Check distribution of the MIG
+hist(bleaching_data$MIG,breaks=20)
+shapiro.test(bleaching_data$MIG) #Almost normally distributed 
+
+print("Final sample size:")
+print(nrow(bleaching_data))
+length(unique(bleaching_data$locationID))
+
+bleaching_data$Invert_MIG=100-bleaching_data$MIG
+```
+
+#Save data to run GWAS
+```{r}
+genomic_path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
+
+indivs=intersect(list.files(genomic_path,"aspat_clean_filtered_2_relat0.2_",full.names=T),
+                 list.files(genomic_path,".filelist.txt",full.names=T)) %>% lapply(function(x)read.table(x,col.names=c("IID")) %>% mutate(r=sub(".*relat","",sub("_Group.*","",basename(x))),Group=sub(".*relat0.2_","",sub(".filelist.*","",basename(x))))) %>% bind_rows()
+
+mortality_GWAS=indivs %>% subset(Group=="Group1") %>% mutate(wgsID_short=sub(".*Aspat_","",IID)) %>% merge(meta_colony %>% mutate(wgsID_short=sub(".*Aspat_","",materialSampleID)),by="wgsID_short") %>% merge(meta_id,by="wgsID_short")%>% merge(mortality_data  %>% subset(!locationID %in% flooded_sites) %>% dplyr::select(individualID,Mortality_cat),by.x="eventID",by.y="individualID",all.x=T) %>% mutate(FID=0)
+
+#Convert mortality to binary trait
+#1=dead (cases)
+#0=alive (controls)
+#-9 missing phenotypes
+#Encoding changed as GEMMA was producing errors 
+mortality_GWAS=mortality_GWAS %>% mutate(Phenotype=if_else(Mortality_cat=="A",1,if_else(is.na(Mortality_cat),-9,2)))
+mortality_GWAS$Phenotype[is.na(mortality_GWAS$Phenotype)]=-9
+
+mortality_GWAS=mortality_GWAS %>% dplyr::select(FID,IID,Phenotype)
+write.table(mortality_GWAS,paste0(path,"Phenotypic_data/","In_situ_mortality_binary_Group1.txt"),quote=F,row.names=F)
+
+
+bleaching_GWAS=indivs %>% subset(Group=="Group1") %>% mutate(wgsID_short=sub(".*Aspat_","",IID)) %>% merge(meta_colony %>% mutate(wgsID_short=sub(".*Aspat_","",materialSampleID)),by="wgsID_short") %>% merge(meta_id,by="wgsID_short")%>% merge(bleaching_data %>% subset(!locationID %in% flooded_sites) %>% dplyr::select(individualID,MIG),by.x="eventID",by.y="individualID",all.x=T) %>% mutate(FID=0,Phenotype=MIG) 
+
+bleaching_GWAS$Phenotype[is.na(bleaching_GWAS$Phenotype)]=-9
+
+bleaching_GWAS=bleaching_GWAS %>% dplyr::select(FID,IID,Phenotype)
+write.table(bleaching_GWAS,paste0(path,"Phenotypic_data/","In_situ_MIG_raw_Group1.txt"),quote=F,row.names=F)
+```
+
+

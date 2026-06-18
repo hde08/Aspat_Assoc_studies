@@ -1,0 +1,408 @@
+---
+title: "Popgen_Assoc_studies"
+author: "Hugo DENIS"
+date: "2025-02-18"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# R script to perform sensitivity analyses prior to running final models 
+
+```{r}
+library(ggplot2)
+library(dplyr)
+library(rrBLUP)
+```
+
+#Load data 
+```{r}
+path="C:/Users/Hugo/Documents/Data/3rd_manuscript_data/"
+figpath="C:/Users/Hugo/Documents/Figures/3rd_manuscript_figures/"
+
+#Metadata
+metadata=read.table(paste0(path,"Colony_metadata_Aspat_GBR_NC.txt"),header=T,sep="\t")
+site_metadata=metadata %>% group_by(locationID) %>% dplyr::summarize(Lon=mean(as.numeric(Lon),na.rm=T),Lat=mean(as.numeric(Lat),na.rm=T),N=n(),MMM=mean(MMM_5km),Geographic_cluster=unique(Geographic_cluster))
+
+#Mortality data
+mortality_data=read.csv(paste0(path,"In_situ_bleaching_mortality_data/Mortality_2025_aspat_curated.csv"),header=T)
+
+#Bleaching data 
+bleaching_data=read.csv(paste0(path,"In_situ_bleaching_mortality_data/Bleaching_2025_aspat_curated.csv"),header=T)
+
+#Environmental data
+env=read.csv(paste0(path,"Env_data/all_env_metrics_aspat_sites.csv"))
+
+#2023-2024 heat stress data 
+thermal_summary=read.csv(paste0(path,"In_situ_bleaching_mortality_data/Coralwatch_2023_2024_bleaching_summary.csv"),header=T)
+```
+
+#1. Visualize relationship of bleaching and mortality with extent of the marine heatwave
+```{r}
+#Environmental predictors
+X_env=bleaching_data %>% merge(metadata %>% dplyr::select(wgsID_short,eventID,Depth_corrected),by.x="individualID",by.y="eventID") %>% merge(env %>% dplyr::select(Kd490_median,Site.name),by.x="locationID",by.y="Site.name") %>% mutate(location_Date=paste0(locationID,"_",dateSampled)) %>% merge(thermal_summary %>% mutate(location_Date=paste0(locality,"_",dateSampled)) %>% dplyr::select(location_Date,SST_survey,DHW_survey))
+
+#Briefly visualize the response of invert MIG with SST and DHW at time of survey
+X_env %>% ggplot(aes(x=SST_survey,y=MIG)) + geom_point(size=2)  +
+  geom_smooth(method = "lm", se = TRUE, color = "blue")+
+  stat_poly_eq(aes(label = paste(..eq.label.., ..rr.label.., ..p.value.label.., sep = "~~~")), formula = y ~ x, parse = TRUE,label.x ="left",label.y = "top")
+#There is a weird inverse correlation between MIG and SST_survey 
+
+X_env %>% ggplot(aes(x=DHW_survey,y=MIG)) + geom_point(size=2)  +
+  geom_smooth(method = "lm", se = TRUE, color = "blue")+
+  stat_poly_eq(aes(label = paste(..eq.label.., ..rr.label.., ..p.value.label.., sep = "~~~")), formula = y ~ x, parse = TRUE,label.x ="left",label.y = "top")
+
+X_env=mortality_data %>% merge(metadata %>% dplyr::select(wgsID_short,eventID,Depth_corrected),by.x="individualID",by.y="eventID") %>% merge(env %>% dplyr::select(Kd490_median,Site.name),by.x="locationID",by.y="Site.name") %>% mutate(location_Date=paste0(locationID,"_",dateSampled)) %>% merge(thermal_summary %>% mutate(location_Date=paste0(locality,"_",dateSampled)) %>% dplyr::select(location_Date,SST_peak,DHW_peak))
+
+X_env %>% ggplot(aes(x=SST_peak,y=Mortality)) + geom_point(size=2)  +  # jitter to separate overlapping points
+  geom_smooth(method = "glm", method.args = list(family = "binomial"), 
+              se = TRUE, color = "blue")
+
+X_env %>% ggplot(aes(x=DHW_peak,y=Mortality)) + geom_point(size=2)  +  # jitter to separate overlapping points
+  geom_smooth(method = "glm", method.args = list(family = "binomial"), 
+              se = TRUE, color = "blue")
+```
+
+#Function to convert genotypes files to correct format 
+```{r}
+#Reshape geno data to correct format 
+convert_geno<-function(genotype){
+genotype[, geno_code := fifelse(V4 == "0/0", 0,
+                         fifelse(V4 %in% c("0/1", "1/0"), 1,
+                         fifelse(V4 == "1/1", 2, NA_integer_)))]
+genotype[, SNP_ID := paste(V1, V2, sep = "_")]
+genotype <- dcast(genotype, V3 ~ SNP_ID, value.var = "geno_code")
+genotype=data.frame(genotype)
+rownames(genotype)=genotype$V3
+genotype=genotype %>% dplyr::select(-c(V3))
+
+rownames(genotype)=sub(".*Aspat-","",sub("_.*","",rownames(genotype)))
+
+return(genotype)
+}
+```
+
+#Create function to fit a rrBLUP model and output the model accuracy
+```{r}
+rrBLUP_accuracy<-function(data,Yvar,formula,split_frac){
+  Y=data[[Yvar]]
+  X_matrix <- model.matrix(formula, data = data)
+  
+  #SPlit intwo a train and test set 
+  n <- nrow(X_matrix)
+  train_idx <- sample(seq_len(n), size = floor(split_frac * n))
+  test_idx <- setdiff(seq_len(n), train_idx)
+  
+  Y_train <- Y[train_idx]
+  Y_test  <- Y[test_idx]
+  
+  X_train <- X_matrix[train_idx, ]
+  X_test  <- X_matrix[test_idx, ]
+  
+  # Fit rrBLUP on train dataset 
+  model_mixed <- mixed.solve(y = Y_train,
+                             X = X_train,method="ML") 
+  
+  # Predictions
+  Y_pred_train <- X_train %*% model_mixed$beta
+  Y_pred_test  <- X_test %*% model_mixed$beta
+  
+  # Compute R² for train and test
+  rsq_train <- 1 - sum((Y_train - Y_pred_train)^2) / sum((Y_train - mean(Y_pred_train))^2)
+  rsq_test  <- 1 - sum((Y_test - Y_pred_test)^2) / sum((Y_test - mean(Y_pred_test))^2)
+  
+  accuracy=c(rsq_train,rsq_test)
+  
+  return(accuracy)
+  
+}
+
+#When genotype is included as random effect 
+rrBLUP_accuracy_geno<-function(data,Yvar,formula,split_frac,Z){
+  Y=data[[Yvar]]
+  X_matrix <- model.matrix(formula, data = data)
+  
+  #SPlit intwo a train and test set 
+  n <- nrow(X_matrix)
+  train_idx <- sample(seq_len(n), size = floor(split_frac * n))
+  test_idx <- setdiff(seq_len(n), train_idx)
+  
+  Y_train <- Y[train_idx]
+  Y_test  <- Y[test_idx]
+  
+  X_train <- X_matrix[train_idx, ,drop=FALSE]
+  X_test  <- X_matrix[test_idx, ,drop=FALSE]
+  
+  Z_train=Z_geno[train_idx, ,drop=FALSE]
+  Z_test=Z_geno[test_idx, ,drop=FALSE]
+  
+  # Fit rrBLUP on train dataset 
+  model_mixed <- mixed.solve(y = Y_train,
+                             X = X_train,
+                             Z=Z_train,method="ML") 
+  
+  # Predictions
+  Y_pred_train <- X_train %*% model_mixed$beta+ Z_train %*% model_mixed$u
+  Y_pred_test  <- X_test %*% model_mixed$beta+ Z_test %*% model_mixed$u
+  
+  # Compute R² for train and test
+  rsq_train <- 1 - sum((Y_train - Y_pred_train)^2) / sum((Y_train - mean(Y_pred_train))^2)
+  rsq_test  <- 1 - sum((Y_test - Y_pred_test)^2) / sum((Y_test - mean(Y_pred_test))^2)
+  
+  accuracy=c(rsq_train,rsq_test)
+  
+  return(accuracy)
+  
+}
+```
+
+
+#2. Build predictive model of in-situ bleaching 
+```{r}
+Group="1"
+GQ="15"
+r="0.2"
+
+X_env=bleaching_data %>% merge(metadata %>% dplyr::select(wgsID_short,eventID,Depth_corrected),by.x="individualID",by.y="eventID") %>% merge(env %>% dplyr::select(Kd490_median,Site.name),by.x="locationID",by.y="Site.name") %>% mutate(location_Date=paste0(locationID,"_",dateSampled)) %>% merge(thermal_summary %>% mutate(location_Date=paste0(locality,"_",dateSampled)) %>% dplyr::select(location_Date,SST_survey,DHW_survey))
+
+#Restric the dataset to individuals for which we know their genotypes 
+genotype=fread(paste0(path,"Genotype_data/RDA_top10k_SNPs_genotypes_Group",Group,"_GQ",GQ,"_relat",r,".txt"))
+genotype=convert_geno(genotype)
+
+X_env=X_env[X_env$wgsID_short %in% rownames(genotype),]
+
+df_R2_all=data.frame()
+
+#2.1 Base models with only heat stress data
+formula_char="~ SST_survey + DHW_survey"
+formula=as.formula(formula_char)
+
+results_list <- lapply(1:100, function(i) {
+  r2 <- rrBLUP_accuracy(X_env, "MIG", formula, 0.8)
+  data.frame(Set = i,
+             Model = "Model1",
+             formula = formula_char,
+             Rsq_train = r2[1],
+             Rsq_test = r2[2],
+             N_SNPs=NA)
+})
+
+# Combine all results into a single data frame
+df_R2 <- do.call(rbind, results_list)
+df_R2_all <- rbind(df_R2_all,df_R2)
+
+#2.2 Add turbidity and depth data
+formula_char="~ SST_survey + DHW_survey + Depth_corrected + Kd490_median"
+formula=as.formula(formula_char)
+
+results_list <- lapply(1:100, function(i) {
+  r2 <- rrBLUP_accuracy(X_env, "MIG", formula, 0.8)
+  data.frame(Set = i,
+             Model = "Model2",
+             formula = formula_char,
+             Rsq_train = r2[1],
+             Rsq_test = r2[2],
+             N_SNPs=NA)
+})
+
+df_R2 <- do.call(rbind, results_list)
+df_R2_all <- rbind(df_R2_all,df_R2)
+
+
+#2.3 Candidate markers from GEA
+genotype=fread(paste0(path,"Genotype_data/RDA_top10k_SNPs_genotypes_Group",Group,"_GQ",GQ,"_relat",r,".txt"))
+genotype=convert_geno(genotype)
+
+topSNps=read.table(paste0(path,"RDA_results/RDA_top10k_SNPs_Group",Group,"_GQ",GQ,"_relat",r,".txt"),header=T) %>% mutate(locus_short=sub("\\[.*","",sub(":","_",locus)))
+
+#Re-order genotypes by importance and rows by individuals in X_env
+genotype_reordered <- genotype[, c(topSNps$locus_short, setdiff(colnames(genotype), topSNps$locus_short))]
+genotype_reordered=genotype_reordered[X_env$wgsID_short,]
+
+formula_char="~ SST_survey + DHW_survey + Depth_corrected + Kd490_median"
+formula=as.formula(formula_char)
+
+#Select number of snps to include as random effects
+for(N in c(1,10,100,1000,10000)){
+  Z_geno <-as.matrix(genotype_reordered[,1:N])
+
+results_list <- lapply(1:100, function(i) {
+  r2 <- rrBLUP_accuracy_geno(X_env, "MIG", formula, 0.8,Z_geno)
+  data.frame(Set = i,
+             Model = "Model3",
+             formula = formula_char,
+             Rsq_train = r2[1],
+             Rsq_test = r2[2],N_SNPs=N)
+})
+
+df_R2 <- do.call(rbind, results_list)
+df_R2_all <- rbind(df_R2_all,df_R2)
+  
+}
+
+
+
+#2.3 Candidate markers from Acute stress GWAS 
+genotype=fread(paste0(path,"Genotype_data/GWAS_top10k_SNPs_genotypes_Group",Group,"_GQ",GQ,"_relat",r,".txt"))
+genotype=convert_geno(genotype)
+
+topSNps=read.table(paste0(path,"GWAS_results/GWAS_top10k_SNPs_Group",Group,"_GQ",GQ,"_relat",r,".txt"),header=T) %>% mutate(locus_short=paste0(chr,"_",pos))
+
+#Re-order genotypes by importance and rows by individuals in X_env
+genotype_reordered <- genotype[, c(topSNps$locus_short, setdiff(colnames(genotype), topSNps$locus_short))]
+genotype_reordered=genotype_reordered[X_env$wgsID_short,]
+
+formula_char="~ SST_survey + DHW_survey + Depth_corrected + Kd490_median"
+formula=as.formula(formula_char)
+
+#Select number of snps to include as random effects
+for(N in c(1,10,100,1000,10000)){
+  Z_geno <-as.matrix(genotype_reordered[,1:N])
+  
+  results_list <- lapply(1:100, function(i) {
+    r2 <- rrBLUP_accuracy_geno(X_env, "MIG", formula, 0.8,Z_geno)
+    data.frame(Set = i,
+               Model = "Model4",
+               formula = formula_char,
+               Rsq_train = r2[1],
+               Rsq_test = r2[2],N_SNPs=N)
+  })
+  
+  df_R2 <- do.call(rbind, results_list)
+  df_R2_all <- rbind(df_R2_all,df_R2)
+}
+
+#2.4 Candidate markers from in-situ bleaching GWAS 
+genotype=fread(paste0(path,"Genotype_data/GWAS_In_situ_bleaching_top10k_SNPs_genotypes_Group",Group,"_GQ",GQ,"_relat",r,".txt"))
+genotype=convert_geno(genotype)
+
+topSNps=read.table(paste0(path,"GWAS_results/GWAS_In_situ_bleaching_top10k_SNPs_Group",Group,"_GQ",GQ,"_relat",r,".txt"),header=T) %>% mutate(locus_short=paste0(chr,"_",pos))
+
+#Re-order genotypes by importance and rows by individuals in X_env
+genotype_reordered <- genotype[, c(topSNps$locus_short, setdiff(colnames(genotype), topSNps$locus_short))]
+genotype_reordered=genotype_reordered[X_env$wgsID_short,]
+
+formula_char="~ SST_survey + DHW_survey + Depth_corrected + Kd490_median"
+formula=as.formula(formula_char)
+
+#Select number of snps to include as random effects
+for(N in c(1,10,100,1000,10000)){
+  Z_geno <-as.matrix(genotype_reordered[,1:N])
+  
+  results_list <- lapply(1:100, function(i) {
+    r2 <- rrBLUP_accuracy_geno(X_env, "MIG", formula, 0.8,Z_geno)
+    data.frame(Set = i,
+               Model = "Model5",
+               formula = formula_char,
+               Rsq_train = r2[1],
+               Rsq_test = r2[2],N_SNPs=N)
+  })
+  
+  df_R2 <- do.call(rbind, results_list)
+  df_R2_all <- rbind(df_R2_all,df_R2)
+}
+
+#2.5 Random Markers 
+INDEX=27
+genotype=fread(paste0(path,"Genotype_data/Random_genotypes/random10k_SNPs_genotypes_Group",Group,"_GQ",GQ,"_relat",r,"_set",INDEX,".txt"))
+genotype=convert_geno(genotype)
+
+#Re-order genotypes rows by individuals in X_env
+genotype_reordered=genotype[X_env$wgsID_short,]
+
+formula_char="~ SST_survey + DHW_survey + Depth_corrected + Kd490_median"
+formula=as.formula(formula_char)
+
+#Select number of snps to include as random effects
+for(N in c(1,10,100,1000,10000)){
+  Z_geno <-as.matrix(genotype_reordered[,1:N])
+  
+  results_list <- lapply(1:100, function(i) {
+    r2 <- rrBLUP_accuracy_geno(X_env, "MIG", formula, 0.8,Z_geno)
+    data.frame(Set = i,
+               Model = "Model6",
+               formula = formula_char,
+               Rsq_train = r2[1],
+               Rsq_test = r2[2],N_SNPs=N)
+  })
+
+
+df_R2 <- do.call(rbind, results_list)
+df_R2_all <- rbind(df_R2_all,df_R2)
+}
+
+
+df_R2_all=df_R2_all %>% mutate(Model_Type=if_else(Model %in% c("Model1","Model2"),"Environment","Environment + Genomic markers"))
+
+write.csv(df_R2_all,paste0(path,"GP_results/rrBLUP_predictive_accuracy_in_situ_bleaching.csv"),row.names=F,quote=F)
+
+#Plot comparison of accuracy across models 
+model_colors=c("#9280C8","#80A1FF","#DDCC77","#D38B46","#008265","#A3ABBA")
+names(model_colors)=c(paste0("Model",seq(1,6)))
+
+model_labels=c("Model1"="Temp","Model2"="+Depth\n+Turbidity","Model3"="All env\n+ GEA","Model4"="All env\n+ GWAS acute","Model5"="All env\n+ GWAS in-situ","Model6"="All env\n+ Random")
+
+df_R2_all$N_SNPs[is.na(df_R2_all$N_SNPs)]=1
+df_R2_all$N_SNPs=as.factor(df_R2_all$N_SNPs)
+accuracy_plot=df_R2_all %>% ggplot(aes(x = N_SNPs, y = Rsq_test,fill=Model),color="black")+
+    geom_violin(position = position_dodge(width = 0.75), outlier.shape = NA) +
+  stat_boxplot(geom = 'errorbar', position = position_dodge(width = 0.75), width = 0.2) +
+  geom_boxplot(position = position_dodge(width = 0.75), outlier.shape = NA,show.legend = F)+
+  theme_linedraw() +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 20, angle = 45, hjust = 0.95),
+    axis.text.y = element_text(color = "black", size = 20),
+    axis.title.x = element_text(color = "black", size = 25),
+    axis.title.y = element_text(color = "black", size = 25, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "right",
+    legend.text=element_text(color = "black", size = 20),
+    legend.title=element_text(color = "black", size = 25)) +
+  labs(
+    y = expression(R^2),
+    x = "Number of SNPs"
+  ) + scale_fill_manual(values=model_colors,labels=as_labeller(model_labels)) + facet_grid(~Model_Type,scales="free_x",space="free_x")+
+  scale_x_discrete(
+    labels = c(
+      "1" = expression(10^0),
+      "10" = expression(10^1),
+      "100" = expression(10^2),
+      "1000" = expression(10^3),
+      "10000" = expression(10^4)
+    )
+  )
+
+ggsave(accuracy_plot,filename=paste0(figpath,"Genomic_prediction_accuracy.png"),width=15,height=10,dpi=500)
+```
+
+
+#3. Equivalent for binary traits such as mortality 
+```{r}
+library(BGLR)
+
+#Will be longer to implement or try random forest 
+
+# Y: binary or ordinal trait
+# X_env_matrix: matrix of environmental covariates (fixed effects)
+# Z_geno: matrix of genotypes (random effects)
+
+model <- BGLR(
+  y = Y,
+  ETA = list(
+    list(X = X_env_matrix, model = "FIXED"),   # Environmental fixed effects
+    list(X = Z_geno, model = "BRR")            # Genomic random effects (could also try "BL" or "BayesB")
+  ),
+  response_type = "binary",  # or "ordinal" if ordinal categories
+  nIter = 5000,
+  burnIn = 1000,
+  verbose = TRUE
+)
+```
+

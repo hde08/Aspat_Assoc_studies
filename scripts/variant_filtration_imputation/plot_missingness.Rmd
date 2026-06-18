@@ -1,0 +1,63 @@
+---
+title: "Plot missingness"
+author: "Hugo DENIS"
+date: "2024-01-25"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+#Packages
+```{r}
+library(openxlsx)
+library(dplyr)
+library(ggplot2)
+library(stringr)
+library(tidyr)
+library(cowplot)
+library(data.table)
+```
+
+#Script to filter out individuals with high missingness
+
+######## Statistics and filtration of global VCF file (GBR + NC) #####
+
+#1. Filtration of individuals with high missingness
+```{r}
+path='/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/'
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/variant_filtration_imputation/"
+
+#Individual missingness
+imis=read.table(paste0(path,"aspat_clean_all_chr_SNP_filtered_1_miss.imiss"),header=T)
+imis$F_MISS=100*imis$F_MISS
+
+
+#Visualize the distribution of individual missingness and depth
+iplot = imis %>% ggplot(aes(x=F_MISS)) + geom_histogram(colour="black",fill="lightblue",position="identity") + theme_classic()+ theme(axis.text.x = element_text(size=20),axis.text.y = element_text(size=20),axis.title.y = element_text(size=20),axis.title.x = element_text(size=20),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),strip.text = element_text(size=25)) + labs(x="Missingness (%)",y="#") + geom_vline(xintercept=75,linetype="dashed",size=1.5)
+
+ggsave(iplot ,filename=paste0(figpath,"Indiv_missingness_filtered1",".png"),width=15,height=12,dpi=320)
+
+#Save list of samples with >75% missingness
+rm_filelist=imis %>% subset(F_MISS>75) %>% dplyr::select(IID)
+
+write.table(rm_filelist,paste0(path,"aspat_clean_remove_individuals_75mis.txt"),row.names=F,col.names=F,quote=F)
+```
+
+#2. Re-check individual missingness after more stringent filtration 
+```{r}
+G="1"
+path='/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/'
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/variant_filtration_imputation/"
+
+#Individual missingness
+imis=read.table(paste0(path,"aspat_clean_all_chr_SNP_GQ20_20mis_Group",G,"_miss.imiss"),header=T)
+imis$F_MISS=100*imis$F_MISS
+
+
+#Visualize the distribution of individual missingness and depth
+iplot = imis %>% ggplot(aes(x=F_MISS)) + geom_histogram(colour="black",fill="lightblue",position="identity") + theme_classic()+ theme(axis.text.x = element_text(size=20),axis.text.y = element_text(size=20),axis.title.y = element_text(size=20),axis.title.x = element_text(size=20),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),strip.text = element_text(size=25)) + labs(x="Missingness (%)",y="#")
+
+ggsave(iplot ,filename=paste0(figpath,"Indiv_missingness_filtered2_Group",G,".png"),width=15,height=12,dpi=320)
+```

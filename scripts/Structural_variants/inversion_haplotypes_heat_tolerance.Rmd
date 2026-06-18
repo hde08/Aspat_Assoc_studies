@@ -1,0 +1,118 @@
+---
+title: "RDA"
+author: "Hugo DENIS"
+date: "2025-03-10"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Quick custom script to delineate inversions based on SNP-level statistic (e.g. pvalue) from genome scans tools (e.g. pcadapt)
+
+```{r}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(ggspatial)
+library(sf)
+library(rnaturalearth)
+library(scatterpie)
+```
+
+#1. Plot haplotypes distributions for chr9 region using K=3
+```{r}
+Group="Group1"
+
+path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/Inversions_files/"
+figpath="/home/hdenis/Coral-Genomics/Figures/Inversions/"
+
+inversion_target="L6"
+
+#Inversion genotypes 
+inversion_genotypes=read.table(paste0(path,"inversion_genotypes_",inversion_target,"_",Group,"_pcadapt.txt"),header=T)
+inversion_genotypes$IID=sub("-","_",sub("_L.*","",inversion_genotypes$IID))
+inversion_genotypes$IID=sub("-","_",sub("_L.*","",inversion_genotypes$IID))
+inversion_genotypes$IID=sub("-","_",sub("_L.*","",inversion_genotypes$IID))
+inversion_genotypes$IID=sub("-","_",sub("_L.*","",inversion_genotypes$IID))
+inversion_genotypes$IID=sub("-","_",sub("_L.*","",inversion_genotypes$IID))
+inversion_genotypes$wgsID_short=sub(".*Aspat-","",sub("_L.*","",inversion_genotypes$IID))
+inversion_genotypes$locationID=sub("-.*","",inversion_genotypes$wgsID_short)
+inversion_genotypes$Colony=as.numeric(sub(".*-","",inversion_genotypes$wgsID_short))
+
+inversion_genotypes=inversion_genotypes %>% mutate(locationID=if_else(locationID=="FITZ" & Colony>1000,"FITR",if_else(locationID=="FITZ" & Colony<1000,"FITI",locationID)))
+inversion_genotypes$IID=sub("FITZ","FITI",inversion_genotypes$IID)
+
+inversion_genotypes$Haplotype1=sub("-.*","",inversion_genotypes$Inversion_Genotype)
+
+#Phenotypic data
+path2="/home/hdenis/Github/Aspat_Assoc_studies/data/Phenotypic_data/"
+
+trait="Chlorophyll"
+metric="6C_raw"
+
+trait="In_situ_MIG"
+metric="raw"
+
+trait="In_situ_mortality"
+metric="binary"
+
+pheno=read.table(paste0(path2,trait,"_",metric,"_",Group,".txt"),header=T)
+
+inversion_genotypes=inversion_genotypes %>% merge(pheno,by="IID") %>% subset(Phenotype!=-9)
+
+```
+
+#Plot distribution 
+```{r}
+boxplot=inversion_genotypes %>%
+  ggplot(aes(x=Inversion_Genotype,y=Phenotype,fill=Inversion_Genotype,color=Inversion_Genotype))+
+  geom_point(size=6,alpha=0.7,show.legend = F)+
+  stat_boxplot(geom='errorbar',position=position_dodge(width=0.75),width=0.2,color="black",show.legend = F)+
+  geom_boxplot(position=position_dodge(width=0.75),outliers=FALSE,color="black")+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=25,color="black"),
+        axis.title.y=element_text(size=30,color="black"),
+        axis.title.x=element_text(size=30,color="black"),
+        legend.text=element_text(size=20,color="black"),
+        axis.text.x=element_text(size=25,color="black",vjust=1,hjust=1),
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=30,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=60,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "none")+
+  labs(y=paste0(trait," ",metric),x="Haplotype",fill="")
+
+ggsave(boxplot,filename=paste0(figpath,"Group1_L6_haplotype_",trait,"_",metric,"_",".png"),width=18,height=14,dpi=320)
+```
+
+#Barplot of proportion for binary traits 
+```{r}
+barplot=inversion_genotypes %>%
+  group_by(Inversion_Genotype) %>%
+  summarise(prop=mean(Phenotype==2)) %>%
+  ggplot(aes(x=Inversion_Genotype,y=prop,fill=Inversion_Genotype))+
+  geom_col(color="black")+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=25,color="black"),
+        axis.title.y=element_text(size=30,color="black"),
+        axis.title.x=element_text(size=30,color="black"),
+        legend.text=element_text(size=20,color="black"),
+        axis.text.x=element_text(size=25,color="black",vjust=1,hjust=1),
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=30,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=60,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "none")+
+  labs(y="% Mortality",x="Haplotype",fill="")
+
+ggsave(barplot,filename=paste0(figpath,"Group1_L6_haplotype_",trait,"_",metric,"_",".png"),width=18,height=14,dpi=320)
+```
+

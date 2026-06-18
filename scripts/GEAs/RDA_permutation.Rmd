@@ -1,0 +1,183 @@
+---
+title: "RDA"
+author: "Hugo DENIS"
+date: "2025-03-10"
+output: html_document
+params: 
+  Group: "1"
+  relat: 0.2
+  GQ: 15
+  type: "RDA"
+  vars: "MMM_5km,DHW_avg_5km,SST_AR,SSTmean_change,DHW_max_5km,DHW_freq_sup8,DHW_freq_sup4_5km"
+  axes: 2
+  replicate: 1
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Rscript to find loci under natural selection in the hard coral Acropora spathulata
+
+```{r}
+library(vegan)
+library(dplyr)
+library(data.table)
+library(ggplot2)
+#library(parallel)
+#library(foreach)
+#library(doParallel)
+library(tidyr)
+# library(sp,lib.loc="/home/hdenis/R/x86_64-pc-linux-gnu-library/4.3")
+# library(adegenet)
+# library(dartR)
+```
+
+#Convert input parameters to be read in the script 
+```{r}
+Group=as.character(params$Group)
+GQ=as.character(params$GQ)
+r=as.character(params$relat)
+K=as.numeric(params$axes)
+type=as.character(params$type)
+vars=as.character(strsplit(params$vars, ",")[[1]])
+rep=as.character(params$replicate)
+```
+
+
+#Load data 
+```{r}
+path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/Imputed_files/"
+outpath="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_outputs/RDA/"
+figpath="/home/hdenis/Coral-Genomics/Figures/Assoc_studies/RDA/"
+
+#Genotypes
+genotypes=data.table::fread(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ",GQ,"_0mis_imputed_maf0.05_maxgeno95_Group",Group,"_relat",r,".raw"))
+
+#Create subset cor code troubleshooting
+#genotypes=genotypes[,1:1000]
+
+#Edit genotypes names
+genotypes$wgsID_short=sub(".*Aspat-","",genotypes$IID)
+genotypes$wgsID_short=sub("_.*","",genotypes$wgsID_short)
+rownames(genotypes)=genotypes$wgsID_short
+
+
+#Load Environmental data and subset dataset to requested variables 
+env=read.csv(paste0(outpath,"Group",Group,"_relat",r,"_RDA_predictors_values.csv"))
+vars <- colnames(env[, !colnames(env) %in% c("locationID", "wgsID_short")])
+
+#Remove individuals not in the dataset
+genotypes=genotypes %>% subset(wgsID_short %in% env$wgsID_short)
+
+#Load PC scores from PCA on all SNPs
+cov=readRDS(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ",GQ,"_0mis_imputed_maf0.05_maxgeno95_Group",Group,"_relat",r,"_LD0.2.cov.rds"))
+cov.scores=as.data.frame(cov$scores)
+cov.scores$ID=rownames(cov.scores)
+cov.scores$wgsID_short=sub("_.*","",sub(".*Aspat-","",cov.scores$ID))
+```
+
+#Standardize environmental predictors (Other than Lon/Lat)
+```{r}
+env[,vars]=scale(env[,vars],center=TRUE,scale=TRUE)
+
+#Shuffle predictors while retaining the correlation between environmental predictors
+env[, vars] <- env[sample(nrow(env)), vars]
+```
+
+#Filter out individuals and merge datasets together
+```{r}
+##Restric the analysis to sites with a minimum of 5 individuals 
+indiv_counts=env %>% group_by(locationID) %>% dplyr::summarize(N=n_distinct(wgsID_short)) %>% mutate(Retained=if_else(N>=5,"Yes","No")) %>% mutate(Group=paste0("Group",Group),r=r)
+retained_sites=indiv_counts$locationID[indiv_counts$N>=5]
+remove_ID=env$wgsID_short[!env$locationID %in% retained_sites]
+genotypes=genotypes %>% subset(!wgsID_short %in% remove_ID)
+rownames(genotypes)=genotypes$wgsID_short
+
+pred=env %>% merge(cov.scores[,c("wgsID_short","PC1","PC2","PC3")],by="wgsID_short")
+rownames(pred)=pred$wgsID_short
+pred=pred[genotypes$wgsID_short,]
+
+if(sum(rownames(pred)!=rownames(genotypes))>0){
+  print("Non match between genotypes and env, check your data")
+}
+
+genotypes_matrix=genotypes %>% dplyr::select(-c("FID","IID","PAT","MAT","SEX","PHENOTYPE","wgsID_short"))
+genotypes_matrix=data.matrix(genotypes_matrix)
+```
+
+
+
+#Perform the RDA based Genome scan 
+```{r}
+if(type=="RDA"){
+  formula_final=as.formula(paste("genotypes_matrix",paste(vars,collapse="+"),sep="~"))
+  RDAfinal=vegan::rda(formula_final,pred)
+}else if(type=="pRDA"){
+  formula_final=as.formula(paste(paste("genotypes_matrix",paste(vars,collapse="+"),sep="~"),"+Condition(PC1+PC2+PC3)"))
+  RDAfinal=vegan::rda(formula_final,pred)
+}else{
+  print("Type of model mispecified")
+}
+```
+
+#Compute p-values and save 
+```{r}
+library(robust)
+library(qvalue)
+source(paste0(outpath,"rdadapt.R"))
+#
+# #Generate qvalues for outliers SNPs using the number of axes selected above
+#Append locus information
+rdadapt<-rdadapt(RDAfinal, K)
+
+rdadapt$locus=colnames(genotypes_matrix)
+write.table(rdadapt,paste0(outpath,"Permuted_datasets/RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,"_envpermuted_",rep,".txt"),quote=F,row.names=F)
+```
+
+
+#Perform the RDA based only on MMM (to test for repeated signals)
+```{r}
+vars="MMM_5km"
+if(type=="RDA"){
+  formula_final=as.formula(paste("genotypes_matrix",paste(vars,collapse="+"),sep="~"))
+  RDAfinal=vegan::rda(formula_final,pred)
+}else if(type=="pRDA"){
+  formula_final=as.formula(paste(paste("genotypes_matrix",paste(vars,collapse="+"),sep="~"),"+Condition(PC1+PC2+PC3)"))
+  RDAfinal=vegan::rda(formula_final,pred)
+}else{
+  print("Type of model mispecified")
+}
+```
+
+#Compute p-values and save 
+```{r}
+library(robust)
+library(qvalue)
+source(paste0(outpath,"rdadapt.R"))
+#
+# #Generate qvalues for outliers SNPs using the number of axes selected above
+#Append locus information
+K=1
+#The radapt function is no longer valid since we are working only in 1 dimension
+zscores<-RDAfinal$CCA$v[,1:as.numeric(K)]
+resscale <- scale(zscores)
+
+z <- resscale[, 1]                   
+z2 <- z^2                            
+  
+# Variance inflation factor (lambda)
+lambda <- median(z2, na.rm = TRUE) / qchisq(0.5, df = 1)
+  
+# Adjusted p-values
+reschi2test <- pchisq(z2 / lambda, df = 1, lower.tail = FALSE)
+  
+# Q-values
+qval <- qvalue(reschi2test)
+q.values_rdadapt <- qval$qvalues
+  
+rdadapt=data.frame(p.values=reschi2test, q.values=q.values_rdadapt)
+
+rdadapt$locus=colnames(genotypes_matrix)
+write.table(rdadapt,paste0(outpath,"Permuted_datasets/RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,"_MMMonly","_envpermuted_",rep,".txt"),quote=F,row.names=F)
+```

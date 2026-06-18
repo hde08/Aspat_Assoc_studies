@@ -1,0 +1,76 @@
+---
+title: "Imputation_accuracy"
+author: "Hugo DENIS"
+date: "2025-02-24"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(dplyr)
+library(tidyr)
+```
+
+```{r}
+path="C:/Users/Hugo/Documents/Data/3rd_manuscript_data/Imputation/"
+figpath="C:/Users/Hugo/Documents/Figures/3rd_manuscript_figures/"
+```
+
+#Load imputation accuracy data 
+```{r}
+accuracy_GQ15_nomaf=list.files(path,"GQ15_nomaf",full.names = T) %>% lapply(function(x)read.table(x,sep="\t",header=T,check.names = F,col.names=c("Nsites","sample","Matching_sites","Total_sites","Proportion_matching","Matching_non_reference_sites","Total_non_reference_sites","Proportion_matching_non_reference","Pearson_R","Pearson_R2")) %>% mutate(Group=sub("_.*","",basename(x)))) %>% bind_rows() %>% mutate(MAF="MAF>0",GQ="GQ>15")
+accuracy_GQ15_nomaf_sum=accuracy_GQ15_nomaf %>% group_by(GQ,MAF,Group) %>% dplyr::summarise(mean_Accuracy_all=mean(Proportion_matching),mean_Accuracy_nonref=mean(Proportion_matching_non_reference),sd_Accuracy_all=sd(Proportion_matching),sd_Accuracy_nonref=sd(Proportion_matching_non_reference))
+
+accuracy_GQ20_nomaf=list.files(path,"GQ20_nomaf",full.names = T) %>% lapply(function(x)read.table(x,sep="\t",header=T,check.names = F,col.names=c("sample","Matching_sites","Total_sites","Proportion_matching","Proportion_matching_non_reference","Pearson_R","Pearson_R2")) %>% mutate(Group=sub("_.*","",basename(x)))) %>% bind_rows() %>% mutate(MAF="MAF>0",GQ="GQ>20")
+accuracy_GQ20_nomaf_sum=accuracy_GQ20_nomaf %>% group_by(GQ,MAF,Group) %>% dplyr::summarise(mean_Accuracy_all=mean(Proportion_matching),mean_Accuracy_nonref=mean(Proportion_matching_non_reference),sd_Accuracy_all=sd(Proportion_matching),sd_Accuracy_nonref=sd(Proportion_matching_non_reference))
+
+accuracy_GQ15_maf0.05=list.files(path,"GQ15_maf0.05",full.names = T) %>% lapply(function(x)read.table(x,sep="\t",header=T,check.names = F,col.names=c("sample","Matching_sites","Total_sites","Proportion_matching","Proportion_matching_non_reference","Pearson_R","Pearson_R2")) %>% mutate(Group=sub("_.*","",basename(x)))) %>% bind_rows() %>% mutate(MAF="MAF>0.05",GQ="GQ>15")
+accuracy_GQ15_maf0.05_sum=accuracy_GQ15_maf0.05 %>% group_by(GQ,MAF,Group) %>% dplyr::summarise(mean_Accuracy_all=mean(Proportion_matching),mean_Accuracy_nonref=mean(Proportion_matching_non_reference),sd_Accuracy_all=sd(Proportion_matching),sd_Accuracy_nonref=sd(Proportion_matching_non_reference))
+
+accuracy_GQ20_maf0.05=list.files(path,"GQ20_maf0.05",full.names = T) %>% lapply(function(x)read.table(x,sep="\t",header=T,check.names = F,col.names=c("sample","Matching_sites","Total_sites","Proportion_matching","Proportion_matching_non_reference","Pearson_R","Pearson_R2")) %>% mutate(Group=sub("_.*","",basename(x)))) %>% bind_rows() %>% mutate(MAF="MAF>0.05",GQ="GQ>20")
+accuracy_GQ20_maf0.05_sum=accuracy_GQ20_maf0.05 %>% group_by(GQ,MAF,Group) %>% dplyr::summarise(mean_Accuracy_all=mean(Proportion_matching),mean_Accuracy_nonref=mean(Proportion_matching_non_reference),sd_Accuracy_all=sd(Proportion_matching),sd_Accuracy_nonref=sd(Proportion_matching_non_reference))
+
+accuracy_all=rbind(accuracy_GQ15_nomaf_sum,accuracy_GQ20_nomaf_sum,accuracy_GQ15_maf0.05_sum,accuracy_GQ20_maf0.05_sum)
+```
+
+#Plot the imputation accuracy of BEAGLE v5
+```{r}
+accuracy_plot <- accuracy_all %>% mutate(
+    GQ = factor(GQ, levels = unique(GQ)),
+    MAF = factor(MAF, levels = unique(MAF))) %>% pivot_longer(
+    cols = c(mean_Accuracy_all, sd_Accuracy_all, mean_Accuracy_nonref, sd_Accuracy_nonref),
+    names_to = c(".value", "Type"),
+    names_pattern = "(mean|sd)_Accuracy_(all|nonref)"
+  ) %>% mutate(Type = recode(Type, 
+                       "all" = "All sites", 
+                       "nonref" = "Non reference sites")) %>% ggplot(aes(x=Group, y=mean,color=Type,group=Type),color="black")+ facet_grid(GQ~MAF) + geom_point(size=8) + geom_errorbar(aes(ymin=mean-sd,ymax=mean+sd),width=0.2,size=1) + theme_linedraw() + theme(axis.text.x = element_text(size=25,color="black",angle=45,vjust=0.99,hjust=0.99),axis.text.y = element_text(size=25,color="black"),axis.title.y = element_text(size=25,color="black"),axis.title.x = element_text(size=25,color="black",margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=25),legend.title=element_text(size=30),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),legend.position="right") + theme(strip.background = element_rect(fill = "white", color = "black"),strip.text = element_text(size=25,color="black"),plot.margin=unit(c(0.5,0.5,0.5,1),"cm"),strip.placement="outside",panel.spacing = unit(0.3,"cm"),panel.spacing.y = unit(1,"cm")) + labs(x="Population",y="Accuracy") + scale_x_discrete(labels=as_labeller(c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC","Group4"="CB"))) + scale_color_manual(values=c("#1E88E5","#004D40")) + scale_y_continuous(breaks=c(0.875,0.9,0.925,0.95,0.975))
+
+ggsave(accuracy_plot,filename=paste0(figpath,"Imputation_accuracy_Figure_SX.png"),width=20,height=13,dpi=320)
+```
+
+#Statistics to report in the supdata
+```{r}
+#Overall min accuracy
+min(accuracy_all$mean_Accuracy_all[accuracy_all$MAF=="MAF>0"])
+min(accuracy_all$mean_Accuracy_nonref[accuracy_all$MAF=="MAF>0"])
+
+#Mean accuracy after rare variant filtering 
+mean(accuracy_all$mean_Accuracy_all[accuracy_all$MAF=="MAF>0.05"])
+min(accuracy_all$mean_Accuracy_all[accuracy_all$MAF=="MAF>0.05"])
+max(accuracy_all$mean_Accuracy_all[accuracy_all$MAF=="MAF>0.05"])
+
+mean(accuracy_all$mean_Accuracy_nonref[accuracy_all$MAF=="MAF>0.05"])
+min(accuracy_all$mean_Accuracy_nonref[accuracy_all$MAF=="MAF>0.05"])
+max(accuracy_all$mean_Accuracy_nonref[accuracy_all$MAF=="MAF>0.05"])
+
+#Differences between GQ15 and GQ20 
+min(accuracy_all$mean_Accuracy_nonref[accuracy_all$MAF=="MAF>0.05" & accuracy_all$GQ=="GQ>20"])
+max(accuracy_all$mean_Accuracy_nonref[accuracy_all$MAF=="MAF>0.05" & accuracy_all$GQ=="GQ>20"])
+
+min(accuracy_all$mean_Accuracy_nonref[accuracy_all$MAF=="MAF>0.05" & accuracy_all$GQ=="GQ>15"])
+max(accuracy_all$mean_Accuracy_nonref[accuracy_all$MAF=="MAF>0.05" & accuracy_all$GQ=="GQ>15"])
+```
+

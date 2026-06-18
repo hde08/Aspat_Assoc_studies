@@ -1,0 +1,229 @@
+---
+title: "Select GEA variables"
+author: "Hugo DENIS"
+date: "2025-02-18"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# R script to select the environmental variable used in GEA analyses
+#And save the dataframes to use in RDA script
+
+#Environmental predictors include :
+#Temperature metrics computed from raw SST provided by NOAA Coralwatch v3.1
+#Cloud fracton / UV radiation metrics from ERA5 reanalysis
+#Turbidity / Chlorophyll metrics from Globcolour satelite product 
+#Colonies depth 
+
+NOTE: Other predictors that can influence corals heat stress response (e.g., current velocity) were not included to prioritize reliable estimates, even in lagoons and nearshore environments 
+
+```{r}
+library(ggplot2)
+library(dplyr)
+library(vegan)
+library(tibble)
+library(ggcorrheatmap)
+library(patchwork)
+library(data.table)
+library(caret)
+```
+
+#Load data 
+```{r}
+path="/home/hdenis/Github/Aspat_Assoc_studies/data/"
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/GEAs/"
+
+#Environmental data
+env_data=read.csv(paste0(path,"Env_data/","RECOVER_ECT1_Aspat_env_metrics_reduced.csv"),header=T)
+
+#Coral sampling metadata
+metadata=openxlsx::read.xlsx(paste0(path,"RECOVER_ECT1_Aspat_GEOME.xlsx"),sheet = "Samples")
+metadata$depthOfBottomInMeters=as.numeric(metadata$depthOfBottomInMeters)
+
+#Set missing depths,Lon,Lat to the average depth,lon,lat at that site
+metadata <- metadata %>%
+  group_by(locationID) %>%
+  mutate(Depth_corrected = ifelse(
+    is.na(depthOfBottomInMeters),
+    mean(depthOfBottomInMeters, na.rm = TRUE),
+    depthOfBottomInMeters
+  ),Lat=ifelse(
+    is.na(decimalLatitude),
+    mean(decimalLatitude, na.rm = TRUE),
+    decimalLatitude
+  ),Lon=ifelse(
+    is.na(decimalLongitude),
+    mean(decimalLongitude, na.rm = TRUE),
+    decimalLongitude
+  )) %>%
+  ungroup()
+
+#Load list of individuals retained in each analysis 
+genomic_path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
+
+files=intersect(list.files(genomic_path,"aspat_clean_filtered_2_relat0.2_",full.names=T),
+                 list.files(genomic_path,".filelist.txt",full.names=T))
+files=files[!grepl("plinkformat",files)]
+
+indivs=files %>% lapply(function(x)read.table(x,col.names=c("IID")) %>% mutate(r=sub(".*relat","",sub("_Group.*","",basename(x))),Group=sub(".*relat0.2_","",sub(".filelist.*","",basename(x))))) %>% bind_rows()
+```
+
+#1. Plot pearson correlation among originally considered predictors within each population 
+```{r}
+vars=c("SST_mmm","DHW_mean","DHW4_freq","DHW8_freq","DHW_max","SST_mean","SST_sd","SST_ar","SST_skewness","SST_kurtosis","DHW_sd",  "SST_warming","SST_max99thperc")
+
+population_names=data.frame(Group=c("Group1","Group3","Group4"),Population=c("Central/North GBR","New Caledonia","Chesterfield-Bellona"))
+
+plot_list=list()
+
+for(g in c("Group1","Group3","Group4")){
+  env_indiv=indivs %>% subset(Group==g) %>% merge(metadata %>% dplyr::select(locationID,materialSampleID,Depth_corrected),by.x="IID",by.y="materialSampleID") %>% merge(env_data,by="locationID")
+  
+  cor=cor(env_indiv[,vars],method="pearson")
+  
+  colnames(cor)=sub("_corrected","",colnames(cor))
+  rownames(cor)=sub("_corrected","",rownames(cor))
+  colnames(cor)=sub("_"," ",colnames(cor))
+  rownames(cor)=sub("_"," ",rownames(cor))
+  
+  p=ggcorrhm(cor,layout="br",
+             cluster_cols = T,
+             cluster_rows = T,
+             show_dend_rows = F,
+             show_dend_cols = F,
+             low="#4575b4",
+             mid="white",
+             high="#d73027",
+             limits=c(-1,1),
+             include_diag = T,
+             names_diag_params = list(size=2.5,hjust=1.1,nudge_x=-0.3)
+             )+
+    ggtitle(population_names$Population[population_names$Group==g])+
+    scale_fill_gradient2(low="#4575b4",
+             mid="white",
+             high="#d73027",
+             name=expression("Pearson "*italic(R)))
+  
+  plot_list[[g]]=p
+
+}
+
+final_plot=plot_list[["Group1"]]+theme(plot.margin = margin(l=3,unit="cm"))+plot_list[["Group3"]]+plot_list[["Group4"]]
+
+ggsave(final_plot,filename=paste0(figpath,"env_predictors_pearson_correlation_allpops.png"),width=14,height=7,dpi=500)
+
+```
+
+2. Remove highly correlated variables(VIF>10)
+```{r}
+vars=c("DHW_max","MMM","DHW_mean","SST_mean","SST_sd","SST_AR","SST_warming","DHW4_freq","DHW8_freq","Depth_corrected","SST_skewness","SST_kurtosis","DHW_sd","SST_max_99th_percentile","Kd490_median","Chla_median","UVR_median","CF_median")
+
+vars=c("SST_mean","DHW_max","SST_mmm","DHW_mean","SST_sd","SST_ar","SST_skewness","SST_kurtosis","DHW4_freq","DHW8_freq","DHW_sd",  "SST_warming","SST_max99thperc")
+
+for(g in c("Group1","Group3","Group4")){
+  env_indiv=indivs %>% subset(Group==g) %>% merge(metadata %>% dplyr::select(locationID,materialSampleID,Depth_corrected),by.x="IID",by.y="materialSampleID") %>% merge(env_data,by="locationID")
+  
+  #Drop sampling sites with less than 5 individuals 
+  site_counts=env_indiv %>% group_by(locationID) %>% dplyr::summarize(N=n_distinct(IID)) %>% mutate(Retained=if_else(N>=5,"Yes","No"))
+  env_indiv=env_indiv %>% subset(locationID %in% site_counts$locationID[site_counts$Retained=="Yes"])
+  
+  print(paste0("Excluded sites due to N<5 for ",g))
+  print(site_counts$locationID[site_counts$Retained=="No"])
+
+  #Create dummy response matrix (not considered in VIF computation)
+  genotypes_matrix=data.matrix(data.table(V1=sample(0:2, nrow(env_indiv), replace = TRUE),V2=sample(0:2, nrow(env_indiv), replace = TRUE)))
+  
+  #Initialize the model predictors using priority list 
+  retained_vars=c("DHW_max")
+  vars=vars[vars!="DHW_max"]
+  #Gradually increment RDA model complexity, maintaining all VIF<10
+  for(j in 1:(length(vars))){
+    test_vars=c(retained_vars,vars[j])
+    RDA_formula=as.formula(paste("genotypes_matrix",paste(test_vars,collapse="+"),sep="~"))
+    RDA=vegan::rda(RDA_formula,env_indiv)
+    vif=vif.cca(RDA)
+    
+    #If introducing a new variable does not cause any VIF>10 we add it to the list of predictors
+    if(sum(vif>=10)==0){
+      retained_vars=c(retained_vars,vars[j])
+    }
+  }
+  
+  cor_retained=cor(env_indiv[,retained_vars],
+                   use="pairwise.complete.obs")
+  print(cor_retained)
+  
+  #Get VIF value for final model 
+  RDA_formula_final=as.formula(paste("genotypes_matrix",paste(retained_vars,collapse="+"),sep="~"))
+  RDA_final=vegan::rda(RDA_formula_final,env_indiv)
+  vif_final=vif.cca(RDA_final)
+  
+  print(paste0("Final variables retained for ",g))
+  print(vif_final)
+  
+  #Save detail of retained variables 
+  df_env=data.frame(Variable=names(vif_final),VIF=vif_final,Group=paste0(g),model="RDA")
+  #write.csv(df_env,paste0(path,"GEAs/",g,"_RDA_predictors_list.csv"),row.names=F,quote=F)
+  
+  env_indiv=env_indiv %>% dplyr::select(c(locationID,IID,retained_vars))
+  #write.csv(env_indiv,paste0(path,"GEAs/",g,"_RDA_predictors_values.csv"),row.names = F,quote=F)
+
+}
+```
+
+#3. Alternative to use pairwise pearson's correlation 
+```{r}
+vars=c("DHW_max","MMM","DHW_mean","SST_mean","SST_sd","SST_AR","SST_warming","DHW4_freq","DHW8_freq","Depth_corrected","SST_skewness","SST_kurtosis","DHW_sd","SST_max_99th_percentile","Kd490_median","Chla_median","UVR_median","CF_median")
+
+vars=c("SST_mean","DHW_max","SST_mmm","DHW_mean","SST_sd","SST_ar","SST_skewness","SST_kurtosis","DHW4_freq","DHW8_freq","DHW_sd",  "SST_warming","SST_max99thperc")
+
+for(g in c("Group1","Group3","Group4")){
+  env_indiv=indivs %>% subset(Group==g) %>% merge(metadata %>% dplyr::select(locationID,materialSampleID,Depth_corrected),by.x="IID",by.y="materialSampleID") %>% merge(env_data,by="locationID")
+  
+  #Drop sampling sites with less than 5 individuals 
+  site_counts=env_indiv %>% group_by(locationID) %>% dplyr::summarize(N=n_distinct(IID)) %>% mutate(Retained=if_else(N>=5,"Yes","No"))
+  env_indiv=env_indiv %>% subset(locationID %in% site_counts$locationID[site_counts$Retained=="Yes"])
+  
+  print(paste0("Excluded sites due to N<5 for ",g))
+  print(site_counts$locationID[site_counts$Retained=="No"])
+
+  #Create dummy response matrix (not considered in VIF computation)
+  env_mat=env_indiv %>% dplyr::select(all_of(vars))
+  
+  #Correlation matrix
+  cor_mat=cor(env_mat)
+  
+  retained_vars=vars[1]
+  
+  for(v in vars[-1]){
+    rmax=max(abs(cor_mat[v,retained_vars]))
+    if(rmax<0.7){
+      retained_vars=c(retained_vars,v)
+    }
+  }
+  
+  #remove_vars=caret::findCorrelation(cor_mat,cutoff=0.7,names=TRUE,exact=TRUE)
+  
+  print(paste0("Variables retained for",g))
+  print(retained_vars)
+  
+  cor_retained=cor(env_indiv[,retained_vars],
+                   use="pairwise.complete.obs")
+  
+  print(cor_retained)
+  
+  df_env=data.frame(Variable=retained_vars,Group=paste0(g),model="RDA")
+  write.csv(df_env,paste0(path,"GEAs/",g,"_RDA_predictors_list.csv"),row.names=F,quote=F)
+  
+  env_indiv=env_indiv %>% dplyr::select(c(locationID,IID,retained_vars))
+  write.csv(env_indiv,paste0(path,"GEAs/",g,"_RDA_predictors_values.csv"),row.names = F,quote=F)
+  
+  write.csv(cor_retained,paste0(path,"GEAs/",g,"_RDA_predictors_correlations.csv"),row.names = T,quote=F)
+}
+
+
+```
+

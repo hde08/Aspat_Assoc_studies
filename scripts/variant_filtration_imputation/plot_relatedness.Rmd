@@ -1,0 +1,152 @@
+---
+title: "Relatedness analyses"
+author: "Hugo DENIS"
+date: "2026-04-07"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+#Packages
+```{r}
+library(openxlsx)
+library(dplyr)
+library(ggplot2)
+library(stringr)
+library(tidyr)
+library(dendextend)
+library(data.table)
+```
+
+#Load the data for each group
+#1. Relatedness computed from hard called variants in vcftools (--relatedness)
+```{r}
+path='/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/'
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/variant_filtration_imputation/"
+
+relatedness=list.files(path,pattern=".relatedness",full.names=T)
+
+relat_thres=0.2
+```
+
+#Create function to plot the results 
+```{r}
+plot_clones=function(relat,group){
+  
+  #Load relatedness data 
+  relat=read.table(relat,header=T)
+  relat$INDV1=sub("RECOVER_2023_","",relat$INDV1)
+  relat$INDV1=sub("RRAP_ECT01_2022_Aspat_","",relat$INDV1)
+  relat$INDV2=sub("RECOVER_2023_","",relat$INDV2)
+  relat$INDV2=sub("RRAP_ECT01_2022_Aspat_","",relat$INDV2)
+  
+  individuals <- unique(c(relat$INDV1,relat$INDV2))
+  # Initialize the pairwise distance matrix
+  mat_relat <- matrix(NA, nrow = length(individuals), ncol = length(individuals))
+  rownames(mat_relat) <- individuals
+  colnames(mat_relat) <- individuals
+  # Populate the distance matrix
+  for (i in 1:nrow(relat)) {
+    ind1 <- relat$INDV1[i]
+    ind2 <- relat$INDV2[i]
+    rel <- relat$RELATEDNESS[i]
+    mat_relat[ind1, ind2] <- rel
+    mat_relat[ind2, ind1] <- rel
+  }
+  # Set diagonal to 0
+  diag(mat_relat) <- 0
+  #Convert relatedness to distance
+  mat_relat <- 1 - mat_relat
+   
+  #Hiearchical clustering based on relatedness matrix 
+  hc_relat=hclust(as.dist(mat_relat),method="average") %>% as.dendrogram()
+  
+  
+  #Create dendogram plots for each method 
+  dend_relat=dendextend::hang.dendrogram(as.dendrogram(hc_relat),hang_height=0.1)
+  dendro_data_relat=ggdendro::dendro_data(dend_relat)
+
+  #Adjust labels to hanged dendogram and convert to short labels
+  label_data_relat=dendro_data_relat$labels
+  segment_data_relat=dendro_data_relat$segments
+  leaf_y_positions_relat=segment_data_relat$yend[match(label_data_relat$x,segment_data_relat$xend)]
+  label_data_relat$y=leaf_y_positions_relat-0.11
+  label_data_relat=label_data_relat 
+  
+  #Don't show labels of colonies that are below the 0.2 threshold
+  label_data_relat$Colony=label_data_relat$label
+  label_data_relat$Colony[label_data_relat$y>1-relat_thres-0.11]=""
+  # label_data_relat$Colony=""
+
+  dendro_relat_plot=ggplot() + geom_segment(data=dendro_data_relat$segments,aes(x=x,y=y,xend=xend,yend=yend))+ geom_text(data=label_data_relat,aes(x=x,y=y,label=Colony),hjust=1,angle=90,size=5) + geom_point(data=label_data_relat,aes(x=x,y=y+0.012),size=3) + theme_minimal() + theme(axis.text.y=element_text(size=35,color="black"),axis.title.y=element_text(size=35,color="black"),axis.title.x=element_blank(),axis.text.x=element_blank(),axis.ticks.x=element_blank(),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),plot.background = element_rect(fill="white",color="transparent"),legend.position = "none") + labs(y="1-Relatedness") + ylim(c(-0.05,1.05)) + geom_hline(yintercept=1-relat_thres,size=1.5,linetype="dashed",color="darkblue")
+  
+ggsave(dendro_relat_plot,filename=paste0(figpath,"Relatedness_",group,".png"),width=18,height=12,dpi=320)
+}
+
+#Apply to all groups 
+for(i in 1:4){
+  group=paste0("Group",i)
+  relat=relatedness[i]
+  plot_clones(relat,group)
+  
+}
+```
+
+#Get list of unique colonies to remove 
+```{r}
+miss=read.table(paste0(path,"aspat_clean_all_chr_SNP_filtered_1_miss.imiss"),header=T)
+
+
+
+#Create list of samples to remove for population structure analyses
+#Keep 1 sample for each pair or group of clones with the lowest missingness
+for(group in 1:4){
+
+  relat=relatedness[group]
+  
+  #Load relatedness data 
+  relat=read.table(relat,header=T)
+  
+  individuals <- unique(c(relat$INDV1,relat$INDV2))
+  # Initialize the pairwise distance matrix
+  mat_relat <- matrix(NA, nrow = length(individuals), ncol = length(individuals))
+  rownames(mat_relat) <- individuals
+  colnames(mat_relat) <- individuals
+  # Populate the distance matrix
+  for (i in 1:nrow(relat)) {
+    ind1 <- relat$INDV1[i]
+    ind2 <- relat$INDV2[i]
+    rel <- relat$RELATEDNESS[i]
+    mat_relat[ind1, ind2] <- rel
+    mat_relat[ind2, ind1] <- rel
+  }
+  # Set diagonal to 0
+  diag(mat_relat) <- 0
+  #Convert relatedness to distance
+  mat_relat <- 1 - mat_relat
+   
+  #Hiearchical clustering based on relatedness matrix 
+  hc_relat=hclust(as.dist(mat_relat),method="average") %>% as.dendrogram()
+  
+  #Cut dendogram at  cutoff
+  g=cutree(hc_relat,h=1-relat_thres)
+  
+  related_group=data.frame(Group=group,Clone_clust=g,IID=names(g))
+  
+  #Same details of related individuals groups
+  write.table(related_group,paste0(path,"aspat_clean_filtered_1_relatedness_Group",group,".txt"),quote=F,row.names=F)
+  
+  #Save list of individuals to remove 
+  related_remove=related_group %>% group_by(Clone_clust) %>% mutate(N=n_distinct(IID)) %>% subset(N>1) %>% merge(miss %>% dplyr::select(IID,F_MISS),by="IID") %>% group_by(Clone_clust) %>% arrange(F_MISS) %>% slice(-1)
+  
+  related_keep=related_group %>% group_by(Clone_clust) %>% mutate(N=n_distinct(IID)) %>% subset(N>1) %>% merge(miss %>% dplyr::select(IID,F_MISS),by="IID") %>% group_by(Clone_clust) %>% arrange(F_MISS) %>% slice_head(n=1)
+  
+  write.table(related_remove %>% ungroup() %>% dplyr::select(IID),paste0(path,"aspat_clean_filtered_1_related0.2_Group",group,".filelist.txt"),quote=F,row.names=F,col.names=F)
+  
+  
+}
+```
+
+

@@ -1,0 +1,119 @@
+---
+title: "RDA"
+author: "Hugo DENIS"
+date: "2025-03-10"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Rscript to find loci under natural selection in the hard coral Acropora spathulata
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(tidyr)
+library(data.table)
+library(lostruct)
+```
+
+#Load VCF file data 
+#20% missing data
+#MAF>0.05
+#Within each population 
+```{r}
+Group="Group4"
+
+path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/Inversions_files/"
+figpath="/home/hdenis/Coral-Genomics/Figures/Inversions/"
+
+snps=read_tped(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_",Group,".tped"))
+
+snps_info=read.table(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_",Group,".bim"),col.names=c("chr","SNP","id","pos","a1","a2"))
+
+#Load chromosome sizes from the reference genome
+chr_size=read.table(paste0("/nvme/disk0/lecellier_data/WGS_GBR_data/Ref_genomes/Amil_scaffolds_final_v3.fa.fai"),col.names=c("chr","size","offset","nbase","width")) %>% subset(chr %in% paste0("scaffold_",seq(1,14))) %>% mutate(cumsize=cumsum(size)) %>% mutate(mid_point=round(cumsize-size/2))
+chr_size$cumsize_prev=c(0,chr_size$cumsize[1:13])
+chr_size$chr_num=sub("scaffold_","",chr_size$chr)
+```
+
+
+#Compute local PCA
+```{r}
+WINDOW_SIZE=500 #NUmber of SNPs per window 
+#Split the analysis by chromosome to avoid
+window_midpoints=c()
+pcs_list=list()
+for(chr in unique(snps_info$chr)) {
+  snps_chr_index <- which(snps_info$chr == chr)
+  snps_chr=snps[snps_chr_index,]
+  pcs=eigen_windows(snps_chr,k=2,win=WINDOW_SIZE)
+  pcs_list[[chr]]=pcs
+}
+
+#Combine all chromosome pcs into one matrix
+pcs_all=do.call(rbind,pcs_list)
+
+chrom_all=rep(names(pcs_list),sapply(pcs_list,nrow))
+
+#Check presence of NA values
+any(is.na(pcs_all))
+```
+
+#Compute distance among windows 
+```{r}
+pcdist=pc_dist(pcs_all,npc=2)
+
+#Save the resulting distance matrix
+saveRDS(pcdist,paste0(path,"lostruct_pcdist_matrix_",Group,"_",as.character(WINDOW_SIZE),"SNPs_windows.rds"))
+```
+
+#Perform MDS
+```{r}
+mds=cmdscale(pcdist,k=1)
+```
+
+#Format result for custom plot 
+```{r}
+df_mds=data.frame(MDS1=mds,window_num=seq(1,length(mds)),chr=chrom_all)
+df_mds$chr_num=sub("scaffold_","",df_mds$chr)
+```
+
+#Visualize the distribution of MDS1 along the genome 
+```{r}
+chr_colors <- rep(c("grey60", "lightgrey"), length.out = length(unique(chr_size$chr)))
+chr_colors=c(chr_colors,"darkred")
+names(chr_colors)=seq(1,15)
+
+chr_midpoints=df_mds %>% group_by(chr_num) %>% summarize(mid_window=round(mean(window_num)))
+
+df_mds$chr_num[df_mds$MDS1>0.2]=15
+
+
+#Make Manhatan plot and save
+man_plot=df_mds %>%  ggplot(aes(y=MDS1,x=window_num,color=factor(chr_num)))  + theme_linedraw()+
+    geom_point(alpha = 1, size = 4,show.legend = F)+
+    scale_color_manual(values = chr_colors)+
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 30),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1),
+    legend.position = "none", 
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  ) + labs(x="Chromosome #",y = "MDS1",title="") + scale_x_continuous(breaks=chr_midpoints$mid_window,labels=chr_midpoints$chr_num)
+
+ggsave(man_plot,filename=paste0(figpath,"lostruct_",Group,"_manhatan_plot.png"),width=20,height=10,dpi=320)
+    
+```
+

@@ -1,0 +1,319 @@
+---
+title: "Figure_1_sampling_map"
+author: "Hugo DENIS"
+date: "2025-07-19"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(ggplot2)
+library(dplyr)
+library(cowplot)
+library(geodata)
+library(tidyr)
+library(ggOceanMaps)
+library(ggnewscale)
+library(ggspatial)
+library(ggforce)
+library(patchwork)
+library(sf)
+```
+
+#Import data to make the figure 
+```{r}
+path="C:/Users/Hugo/Documents/Data/3rd_manuscript_data/"
+figpath="C:/Users/Hugo/Documents/Figures/3rd_manuscript_figures/"
+
+#Coral sampling metadata
+metadata=read.table(paste0(path,"Colony_metadata_Aspat_GBR_NC.txt"),header=T,sep="\t")
+site_metadata=metadata %>% group_by(locationID) %>% dplyr::summarize(Lon=mean(as.numeric(Lon),na.rm=T),Lat=mean(as.numeric(Lat),na.rm=T),N=n(),MMM=mean(MMM_5km),Geographic_cluster=unique(Geographic_cluster))
+
+#Spatial data
+
+#Millenium project reef shapefile 
+unep_reef<-sf::st_read(paste0(path,"Spatial_data/14_001_WCMC008_CoralReefs2018_v4_1/01_Data/WCMC008_CoralReef2018_Py_v4_1.shp"))
+
+#Countries border 
+australia_border<-sf::st_as_sf(geodata::gadm(country="AUS",level=0,path=paste0(path,"Spatial_data/")))
+ncl_border<-sf::st_as_sf(geodata::gadm(country="NCL",level=0,path=paste0(path,"Spatial_data/")))
+van_border<-sf::st_as_sf(geodata::gadm(country="VU",level=0,path=paste0(path,"Spatial_data/")))
+
+#World border
+world_border=rnaturalearth::ne_countries(returnclass = "sf",scale="medium")["geometry"]
+
+#Coral pictures
+aspat_gbr=paste0(path,"Coral_pictures/spathulata_fitzroy_reef.jpg")
+aspat_nc=paste0(path,"Coral_pictures/spathulata_contrariete.jpg")
+
+#Sampling sites monthly SST data
+monthly_sst=read.csv(paste0(path,"Env_data/coraltemp_monthly_sst_1985_Oct2023.csv"))
+
+#Coral host structure data (PCA)
+cov=readRDS(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_",M,"mis_noclones_recoded_MAF",m,"_LD0.2",".cov.rds"))
+cov.scores=read.csv(paste0(path,"host_pcscores_miss20_maf0.05_LD0.2.csv"))
+
+#Symbiont communities data
+symbiont=read.csv(paste0(path,"locality_symbiont_taxa_occurence_kmer_ITS2.csv"))
+
+#IbD data 
+ibd=read.csv(paste0(path,"IbD_regression_data.csv"),header=T,sep=";")
+ibd[is.na(ibd)]=-0.5
+ibd$Min_distance=ibd$Min_distance/1000
+ibd$Max_distance=ibd$Max_distance/1000
+```
+
+#Make global map
+```{r}
+#Make world map to put as insert
+world_map=ggplotGrob(ggplot(data = world_border) +
+    geom_sf(fill="grey40",colour="grey40")+
+  geom_rect(aes(xmin = 2564417, xmax = 5174417, ymin = 1564417, ymax = 3064417), color = "black", fill = NA,size=0.7) +
+    coord_sf(crs = "+proj=laea +lat_0=-10 +lon_0=160 +x_0=4321000 +y_0=3210000 +ellps=GRS80 +units=m +no_defs",xlim = c(20000, 7000000),
+      ylim = c(-500000, 5550000)) +theme_void())
+
+#Make base sitemap of the study area
+pastel_MMM_scale=c("#9280C8","#8080D9","#80A1FF","#80E4FF","#FFFC80","#FEDE80","#FFBA80","#FFB180","#FA8380","#ff4b3d")
+
+
+#Add symbiont info on the map 
+symbiont_colors=c("#6E3610","#D38B46","#4EC49B","#00724E")
+symbiont_colors=c("black","grey30","lightgrey","white")
+symbiont_colors=c("#092347","#3E4F6E","#A3ABBA","white")
+names(symbiont_colors)=c("C3k","C3k.C3bo","C50b","C50c")
+
+host_colors=c("#CC6677","#DDCC77","#551633","#AA4499")
+host_colors=c("#CC6677","#56c4c7","#deaed2","#D38B46")
+names(host_colors)=c("CB","Central/North GBR","South GBR","NC")
+
+
+symbiont_long <- symbiont %>%
+  pivot_longer(cols = c("C3k.C3bo","C50c","C3k","C50b"),
+               names_to = "Symbiont",
+               values_to = "Proportion")
+
+scale_factor=1.5 #Controls the height of symbionts parplots
+bar_width=0.2 #Controls the width of symbionts parplots 
+
+symbiont_long <- symbiont_long %>%
+  arrange(Lon.adj, Lat.adj, Symbiont) %>%
+  group_by(Lon.adj, Lat.adj) %>%
+  mutate(
+    cum_prop = cumsum(Proportion),
+    ymin = Lat.adj + lag(cum_prop, default = 0) * scale_factor,  # base position + offset
+    ymax = Lat.adj + cum_prop * scale_factor
+  ) %>%
+  ungroup()
+
+
+#Put all at once 
+site_map=basemap(limits = c(144,167.5, -25,-12.5),
+        bathymetry = TRUE,land.col=NA,land.border.col=NA,
+        glaciers = FALSE,legends=F,bathy.style = "rcb",bathy.alpha=0.5)  + geom_sf(data=ncl_border,fill="grey",colour="grey40",size=0.3) + geom_sf(data=australia_border, fill="grey",colour="grey40",size=0.3)+ geom_sf(data=van_border ,fill="grey",colour="grey40",size=0.3)+ geom_sf(data = unep_reef['LAYER_NAME'],fill="grey",color="grey40",xlim=c(144,167),ylim=c(-25,-12),size=0.3)+ theme(axis.text.x = element_text(size=20,color="black",vjust = 0.5,hjust=-0.2,
+                                 margin = margin( t = -30)),axis.text.y=element_text(size=20,color="black",hjust = -0.9,vjust=-0.3,margin=margin(l=0,r=-45,b=0,t=0)),plot.background= element_rect(fill="white", colour="white"),panel.background = element_rect(fill="transparent", colour="black",linewidth=1.1),axis.ticks =element_blank(),panel.grid.major = element_blank(),
+  panel.grid.minor = element_blank())+ labs(x="",y="")+
+  scale_y_continuous(labels = ~ paste0(.x, "\u00B0"))+
+  scale_x_continuous(labels = ~ paste0(.x, "\u00B0"))+
+  ggspatial::annotation_scale(
+    location = "tr",
+    bar_cols = c("black", "white"),
+    text_family = "ArcherPro Book",line_width = 1.5,text_cex=2,pad_y = unit(0.4, "in")
+  ) + ggspatial::annotation_north_arrow(location = "tr", which_north = "true", pad_x = unit(0.4, "in"), pad_y = unit(0.65, "in"),height=unit(2,"cm"),width=unit(2,"cm"), style = north_arrow_fancy_orienteering(fill = c("black", "white"),text_size=20)) + coord_sf(xlim=c(144,167.5),ylim=c(-25,-12.5),expand=F,crs="+proj=longlat +datum=WGS84 +no_defs") +
+  #Add host clusters as hull contours
+  new_scale_fill()+ggforce::geom_mark_hull(data=site_metadata,aes(group = Geographic_cluster, color = Geographic_cluster,fill=Geographic_cluster,x=Lon,y=Lat), concavity = 8, expand = unit(2.7, "mm"), alpha = 0.5) +
+  scale_color_manual(values=host_colors,guide="none")+
+  scale_fill_manual(values=host_colors,guide="none") +
+  #Add symbioses info as barplot 
+  geom_segment(data=symbiont,aes(x=Lon,xend=Lon.adj,y=Lat,yend=Lat.adj),size=0.7,colour="black")+new_scale_fill()+ geom_rect(data = symbiont_long,
+            aes(xmin = Lon.adj - bar_width/2,
+                xmax = Lon.adj + bar_width/2,
+                ymin = ymin,
+                ymax = ymax,
+                fill = Symbiont),
+            color = "black",size=0.6) + scale_fill_manual(values=symbiont_colors,labels=as_labeller(c("C3k.C3bo"="C3k/C3bo","C50c"="C50c","C3k"="C3k","C50b"="C50b")),name="Symbiont ITS2",guide = guide_legend(override.aes = list(size = 4, stroke = 0.1))) +
+    #Add sites locations 
+    new_scale_fill()+geom_point(data=site_metadata,aes(x=Lon,y=Lat,fill=MMM),size=4,shape=21, color="black")+ scale_fill_gradientn(colours = pastel_MMM_scale,limits=c(26,29),breaks=c(26,27,28,29),labels=c("<26",27,28,">29"),name="MMM °C") + theme(legend.title = element_text(size=20,color="black",margin=margin(t = 0, r = 7, b = 15, l = 0)),legend.text = element_text(size=20,color="black"),legend.background = element_rect(fill = "transparent",colour = "transparent"),legend.key.height = unit(9,"mm"),legend.key.width = unit(5,"mm"),legend.position = c(0.45,0.65),legend.margin=margin(0,0,0,0),
+        legend.box.margin=margin(-5,0,0,0),legend.key=element_rect(color="black",size=0.1),legend.key.size=unit(1,"lines"))
+
+#Add larger map as inset
+full_site_map<-site_map+ annotation_custom(grob=world_map,xmin=146,xmax=150.5,ymin=-Inf,ymax=-20)
+
+#ggsave(full_site_map,filename=paste0(figpath,"Sampling_popstruct_map_plots.png"),width=16,height=10,dpi=500)
+```
+
+#Make site temperatures distribution plot 
+```{r}
+#Make boxplot by site, colored by MMM and ordered by region and latitude
+#Then make a density plot on the side 
+sst_data=monthly_sst %>% merge(metadata %>% dplyr::select(locationID,MMM_5km,Geographic_cluster,Lat),by="locationID")
+sst_data$Geographic_cluster=factor(sst_data$Geographic_cluster,levels=c("South GBR","NC","CB","Central/North GBR"))
+sst_data=sst_data %>% arrange(Geographic_cluster,desc(Lat))
+sst_data$locationID <- factor(sst_data$locationID, levels = unique(sst_data$locationID))
+
+site_labels=c("Bellona Ouest"="BELO","Bellona Sud"="BELS","Chesterfields NE"="CHNE","Chesterfields NO"="CHNO","Chesterfields SO"="CHSO",  "Chicken"="OCCH","Davies"="OCDA","Fitzroy Island"="FITI","Fitzroy Reef"="FITR","Heron"="CBHE","Hicks"="HICK","Ile Verte"="ILVE",         
+"Ilot Contrariete"="ILCO","Ilot Deverd"="ILDE","Ilot Loop"="ILLO","Kelso"="KELS","Lady Musgrave"="CBLM","Mackay"="MACK","Martin"="MART"   ,"Moore"="ONMO","No Name"="NONA","North Direction"="NDIR","Pelorus"="PAPE","Plateau de Koniene"="KONI","Pointe de Poum"="POUM","Recif Mara"="MARA","Recif Snark"="SNARK","Recif du Prony"="PRON","St Crispin"="STCR")
+
+#Plot 
+sst_boxplot= sst_data%>% ggplot(aes(x = locationID, y = SST_monthly, fill = MMM_5km)) +
+  stat_boxplot(geom = 'errorbar', position = position_dodge(width = 0.75), width = 0.2) +
+  geom_boxplot(position = position_dodge(width = 0.75), outlier.shape = NA)+ scale_fill_gradientn(colours = pastel_MMM_scale,limits=c(26,29),guide="none") + theme_linedraw()+
+    theme(plot.background = element_rect(fill="transparent",color="transparent"),panel.background = element_rect(fill="white",color="black"),axis.text.x=element_text(color="black",size=20,angle=45,hjust=0.95),axis.text.y=element_text(color="black",size=20),axis.title.x = element_text(color="black",size=20),axis.title.y = element_text(color="black",size=20),axis.ticks.length = unit(0.3, "cm"),axis.ticks = element_line(size = 1.2))  + labs(y="Monthly SST (1985-2023)",x="Reef site")+
+  scale_x_discrete(labels = as_labeller(site_labels)) + coord_flip()
+
+means_df <- sst_data %>%
+  group_by(Geographic_cluster) %>%
+  summarise(mean_sst = mean(SST_monthly, na.rm = TRUE))
+
+means_recent_df <- sst_data %>% subset(Year>=2013) %>%
+  group_by(Geographic_cluster) %>%
+  summarise(mean_sst = mean(SST_monthly, na.rm = TRUE))
+
+sst_density = ggplot(sst_data, aes(x = SST_monthly)) +
+  geom_density(fill = "grey70", alpha = 0.7)+
+  geom_vline(data = means_df, aes(xintercept = mean_sst, color = Geographic_cluster),
+             linetype = "solid", size = 2)  +  # flip to vertical density along y-axis
+  theme_void() +  # remove axes and background for a cleaner look
+  theme(
+    plot.margin = margin(t = 5, r = 5, b = 5, l = 5)
+  ) + scale_color_manual(values=host_colors,guide=FALSE)
+
+# Combine side-by-side, adjust widths so density is narrow
+sst_plot = sst_density / sst_boxplot + 
+  plot_layout(heights = c(0.5, 4))  
+```
+
+#Make IbD plot 
+```{r}
+#Prepare a dataframe of points for plotting 
+line_points <- ibd %>%
+  rowwise() %>%
+  do({
+    data.frame(
+      group = .$Geographic_cluster,
+      x = seq(.$Min_distance, .$Max_distance, length.out = 100),
+      intercept = .$interecept_estimate,
+      slope = .$slope_estimate,
+      slope_lwr = .$slope_minconf,
+      slope_upr = .$slope_maxconf
+    )
+  }) %>%
+  ungroup() %>%
+  mutate(
+    y = if_else(group=="Group2",intercept + slope * x,intercept + slope * log(x)),
+    y_lwr = if_else(group=="Group2",intercept + slope_lwr * x,intercept + slope_lwr * log(x)),
+    y_upr = if_else(group=="Group2",intercept + slope_lwr * x,intercept + slope_upr * log(x))
+  )
+
+# 2. Prepare p-values labels for plotting (adjust position accordingly)
+pval_labels <- ibd %>%
+  mutate(group=Geographic_cluster,
+    label = paste0("p = ", signif(p.value, 3)),
+    x = max(Max_distance),       # place at max x per group
+    y = max(line_points$y_upr) * 0.95  # near top of y-range, tweak as needed
+  )
+
+# 3. Plot
+ibd_plot=ggplot() +
+  # Confidence ribbons
+  geom_ribbon(data = line_points,
+              aes(x = x, ymin = y_lwr, ymax = y_upr, fill = group), alpha = 0.2) +
+  # Regression lines
+  geom_line(data = line_points, aes(x = x, y = y, color = group), size = 1.5)+
+  scale_color_manual(values=host_colors,guide=F) +
+  scale_fill_manual(values=host_colors,guide=F) +
+  theme_linedraw() +
+  labs(x = "Geographic distance (km)", y = "Genetic distance (Rousset â)")+
+    theme(plot.background = element_rect(fill="white",color="transparent"),panel.background = element_rect(fill="white",color="black"),axis.text.x=element_text(color="black",size=20,angle=45,hjust=0.95),axis.text.y=element_text(color="black",size=20,angle=45),axis.title.x = element_text(color="black",size=20),axis.title.y = element_text(color="black",size=20,margin=margin(r=-4)),axis.ticks.length = unit(0.3, "cm"),axis.ticks = element_line(size = 1.2))  
+```
+
+#Make PCA plot 
+```{r}
+perc1=round(100*cov$eig[1]/sum(cov$eig),2)
+perc2=round(100*cov$eig[2]/sum(cov$eig),2)
+  
+PC1=paste0("PC",as.character(1))
+PC2=paste0("PC",as.character(2))
+  
+pca_plot= ggplot(data = cov.scores, aes_string(x=PC1, y=PC2, fill = "Geographic_cluster",color="Geographic_cluster")) + geom_point(size=5.5,alpha=0.8,pch=21) + theme_linedraw() + theme(axis.text.x = element_text(size=20,colour='black'),axis.text.y = element_text(size=20,colour='black'),axis.title.y = element_text(size=20),axis.title.x = element_text(size=20),legend.text=element_text(size=22),legend.title=element_text(size=25),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA),legend.key.width = unit(15,"mm"),legend.key.height=unit(20,"mm"),legend.position="right",legend.text.align = 0,legend.background = element_rect(fill="transparent"),axis.ticks.length = unit(0.3, "cm"),axis.ticks = element_line(size = 1)) + labs(x=paste0(PC1," (",as.character(perc1),"%)"),y=paste0(PC2," (",as.character(perc2),"%)")) + scale_fill_manual(values=host_colors,labels=as_labeller(c("NC"="NC","CB"="CB","GBR_South"="South GBR","GBR_Central_North"="Central/North GBR")))  + scale_colour_manual(values=host_colors) + guides(fill=guide_legend(override.aes=list(size=14),title="Genomic Cluster"),color="none") + stat_ellipse(level=0.95,linetype="dashed",linewidth=1) + guides(fill="none")
+```
+
+#Make dispersal map plot
+```{r}
+#Create dispersal circle based on Davies coordinates 
+lon0 <- site_metadata$Lon[site_metadata$locationID=="Davies"]
+lat0 <- site_metadata$Lat[site_metadata$locationID=="Davies"]
+center_sf <- st_as_sf(data.frame(lon = lon0, lat = lat0), coords = c("lon", "lat"), crs = 4326)
+utm_crs <- 32755
+center_utm <- st_transform(center_sf, crs = utm_crs)
+circle_utm <- st_buffer(center_utm, dist = 100000)
+circle_wgs84 <- st_transform(circle_utm, crs = 4326)
+
+#Create arrow for diameter of circle 
+arrow_end <- geosphere::destPoint(p = c(lon0, lat0), b = 90, d = 100000)  # 100 km east
+
+
+sigma_plot=basemap(limits = c(146,149.2, -20,-17.5),
+        bathymetry = TRUE,land.col=NA,land.border.col=NA,
+        glaciers = FALSE,legends=F,bathy.style = "rcb",bathy.alpha=0.5) + geom_sf(data=australia_border, fill="grey",colour="grey40",size=0.3)+ geom_sf(data = unep_reef['LAYER_NAME'],fill="grey",color="grey40",xlim=c(146,149.2),ylim=c(-20,-17.5),size=0.3)+ theme(axis.text.x = element_text(size=20,color="black",vjust = -0.5,hjust=0,
+                                 margin = margin( t = -30)),axis.text.y = element_text(
+    size = 20, color = "black", hjust = 0,  
+    vjust = 0.5,                                
+    margin = margin(l = 5, r = -50)             
+  ),plot.background= element_rect(fill="white", colour="white"),panel.background = element_rect(fill="transparent", colour="black",linewidth=1.1),axis.ticks =element_blank(),panel.grid.major = element_blank(),
+  panel.grid.minor = element_blank())+ labs(x="",y="")+
+  scale_y_continuous(
+  breaks = c(-19,-18),
+  labels = function(x) paste0(x, "\u00B0")
+)+
+  scale_x_continuous(
+  breaks = c(147,148),
+  labels = function(x) paste0(x, "\u00B0")
+)+
+  ggspatial::annotation_scale(
+    location = "tr",
+    bar_cols = c("black", "white"),
+    text_family = "ArcherPro Book",line_width = 1.5,text_cex=1.5,pad_y = unit(0.2, "in")
+  ) + ggspatial::annotation_north_arrow(location = "tr", which_north = "true", pad_x = unit(0.1, "in"), pad_y = unit(0.5, "in"),height=unit(1,"cm"),width=unit(1,"cm"), style = north_arrow_fancy_orienteering(fill = c("black", "white"),text_size=15))  +
+  # Add sigma Circle
+  geom_sf(data = circle_wgs84, fill = NA, color = "black", linetype = "dashed", linewidth = 0.6) +
+
+  # Arrow
+  geom_segment(aes(x = lon0, y = lat0, xend = arrow_end[1], yend = arrow_end[2]),
+               arrow = arrow(length = unit(0.2, "inches")),
+               color = "black", linewidth = 1.1) +
+  # Sigma label at midpoint of the arrow
+  annotate("text",
+           x = (lon0 + arrow_end[1]) / 2,
+           y = (lat0 + arrow_end[2]) / 2 + 0.2,
+           label = expression(sigma),
+           size = 9, color = "black")+#Add sites locations 
+    new_scale_fill()+geom_point(data=site_metadata,aes(x=Lon,y=Lat,fill=MMM),size=6,shape=21, color="black")+ scale_fill_gradientn(colours = pastel_MMM_scale,limits=c(26,29),breaks=c(26,27,28,29),labels=c("<26",27,28,">29"),name="MMM °C",guide=F) + coord_sf(xlim=c(146,149.2),ylim=c(-20,-17.5),expand=F,crs="+proj=longlat +datum=WGS84 +no_defs")
+
+
+#ggsave(sigma_plot,filename=paste0(figpath,"sigma_plot.png"),width=16,height=10,dpi=500)
+
+```
+
+
+#Assemble in global plot 
+```{r}
+#Aggregate plots 
+total_plot=cowplot::ggdraw() +draw_plot(full_site_map,x=0.16,y=0.3,width=0.65,height=0.7) +draw_plot(sst_plot,x=0,y=0,width=0.2,height=1) +draw_plot(ibd_plot,x=0.765,y=0,width=0.235,height=0.5)+draw_plot(pca_plot,x=0.775,y=0.5,width=0.225,height=0.5) +draw_image(aspat_gbr,x=0.38,y=0.015,width=0.2,height=0.29)  +draw_image(aspat_nc,x=0.566,y=0.015,width=0.22,height=0.29) + draw_plot(sigma_plot,x=0.18,y=0,width=0.22,height=0.31) + theme(plot.background = element_rect("white"))
+
+ggsave(total_plot,filename=paste0(figpath,"Figure_1_total_plot.png"),width=22,height=10,dpi=500)
+
+# +draw_plot_label(label=c("a","b","c"),x=c(0,0.32,0.32),y=c(1,1,0.7),size=35)+ theme(legend.key.width =unit(5,"cm"))
+```
+
+
+
+#Delete when done 
+```{r}
+# symbiont$x.adj=c(-1,1,1,-1,1,2,1,-0.5,1,2,1,-1.5,-2.3,-1,-1,1.5,2,-0.5,-0.6,1,2,3,-1,1,1,1,0.7,-1,1)
+# symbiont$y.adj=c(-0.7,-0.5,1,1,-0.5,-0.5,-1,-1,0,0.5,0.2,-1.5,-0.1,0.5,0,0.5,-1,-0.6,-0.2,-0.5,0,-0.3,-1,0.5,1.5,0.5,0,-1.5,-0.5)
+
+```
+
