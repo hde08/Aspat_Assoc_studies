@@ -58,10 +58,11 @@ outpath="/home/hdenis/Github/Aspat_Assoc_studies/results/geas/"
 figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/GEAs/"
 
 #Genotype data
-genotypes=data.table::fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_",MISS,"mis_imiss_relat0.2_Group",Group,"_",filt,".raw"))
-genotypes=data.frame(genotypes,check.names = F)
+#genotypes=data.table::fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_",MISS,"mis_imiss_relat0.2_Group",Group,"_",filt,".raw"))
+#genotypes=data.frame(genotypes,check.names = F)
 
 genotypes=read.delim(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_",MISS,"mis_imiss_relat0.2_Group",Group,"_",filt,".raw"),header=T,check.names=F)
+genotypes=data.frame(genotypes,check.names = F)
 
 #Create subset cor code troubleshooting
 #genotypes=genotypes[,1:1000]

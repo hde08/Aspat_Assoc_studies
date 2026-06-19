@@ -14,7 +14,7 @@
 #SBATCH -t 3-00:00:00
 
 #MEMORY
-#SBATCH --mem=3G # RAM per job given in megabytes (M), gigabytes (G), or terabytes (T)
+#SBATCH --mem=20G # RAM per job given in megabytes (M), gigabytes (G), or terabytes (T)
 
 
 #Output and error directory
@@ -23,9 +23,9 @@
 
 #SBATCH --nodes=1               # use 1 node
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
-#SBATCH --cpus-per-task=1		# number of cores per job
+#SBATCH --cpus-per-task=3		# number of cores per job
 
-#SBATCH --array=1-10%5   	# job array
+#SBATCH --array=1-14%4   	# job array
 
 ### Ressources
 
@@ -577,9 +577,9 @@ G=${SLURM_ARRAY_TASK_ID}
 
 
 GQ=15
-MISS=20
+MISS=30
 FILT="_allrelated"
-#
+
 #plink --vcf "${INDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.vcf.gz" --allow-extra-chr --out "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_miss" --threads 4 --missing --const-fid --keep-allele-order --set-missing-var-ids @:#[Aspat] 
 #
 #rm "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_miss.nosex"
@@ -588,7 +588,7 @@ FILT="_allrelated"
 ##1.1.2 Pick 10 individuals with lowest missingness 
 #SAMPLE_LIST="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_downsample.filelist.txt"
 #
-#cat "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_miss.imiss" |  tail -n +2 | sort -k6,6n | awk '{print $2}' | head -n 10 > "${SAMPLE_LIST}"
+#cat "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_miss.imiss" |  tail -n +2 | sort -k6,6n | awk '{print $2}' | head -n 20 > "${SAMPLE_LIST}"
 #
 ##Highest missingness observed across individuals 
 #MAX_MISS=$(cat "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_miss.imiss" |  tail -n +2 | sort -k6,6n | awk '{print $6}' | tail -n 1)
@@ -754,6 +754,17 @@ FILT="_allrelated"
 #  /home/hdenis/Programs/shapeit5_compiled/phase_common_static --input "$DOWNSAMPLED_VCF" --output "$PHASED_VCF_CHR" --log "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_${chr}.log"  --region "$chr" --thread 10 --output-format bcf 
 #  
 #done
+
+chr="scaffold_${SLURM_ARRAY_TASK_ID}"
+G=4
+
+DOWNSAMPLED_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_downsampled.vcf.gz"
+PHASED_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased.vcf.gz"
+
+PHASED_VCF_CHR="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_${chr}.bcf"
+  
+/home/hdenis/Programs/shapeit5_compiled/phase_common_static --input "$DOWNSAMPLED_VCF" --output "$PHASED_VCF_CHR" --log "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_${chr}.log"  --region "$chr" --thread 3 --output-format bcf 
+
 #
 ##Aggregate vcf files together 
 #bcftools concat \
@@ -855,41 +866,41 @@ FILT="_allrelated"
 #done < "${SAMPLE_LIST}"
 #
 #Alternative to run quicker using arrays 
-INDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
-OUTDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Imputation_accuracy_data/"
-BASE="aspat_clean"
-
-GQ=15
-MISS=10
-FILT="_allrelated"
-
-G=1
-
-SAMPLE_LIST="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_downsample.filelist.txt"
-
-mapfile -t SAMPLES < "$SAMPLE_LIST"
-
-SAMPLE="${SAMPLES[$((SLURM_ARRAY_TASK_ID-1))]}"
-
-BED_FILE="${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_masked.bed"
-OUTPUT_FILE="${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis${FILT}_shapeit5_phased_imputed_genotypes.txt"
-VCF_DOWNSAMPLED="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_beagle_imputed.vcf.gz"
-VCF_ORIGINAL="${INDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.vcf.gz"
-  
-#Extract the downsampled individual and original genotypes at the masked sites
-bcftools view -s "${SAMPLE}" -R "$BED_FILE" -Ou "$VCF_ORIGINAL" | \
-bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t[%GT\t]\n' > "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_original_tmp.txt"
-  
-#Extract the downsampled individual and imputed genotypes at the masked sites
-bcftools view -s "${SAMPLE}_downsampled" -R "$BED_FILE" -Ou "$VCF_DOWNSAMPLED" | \
-bcftools query -f '[%GT]\n' > "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imputed_tmp.txt"
-
-#Concatenate in single file 
-paste "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_original_tmp.txt" "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imputed_tmp.txt" > "$OUTPUT_FILE"
-  
-#Clean up 
-rm "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_original_tmp.txt"
-rm "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imputed_tmp.txt"
+#INDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
+#OUTDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Imputation_accuracy_data/"
+#BASE="aspat_clean"
+#
+#GQ=15
+#MISS=20
+#FILT="_allrelated"
+#
+#G=1
+#
+#SAMPLE_LIST="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_downsample.filelist.txt"
+#
+#mapfile -t SAMPLES < "$SAMPLE_LIST"
+#
+#SAMPLE="${SAMPLES[$((SLURM_ARRAY_TASK_ID-1))]}"
+#
+#BED_FILE="${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_masked.bed"
+#OUTPUT_FILE="${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis${FILT}_shapeit5_phased_imputed_genotypes.txt"
+#VCF_DOWNSAMPLED="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_beagle_imputed.vcf.gz"
+#VCF_ORIGINAL="${INDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.vcf.gz"
+#  
+##Extract the downsampled individual and original genotypes at the masked sites
+#bcftools view -s "${SAMPLE}" -R "$BED_FILE" -Ou "$VCF_ORIGINAL" | \
+#bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t[%GT\t]\n' > "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_original_tmp.txt"
+#  
+##Extract the downsampled individual and imputed genotypes at the masked sites
+#bcftools view -s "${SAMPLE}_downsampled" -R "$BED_FILE" -Ou "$VCF_DOWNSAMPLED" | \
+#bcftools query -f '[%GT]\n' > "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imputed_tmp.txt"
+#
+##Concatenate in single file 
+#paste "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_original_tmp.txt" "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imputed_tmp.txt" > "$OUTPUT_FILE"
+#  
+##Clean up 
+#rm "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_original_tmp.txt"
+#rm "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imputed_tmp.txt"
 #rm "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_masked.bed"
 
 #################################################################################

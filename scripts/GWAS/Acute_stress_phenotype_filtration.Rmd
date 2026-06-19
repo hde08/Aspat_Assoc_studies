@@ -1043,6 +1043,21 @@ for(g in unique(NDVI_6C$Group)){
   NDVI_6C_sub$Phenotype[is.na(NDVI_6C_sub$Phenotype)]=-9
   
   write.table(NDVI_6C_sub,paste0(path,"Phenotypic_data/","Chlorophyll_",m,"_raw_",g,".txt"),quote=F,row.names=F)
+  
+    #Create a site centered version for within site variation
+    Site_lm=lm(Phenotype~locationID,data=NDVI_6C_sub %>% mutate(Phenotype=if_else(Phenotype==-9,NA,Phenotype)) %>% mutate(locationID=sub("_.*","",sub(".*Aspat_","",IID))))
+    model_rows=as.numeric(rownames(model.frame(Site_lm)))
+    
+    Site_residuals=data.frame(residuals=resid(Site_lm),IID=NDVI_6C_sub$IID[model_rows])
+    NDVI_6C_sub=NDVI_6C_sub %>% merge(Site_residuals,by="IID",all.x=T)
+    NDVI_6C_sub$Phenotype_sc=mean(NDVI_6C_sub$Phenotype,na.rm=T)+NDVI_6C_sub$residuals
+    
+    
+    NDVI_6C_sub_sc=NDVI_6C_sub %>% dplyr::select(FID,IID,Phenotype_sc)
+    colnames(NDVI_6C_sub_sc)=c("FID","IID","Phenotype")
+    NDVI_6C_sub_sc=NDVI_6C_sub_sc %>% mutate(Phenotype=if_else(is.na(Phenotype),-9,Phenotype))
+
+    write.table(NDVI_6C_sub_sc,paste0(path,"Phenotypic_data/","Chlorophyll_",m,"_sitecentered_raw_",g,".txt"),quote=F,row.names=F)
 }
 
 RedInt_6C=indivs %>% subset(Group=="Group3")%>% merge(RedInt_6C %>% mutate(FID=0) %>% ungroup() %>% dplyr::select(FID,materialSampleID,meanRedInt_adjusted),by.x="IID",by.y="materialSampleID",all.x=T)%>% dplyr::select(FID,IID,meanRedInt_adjusted)
@@ -1051,6 +1066,20 @@ colnames(RedInt_6C)=c("FID","IID","Phenotype")
 RedInt_6C$Phenotype[is.na(RedInt_6C$Phenotype)]=-9
     
 write.table(RedInt_6C,paste0(path,"Phenotypic_data/","Chlorophyll_",m,"_raw_","Group3",".txt"),quote=F,row.names=F)
+
+Site_lm=lm(Phenotype~locationID,data=RedInt_6C %>% mutate(Phenotype=if_else(Phenotype==-9,NA,Phenotype)) %>% mutate(locationID=sub("_.*","",sub(".*2023_","",IID))))
+model_rows=as.numeric(rownames(model.frame(Site_lm)))
+    
+Site_residuals=data.frame(residuals=resid(Site_lm),IID=RedInt_6C$IID[model_rows])
+RedInt_6C=RedInt_6C %>% merge(Site_residuals,by="IID",all.x=T)
+RedInt_6C$Phenotype_sc=mean(RedInt_6C$Phenotype,na.rm=T)+RedInt_6C$residuals
+
+
+RedInt_6C_sc=RedInt_6C %>% dplyr::select(FID,IID,Phenotype_sc)
+colnames(RedInt_6C_sc)=c("FID","IID","Phenotype")
+RedInt_6C_sc=RedInt_6C_sc %>% mutate(Phenotype=if_else(is.na(Phenotype),-9,Phenotype))
+
+write.table(RedInt_6C_sc,paste0(path,"Phenotypic_data/","Chlorophyll_",m,"_sitecentered_","Group3",".txt"),quote=F,row.names=F)
 
 #Save stats summary
 GWAS_stats_pop=data.frame(Dataset="Per pop",

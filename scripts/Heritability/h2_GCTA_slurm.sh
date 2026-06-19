@@ -79,9 +79,9 @@ TRAIT="Chlorophyll"
 METRIC="ED25_RINT"
 #METRIC="ED25_sitecentered_RINT"
 #METRIC="ED50_sitecentered_raw"
-METRIC="ED25_raw"
+METRIC="ED25_sitecentered_raw"
 #METRIC="9C_raw"
-
+METRIC="6C_sitecentered_raw"
 
 #TRAIT="In_situ_MIG"
 #METRIC="raw"
@@ -121,8 +121,29 @@ gcta64 --grm "${INDIR}${BIM}.greml" \
        --pheno "${INDIR}${BIM}.phen" \
        --reml \
        --out "${OUTDIR}${BIM}_h2"
+
+
+#Fit several covariance matrix to estimate symbiont contribution to the overall phenotype
+printf "%s\n%s\n" \
+"${INDIR}${BIM}.greml" \
+"${INDIR}${BIM}.symbiont.greml" \
+> "${INDIR}${BIM}.mgrm.txt"
+
+#Only symbiont
+gcta64 --grm "${INDIR}${BIM}.symbiont.greml" \
+       --pheno "${INDIR}${BIM}.phen" \
+       --reml \
+       --out "${OUTDIR}${BIM}_symbiont_h2"
        
-        
+#Host and symbiont at the same time 
+gcta64 \
+  --mgrm "${INDIR}${BIM}.mgrm.txt" \
+  --pheno "${INDIR}${BIM}.phen" \
+  --reml \
+  --out "${OUTDIR}${BIM}_host_symbiont_partition"
+
+
+
 #       
 #       
 ##Test including covariates

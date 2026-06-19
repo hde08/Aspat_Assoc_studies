@@ -96,7 +96,7 @@ METRIC="ED25_RINT"
 #METRIC="ED25_sitecentered_raw"
 METRIC="ED25_raw"
 #METRIC="ED50_sitecentered_raw"
-#METRIC="9C_raw"
+METRIC="6C_sitecentered_raw"
 
 #TRAIT="In_situ_MIG"
 #METRIC="raw"

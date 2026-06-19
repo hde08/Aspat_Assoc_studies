@@ -290,7 +290,7 @@ KEEP_SAMPLES="${OUTDIR}${BASE}_filtered_2_Group${G}.filelist.txt"
 #
 #vcftools --gzvcf "${INDIR}${BASE}_all_chr_SNP_annotated.vcf.gz" --keep "${KEEP_SAMPLES}" --remove-indels --remove-filtered-all --minGQ 15 --mac 1 --minQ 30 --max-missing 0.7 --min-meanDP 5 --max-meanDP 30 --min-alleles 2 --max-alleles 2 --recode --recode-INFO-all --stdout | bgzip -c > "${OUTDIR}${BASE}_all_chr_SNP_GQ15_30mis_imiss_allrelated_Group${G}.vcf.gz"
 
-vcftools --gzvcf "${INDIR}${BASE}_all_chr_SNP_annotated.vcf.gz" --keep "${KEEP_SAMPLES}" --remove-indels --remove-filtered-all --minGQ 15 --mac 1 --minQ 30 --max-missing 0.9 --min-meanDP 5 --max-meanDP 30 --min-alleles 2 --max-alleles 2 --recode --recode-INFO-all --stdout | bgzip -c > "${OUTDIR}${BASE}_all_chr_SNP_GQ15_10mis_imiss_allrelated_Group${G}.vcf.gz"
+#vcftools --gzvcf "${INDIR}${BASE}_all_chr_SNP_annotated.vcf.gz" --keep "${KEEP_SAMPLES}" --remove-indels --remove-filtered-all --minGQ 15 --mac 1 --minQ 30 --max-missing 0.9 --min-meanDP 5 --max-meanDP 30 --min-alleles 2 --max-alleles 2 --recode --recode-INFO-all --stdout | bgzip -c > "${OUTDIR}${BASE}_all_chr_SNP_GQ15_10mis_imiss_allrelated_Group${G}.vcf.gz"
 #
 ##Also refilter the GQ20 datasets to be more lenien wit max-meanDP
 #
@@ -301,6 +301,8 @@ vcftools --gzvcf "${INDIR}${BASE}_all_chr_SNP_annotated.vcf.gz" --keep "${KEEP_S
 #Very stringent filtering to test for h2 estimates
 
 #vcftools --gzvcf "${INDIR}${BASE}_all_chr_SNP_annotated.vcf.gz" --keep "${KEEP_SAMPLES}" --remove-indels --remove-filtered-all --minGQ 20 --mac 1 --minDP 10 --minQ 30 --max-missing 0.9 --min-meanDP 5 --max-meanDP 30 --min-alleles 2 --max-alleles 2 --maf 0.05 --hwe 1e-6 --recode --recode-INFO-all --stdout | bgzip -c > "${OUTDIR}${BASE}_all_chr_SNP_GQ20_10mis_DP10_maf0.05_hwe_allrelated_Group${G}.vcf.gz"
+
+vcftools --gzvcf "${INDIR}${BASE}_all_chr_SNP_annotated.vcf.gz" --keep "${KEEP_SAMPLES}" --remove-indels --remove-filtered-all --minGQ 20 --mac 1 --minDP 5 --minQ 30 --max-missing 0.8 --min-meanDP 5 --max-meanDP 30 --min-alleles 2 --max-alleles 2 --maf 0.05 --hwe 1e-6 --recode --recode-INFO-all --stdout | bgzip -c > "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_DP5_maf0.05_hwe_allrelated_Group${G}.vcf.gz"
  
 
 #Group1 : 634 samples / GQ20, 20mis : X SNPs / GQ20, 30mis : X SNPs / GQ15, 20mis : X SNPs / GQ15, 30mis : X SNPs

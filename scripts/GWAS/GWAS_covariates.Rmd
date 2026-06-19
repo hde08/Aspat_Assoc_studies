@@ -863,210 +863,718 @@ ggsave(total_plot,filename=paste0(figpath,"Acute_stress_GWAS_host_pcs_correlatio
 ```
 
 
-#5. Assess  the relationship between covariates and in-situ bleaching traits 
+#5. Assess  the relationship between covariates and in-situ bleaching traits
 
+
+#5.1 In-situ bleaching/survival and symbionts 
 ```{r}
+group="Group1"
 
+symbiont_cor=list()
+
+for(trait_metric in c("In_situ_MIG_raw","In_situ_mortality_binary")){
+  pheno=read.table(paste0(path,"Phenotypic_data/",trait_metric,"_",group,".txt"),header=T)
+  
+  #Re-encode mortality as 0/1 (1/2 for GEMMA)
+  if(trait_metric=="In_situ_mortality_binary"){
+    pheno$Phenotype[pheno$Phenotype==1]=0
+    pheno$Phenotype[pheno$Phenotype==2]=1
+  }
+  
+  label=sub("raw","",sub("binary","",trait_metric))
+  label=gsub("_"," ",label)
+
+  symbiont_colors=c("#424a53","#7b9ed9","#2f7351","#a1f6b9")
+  names(symbiont_colors)=c("C3k","C3k/C3bo","C50b","C50c")
+  
+  #Subset the kmer distance matrix to retain only samples in that population
+  pheno$wgsID_short=sub("_","-",sub(".*Aspat_","",sub(".*2023_","",pheno$IID)))
+  
+  kmer_mat_group=kmer_mat[rownames(kmer_mat) %in% pheno$wgsID_short,colnames(kmer_mat) %in% pheno$wgsID_short]
+    
+  #Plot the results of each PcoA
+  pcoa <- cmdscale(as.dist(kmer_mat_group), eig = TRUE, k = 10,add=TRUE)
+  
+  pcoa_scores <- data.frame(pcoa$points)
+  colnames(pcoa_scores)=paste0("PCo",seq(1,10))
+  pcoa_scores$wgsID_short=rownames(pcoa_scores)
+  
+  pheno=pheno %>% merge(pcoa_scores %>% dplyr::select(wgsID_short,PCo2,PCo3),by="wgsID_short") %>% subset(Phenotype!=-9) %>% mutate(Pop=group)
+  
+  if(trait_metric=="In_situ_MIG_raw"){
+    cor_plot=pheno %>% pivot_longer(PCo2:PCo3,names_to="Axis",values_to="Value") %>%
+      ggplot(aes(x=Value,y=Phenotype,color=Pop))+
+      geom_point( size = 5,alpha=1) +
+      geom_smooth(method='lm', formula= y~x,size=1.5) + 
+      theme_classic()+
+      facet_wrap(~Axis,scales="free_x")+
+      labs(x="Symbiont principal coordinates",y=label)+
+      theme(axis.text.x=element_text(size=30,color="black"),
+            axis.text.y=element_text(size=30,color="black"),
+            axis.title.x = element_text(size=30,color="black"),
+            axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+            legend.text=element_text(size=25,color="black"),
+            legend.position ="none",
+            legend.background = element_rect(fill = "transparent"),
+            panel.background = element_rect(colour = "transparent", size=1.5),
+            strip.text=element_text(size=30,color="black"),
+            strip.background = element_rect(fill="white",color="black"),
+            axis.ticks.length = unit(0.3, "cm"),
+            axis.ticks = element_line(size = 1),
+            legend.key.width =  unit(1,"cm"))+
+      stat_cor(
+      show.legend = F,
+      method = "pearson",
+      label.x.npc = "left",
+      label.y.npc = "bottom",
+      color="black",
+      size = 8,
+      digits = 3,
+      aes(label = paste(
+        ..r.label..,  # correlation coefficient
+        ..p.label..,  # p-value
+        sep = "~`,`~"
+      ))
+    )+
+      labs(color="") + 
+      scale_color_manual(values=host_colors)
+  }else if(trait_metric=="In_situ_mortality_binary"){
+    cor_plot=pheno %>% pivot_longer(PCo2:PCo3,names_to="Axis",values_to="Value") %>%
+      ggplot(aes(x=Value,y=Phenotype,color=Pop))+
+      geom_point( size = 5,alpha=1,position=position_jitter(width=0.05,height=0)) + 
+      geom_smooth(method = "glm", method.args = list(family = "binomial"), se = TRUE,size=1.5) +
+      theme_classic()+
+      facet_wrap(~Axis,scales="free_x")+
+      labs(x="Symbiont principal coordinates",y=label)+
+      theme(axis.text.x=element_text(size=30,color="black"),
+            axis.text.y=element_text(size=30,color="black"),
+            axis.title.x = element_text(size=30,color="black"),
+            axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+            legend.text=element_text(size=25,color="black"),
+            legend.position ="none",
+            legend.background = element_rect(fill = "transparent"),
+            panel.background = element_rect(colour = "transparent", size=1.5),
+            strip.text=element_text(size=30,color="black"),
+            strip.background = element_rect(fill="white",color="black"),
+            axis.ticks.length = unit(0.3, "cm"),
+            axis.ticks = element_line(size = 1),
+            legend.key.width =  unit(1,"cm"))+
+      labs(color="") + 
+      scale_color_manual(values=host_colors)
+    
+  }
+  
+  symbiont_cor[[trait_metric]]=cor_plot
+  
+  
+}
 ```
 
-#Plot symbiont community results 
-#Here we retain all samples, even those having less than 50M reads as we want to include it as covariates in GEMMA analyses 
+#5.2 In-situ bleaching and heat stress intensity
 ```{r}
+group="Group1"
 
-```
+heat_stress_data=read.csv(paste0(path,"Env_data/Coralwatch_2023_2024_bleaching_summary.csv"))
+heat_stress_data$dateSampled=as.Date(heat_stress_data$dateSampled,format="%d/%m/%Y")
 
-#Plot the distribution of DHW collection at the time of sampling 
-```{r}
+observation_dates=read.csv(paste0(path,"Phenotypic_data/Aspat_mortality_bleaching_observation_dates.csv"))
+observation_dates$dateSampled=as.Date(observation_dates$dateSampled,format="%d/%m/%Y")
 
-```
+SST_cor=list()
 
-#Plot the effect of DHW collection on RINT ED50
-```{r}
-pheno_env=rbind(chl_ED50_group1) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% merge(metadata %>% dplyr::select(wgsID_short,locationID,Geographic_cluster),by="wgsID_short") %>% merge( env %>% dplyr::select(Site.name,DHW_collection_5km),by.x="locationID",by.y="Site.name" ) %>% subset(Phenotype!=-9)
-
-cor_plot=pheno_env %>% subset(Geographic_cluster=="Central/North GBR") %>% ggplot(aes(x=DHW_collection_5km,y=Phenotype,group=Geographic_cluster))+ geom_point(size=4,alpha=0.8)+ theme_classic()+labs(x="DHW at time of sampling (°C-weeks)",y="RINT ED50")+ theme(axis.text.x=element_text(size=35,color="black"),axis.text.y=element_text(size=35,color="black"),axis.title.x = element_text(size=40,color="black"),axis.title.y = element_text(size=40,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),legend.position ="none",legend.background = element_rect(fill = "transparent"),panel.background = element_rect(colour = "transparent", size=1.5),axis.ticks.length = unit(0.3, "cm"),axis.ticks = element_line(size = 1))  +
-  stat_cor(
-    method = "pearson",
-    label.x.npc = "left",
-    label.y.npc = "top",
-    size = 10,
-    digits = 3,
-    aes(label = paste(
-      "Pearson",
-      ..r.label..,  # correlation coefficient
-      ..p.label..,  # p-value
-      sep = "~`,`~"
-    ))
-  )  + 
-  geom_smooth(method='lm', formula= y~x,size=1.5)
-
-ggsave(cor_plot,filename=paste0(figpath,"RINT_ED50_DHW_collection_correlation_Group1.png"),width=11,height=9,dpi=320)
-```
-
-#PLot the correlation of symbionts PCs with phenotypes 
-```{r}
-pcoa_scores_pheno=pcoa_scores3 %>% merge(rbind(chl_ED50_group1,chl_ED50_group2,chl_ED50_group3) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% dplyr::select(wgsID_short,Phenotype),by="wgsID_short")
-pcoa_scores_pheno$Phenotype[pcoa_scores_pheno$Phenotype==-9]=NA
-pcoa_scores_pheno=pcoa_scores_pheno %>% subset(!is.na(Phenotype))
-
-host_colors=c("#CC6677","#56c4c7","#deaed2","#D38B46")
-names(host_colors)=c("CB","Central/North GBR","South GBR","NC")
-
-
-#Correlation with symbionts PCo3
-cor_plot_symbionts_pco4=pcoa_scores_pheno %>% ggplot(aes(x=PCo4,y=Phenotype,group=Geographic_cluster,color=Geographic_cluster))+ theme_classic()+labs(x="Symbiont PCo4",y="RINT ED50")+ theme(axis.text.x=element_text(size=30,color="black"),axis.text.y=element_text(size=30,color="black"),axis.title.x = element_text(size=30,color="black"),axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),legend.text=element_text(size=25,color="black"),legend.position ="bottom",legend.background = element_rect(fill = "transparent"),panel.background = element_rect(colour = "transparent", size=1.5),axis.ticks.length = unit(0.3, "cm"),axis.ticks = element_line(size = 1),legend.key.width =  unit(1,"cm"))  +
-  stat_cor(
+for(trait_metric in c("In_situ_MIG_raw","In_situ_mortality_binary")){
+  pheno=read.table(paste0(path,"Phenotypic_data/",trait_metric,"_",group,".txt"),header=T) %>% subset(Phenotype!=-9)
+  
+  trait=sub("_raw","",sub("_binary","",trait_metric))
+  pheno=pheno %>% merge(observation_dates %>% subset(Trait==trait) %>% dplyr::select(materialSampleID,dateSampled,locationID),by.x="IID",by.y="materialSampleID") %>%
+    merge(heat_stress_data %>% dplyr::select(locationID,dateSampled,SST_peak_before_survey,DHW_peak_before_survey,SST_peak,DHW_peak),by=c("locationID","dateSampled")) %>% mutate(Pop=group)
+  
+  label=sub("raw","",sub("binary","",trait_metric))
+  label=gsub("_"," ",label)
+  
+  if(trait_metric=="In_situ_MIG_raw"){
+    predictor="SST_peak_before_survey"
+    
+    #Standard regression
+    cor_plot=pheno  %>%
+    ggplot(aes_string(x=predictor,y="Phenotype",color="Pop"))+
+    geom_point( size = 5,alpha=1) +
+    geom_smooth(method='lm', formula= y~x,size=1.5) + 
+    theme_classic()+
+    labs(x=gsub("_"," ",predictor),y=label)+
+    theme(axis.text.x=element_text(size=30,color="black"),
+          axis.text.y=element_text(size=30,color="black"),
+          axis.title.x = element_text(size=30,color="black"),
+          axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+          legend.text=element_text(size=25,color="black"),
+          legend.position ="none",
+          legend.background = element_rect(fill = "transparent"),
+          panel.background = element_rect(colour = "transparent", size=1.5),
+          strip.text=element_text(size=30,color="black"),
+          strip.background = element_rect(fill="white",color="black"),
+          axis.ticks.length = unit(0.3, "cm"),
+          axis.ticks = element_line(size = 1),
+          legend.key.width =  unit(1,"cm"))+
+    stat_cor(
     show.legend = F,
     method = "pearson",
     label.x.npc = "left",
-    label.y.npc = "top",
-    size = 10,
+    label.y.npc = "bottom",
+    color="black",
+    size = 8,
     digits = 3,
     aes(label = paste(
-      "Pearson",
       ..r.label..,  # correlation coefficient
       ..p.label..,  # p-value
       sep = "~`,`~"
     ))
-  )  + 
-  geom_smooth(method='lm', formula= y~x,size=1.5) + labs(color="") + scale_color_manual(values=host_colors)
-
-cor_plot_symbionts_pco3=pcoa_scores_pheno %>% ggplot(aes(x=PCo3,y=Phenotype,group=Geographic_cluster,color=Geographic_cluster))+ theme_classic()+labs(x="Symbiont PCo3",y="RINT ED50")+ theme(axis.text.x=element_text(size=30,color="black"),axis.text.y=element_text(size=30,color="black"),axis.title.x = element_text(size=30,color="black"),axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),legend.text=element_text(size=25,color="black"),legend.position ="none",legend.background = element_rect(fill = "transparent"),panel.background = element_rect(colour = "transparent", size=1.5),axis.ticks.length = unit(0.3, "cm"),axis.ticks = element_line(size = 1),legend.key.width =  unit(1,"cm"))  +
-  stat_cor(
-    show.legend = F,
-    method = "pearson",
-    label.x.npc = "left",
-    label.y.npc = "top",
-    size = 10,
-    digits = 3,
-    aes(label = paste(
-      "Pearson",
-      ..r.label..,  # correlation coefficient
-      ..p.label..,  # p-value
-      sep = "~`,`~"
-    ))
-  )  + 
-  geom_smooth(method='lm', formula= y~x,size=1.5) + labs(color="") + scale_color_manual(values=host_colors)
-```
-
-
-#Group everything into a single plot 
-```{r}
-#Combine plots
-# covariate_plot=cowplot::ggdraw() +draw_plot(pcoa_plot,x=0,y=0.5,width=0.5,height=0.5) +draw_plot(dhw_plot,x=0.5,y=0.5,width=0.5,height=0.44)+draw_plot(cor_plot,x=0.5,y=0,width=0.5,height=0.5)+draw_plot(cor_plot_symbionts_pco3,x=0,y=0,width=0.5,height=0.25)+draw_plot(cor_plot_symbionts_pco4,x=0,y=0.25,width=0.5,height=0.25)+draw_plot(dhw_plot,x=0.5,y=0.12,width=0.5,height=0.66) +theme(plot.background = element_rect(fill="white",color="transparent"))+draw_plot_label(label=c("a","b","c","d"),x=c(0,0.47,0,0.47),y=c(0.8,0.8,0.5,0.5),size=35)
-
-#Save global plot
-ggsave(covariate_plot,filename=paste0(figpath,"GWAS_covariates.png"),width=25,height=12,dpi=500)
-
-covariate_effect_plot=cowplot::ggdraw()+draw_plot(cor_plot,x=0.5,y=0,width=0.5,height=1)+draw_plot(cor_plot_symbionts_pco3,x=0,y=0.5,width=0.5,height=0.5)+draw_plot(cor_plot_symbionts_pco4,x=0,y=0,width=0.5,height=0.5) +theme(plot.background = element_rect(fill="white",color="transparent"))+draw_plot_label(label=c("c","d"),x=c(0,0.47),y=c(1,1),size=35)
-
-ggsave(covariate_effect_plot,filename=paste0(figpath,"GWAS_covariates_effects.png"),width=25,height=12,dpi=500)
-```
-
-
-
-#Save covariates per genomic cluster 
-```{r}
-#After considering the different option, we will use Pco3 from the global PcoA which provides the better discrimination of symbion types within each cluster to use as a covariate in the GWAS 
-for(c in clusters){
-  for(r1 in c(0.2,0.4)){
-    #Save covariate details for each group to use in GWAS
-    g=if_else(c=="Central/North GBR","Group1",if_else(c=="NC","Group3","Group2"))
-    #Combine symbiont info with individual 
-    Covariate_group=indivs %>% subset(r==r1 & Group==g) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% merge(pcoa_scores3 %>% dplyr::select(PCo3,PCo4,wgsID_short),by="wgsID_short",all.x=T)
+  )+
+    labs(color="") + 
+    scale_color_manual(values=host_colors)
+  
+  SST_cor[[trait_metric]]=cor_plot
     
-    print(c)
-    print(r1)
-    print("Number of missing covariates")
-    print(sum(is.na(Covariate_group$PCo3)))
-      
-    #Add intercept and DHW collection
-    Covariate_group=Covariate_group %>% merge(metadata %>% dplyr::select(locationID,wgsID_short),by="wgsID_short") %>% merge(env %>% dplyr::select(Site.name,DHW_collection_5km),by.x="locationID",by.y="Site.name") %>% mutate(Intercept=1)
-      
-    #Output in txt format readily readable to convert to ped
-    Covariate_group=Covariate_group[,c("IID","Intercept","PCo3","PCo4","DHW_collection_5km")]
-    colnames(Covariate_group)=c("IID","Intercept","Symb_PCo3","Symb_PCo4","DHW_collection")
     
-    #Round values
-    Covariate_group[,3:4]=round(Covariate_group[,3:4],3)
-      
-    write.table(Covariate_group,paste0(path,"GWAS_covariates/Covariates_symb_DHWcol_",g,"_relat",r1,".txt"),quote=F,row.names=F)
+  }else if(trait_metric=="In_situ_mortality_binary"){
+    predictor="SST_peak"
+    pheno$Phenotype[pheno$Phenotype==1]=0
+    pheno$Phenotype[pheno$Phenotype==2]=1
+    
+    #Logistic regression
+    cor_plot=pheno  %>%
+    ggplot(aes_string(x=predictor,y="Phenotype",color="Pop"))+
+    geom_point( size = 5,alpha=1,position=position_jitter(width=0.05,height=0)) + 
+    geom_smooth(method = "glm", method.args = list(family = "binomial"), se = TRUE,size=1.5) +
+    theme_classic()+
+    labs(x=gsub("_"," ",predictor),y=label)+
+    theme(axis.text.x=element_text(size=30,color="black"),
+          axis.text.y=element_text(size=30,color="black"),
+          axis.title.x = element_text(size=30,color="black"),
+          axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+          legend.text=element_text(size=25,color="black"),
+          legend.position ="none",
+          legend.background = element_rect(fill = "transparent"),
+          panel.background = element_rect(colour = "transparent", size=1.5),
+          strip.text=element_text(size=30,color="black"),
+          strip.background = element_rect(fill="white",color="black"),
+          axis.ticks.length = unit(0.3, "cm"),
+          axis.ticks = element_line(size = 1),
+          legend.key.width =  unit(1,"cm"))+
+    labs(color="") + 
+    scale_color_manual(values=host_colors)
+  
+  SST_cor[[trait_metric]]=cor_plot
   }
 }
 
-```
+DHW_cor=list()
 
-
-#Save covariates into single dataframe for Group1,Group2,Group3 to perform a GWAS
-```{r}
-r1="0.2"
-global_indivs=read.table(paste0(path,"Genotype_data/Group123_Global_GWAS_relat",r1,".filelist.txt"),header=F,col.names=c("IID")) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID)))
-
-global_pop=read.table(paste0(path,"Genotype_data/Group123_Global_GWAS_relat",r1,"_popfile.txt"),header=F,col.names=c("IID","Group"),sep=" ")
-
-Covariate_global=global_indivs %>% merge(pcoa_scores3 %>% dplyr::select(PCo3,PCo4,wgsID_short),by="wgsID_short",all.x=T)
+for(trait_metric in c("In_situ_MIG_raw","In_situ_mortality_binary")){
+  pheno=read.table(paste0(path,"Phenotypic_data/",trait_metric,"_",group,".txt"),header=T) %>% subset(Phenotype!=-9)
   
-print(r1)
-print("Number of missing covariates")
-print(sum(is.na(Covariate_global$PCo3)))
-      
-#Add intercept and DHW collection
-Covariate_global=Covariate_global %>% merge(meta_colony %>% dplyr::select(locationID,wgsID_short),by="wgsID_short") %>% merge(env %>% dplyr::select(Site.name,DHW_collection_5km),by.x="locationID",by.y="Site.name") %>% mutate(Intercept=1)
-
-#Add group encoding 
-Covariate_global=Covariate_global %>% merge(global_pop,by="IID") %>% mutate(Group_X=if_else(Group!="Group3",0,1),Group_Y=if_else(Group!="Group1",1,0))
-
-#Output in txt format readily readable to convert to ped
-Covariate_global=Covariate_global[,c("IID","Intercept","PCo3","PCo4","DHW_collection_5km","Group_X","Group_Y")]
-colnames(Covariate_global)=c("IID","Intercept","Symb_PCo3","Symb_PCo4","DHW_collection","Group_X","Group_Y")
-    
-#Round values
-Covariate_global[,3:6]=round(Covariate_global[,3:6],3)
-      
-write.table(Covariate_global,paste0(path,"GWAS_covariates/Covariates_symb_DHWcol_","Group123","_relat",r1,".txt"),quote=F,row.names=F)
-```
-
-#Save covariates into single dataframe for Group1,Group2 to perform a GBR-wide GWAS 
-```{r}
-r1="0.2"
-global_indivs=read.table(paste0(path,"Genotype_data/Group12_Global_GWAS_relat",r1,".filelist.txt"),header=F,col.names=c("IID")) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID)))
-
-global_pop=read.table(paste0(path,"Genotype_data/Group12_Global_GWAS_relat",r1,"_popfile.txt"),header=F,col.names=c("IID","Group"),sep=" ")
-
-Covariate_global=global_indivs %>% merge(pcoa_scores3 %>% dplyr::select(PCo3,PCo4,wgsID_short),by="wgsID_short",all.x=T)
+  trait=sub("_raw","",sub("_binary","",trait_metric))
+  pheno=pheno %>% merge(observation_dates %>% subset(Trait==trait) %>% dplyr::select(materialSampleID,dateSampled,locationID),by.x="IID",by.y="materialSampleID") %>%
+    merge(heat_stress_data %>% dplyr::select(locationID,dateSampled,SST_peak_before_survey,DHW_peak_before_survey,SST_peak,DHW_peak),by=c("locationID","dateSampled")) %>% mutate(Pop=group)
   
-print(r1)
-print("Number of missing covariates")
-print(sum(is.na(Covariate_global$PCo3)))
-      
-#Add intercept and DHW collection
-Covariate_global=Covariate_global %>% merge(meta_colony %>% dplyr::select(locationID,wgsID_short),by="wgsID_short") %>% merge(env %>% dplyr::select(Site.name,DHW_collection_5km),by.x="locationID",by.y="Site.name") %>% mutate(Intercept=1)
-
-
-#Output in txt format readily readable to convert to ped
-Covariate_global=Covariate_global[,c("IID","Intercept","PCo3","PCo4","DHW_collection_5km")]
-colnames(Covariate_global)=c("IID","Intercept","Symb_PCo3","Symb_PCo4","DHW_collection")
+  label=sub("raw","",sub("binary","",trait_metric))
+  label=gsub("_"," ",label)
+  
+  if(trait_metric=="In_situ_MIG_raw"){
+    predictor="DHW_peak_before_survey"
     
-#Round values
-Covariate_global[,3:4]=round(Covariate_global[,3:4],3)
-      
-write.table(Covariate_global,paste0(path,"GWAS_covariates/Covariates_symb_DHWcol_","Group12","_relat",r1,".txt"),quote=F,row.names=F)
+    #Standard regression
+    cor_plot=pheno  %>%
+    ggplot(aes_string(x=predictor,y="Phenotype",color="Pop"))+
+    geom_point( size = 5,alpha=1) +
+    geom_smooth(method='lm', formula= y~x,size=1.5) + 
+    theme_classic()+
+    labs(x=gsub("_"," ",predictor),y=label)+
+    theme(axis.text.x=element_text(size=30,color="black"),
+          axis.text.y=element_text(size=30,color="black"),
+          axis.title.x = element_text(size=30,color="black"),
+          axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+          legend.text=element_text(size=25,color="black"),
+          legend.position ="none",
+          legend.background = element_rect(fill = "transparent"),
+          panel.background = element_rect(colour = "transparent", size=1.5),
+          strip.text=element_text(size=30,color="black"),
+          strip.background = element_rect(fill="white",color="black"),
+          axis.ticks.length = unit(0.3, "cm"),
+          axis.ticks = element_line(size = 1),
+          legend.key.width =  unit(1,"cm"))+
+    stat_cor(
+    show.legend = F,
+    method = "pearson",
+    label.x.npc = "left",
+    label.y.npc = "bottom",
+    color="black",
+    size = 8,
+    digits = 3,
+    aes(label = paste(
+      ..r.label..,  # correlation coefficient
+      ..p.label..,  # p-value
+      sep = "~`,`~"
+    ))
+  )+
+    labs(color="") + 
+    scale_color_manual(values=host_colors)
+  
+  DHW_cor[[trait_metric]]=cor_plot
+    
+    
+  }else if(trait_metric=="In_situ_mortality_binary"){
+    predictor="DHW_peak"
+    pheno$Phenotype[pheno$Phenotype==1]=0
+    pheno$Phenotype[pheno$Phenotype==2]=1
+    
+    #Logistic regression
+    cor_plot=pheno  %>%
+    ggplot(aes_string(x=predictor,y="Phenotype",color="Pop"))+
+    geom_point( size = 5,alpha=1,position=position_jitter(width=0.05,height=0)) + 
+    geom_smooth(method = "glm", method.args = list(family = "binomial"), se = TRUE,size=1.5) +
+    theme_classic()+
+    labs(x=gsub("_"," ",predictor),y=label)+
+    theme(axis.text.x=element_text(size=30,color="black"),
+          axis.text.y=element_text(size=30,color="black"),
+          axis.title.x = element_text(size=30,color="black"),
+          axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+          legend.text=element_text(size=25,color="black"),
+          legend.position ="none",
+          legend.background = element_rect(fill = "transparent"),
+          panel.background = element_rect(colour = "transparent", size=1.5),
+          strip.text=element_text(size=30,color="black"),
+          strip.background = element_rect(fill="white",color="black"),
+          axis.ticks.length = unit(0.3, "cm"),
+          axis.ticks = element_line(size = 1),
+          legend.key.width =  unit(1,"cm"))+
+    labs(color="") + 
+    scale_color_manual(values=host_colors)
+  
+  DHW_cor[[trait_metric]]=cor_plot
+  }
+}
 ```
 
-#Create a covariate file for the in-situ mortality data that includes the max SST during the marine heatwave
-#This is to account for the fact not all corals experienced the same heat stress across environments 
+#5.3 Make a single covariate correlation plot
 ```{r}
-thermal_summary=read.csv(paste0(path,"In_situ_bleaching_mortality_data/Coralwatch_2023_2024_bleaching_summary.csv"),header=T)
-thermal_summary=thermal_summary %>% merge(metadata %>% dplyr::select(locationID,Lat) %>% distinct(locationID,.keep_all = T),by.x="locality",by.y="locationID")%>% arrange(desc(Lat))
+total_plot=cowplot::ggdraw() +
+  draw_plot(symbiont_cor[["In_situ_MIG_raw"]],x=0,y=0.5,width=0.4,height=0.5) +
+  draw_plot(symbiont_cor[["In_situ_mortality_binary"]],x=0,y=0,width=0.4,height=0.5) +
+  draw_plot(SST_cor[["In_situ_MIG_raw"]],x=0.42,y=0.5,width=0.25,height=0.5) +
+  draw_plot(SST_cor[["In_situ_mortality_binary"]],x=0.42,y=0,width=0.25,height=0.5)+
+  draw_plot(DHW_cor[["In_situ_MIG_raw"]],x=0.71,y=0.5,width=0.25,height=0.5) +
+  draw_plot(DHW_cor[["In_situ_mortality_binary"]],x=0.71,y=0,width=0.25,height=0.5)+
+  draw_plot_label(label=c("A","B"),x=c(0,0),y=c(1,0.5),size=40)+ 
+  theme(legend.key.width =unit(5,"cm"),plot.background = element_rect(fill="white",color="transparent"))
+  
+ggsave(total_plot,filename=paste0(figpath,"In_situ_phenotypes_GWAS_covariates_correlations.png"),width=40,height=24,dpi=320)
+```
 
-Covariate_group=indivs %>% subset(r==r1 & Group=="Group1") %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% merge(pcoa_scores3 %>% dplyr::select(PCo3,PCo4,wgsID_short),by="wgsID_short",all.x=T) %>% merge(metadata %>% dplyr::select(locationID,wgsID_short),by="wgsID_short") %>% merge(thermal_summary %>% distinct(locality,.keep_all = T) %>% dplyr::select(locality,SST_peak),by.x="locationID",by.y="locality")  %>% mutate(Intercept=1)
 
-Covariate_group=Covariate_group[,c("IID","Intercept","PCo3","PCo4","SST_peak")]
-colnames(Covariate_group)=c("IID","Intercept","Symb_PCo3","Symb_PCo4","SST_peak")
+#5.4 Same plots adjusting for site effects 
+```{r}
+group="Group1"
+
+symbiont_cor=list()
+
+for(trait_metric in c("In_situ_MIG_raw","In_situ_mortality_binary")){
+  pheno=read.table(paste0(path,"Phenotypic_data/",trait_metric,"_",group,".txt"),header=T)
+  
+  #Re-encode mortality as 0/1 (1/2 for GEMMA)
+  if(trait_metric=="In_situ_mortality_binary"){
+    pheno$Phenotype[pheno$Phenotype==1]=0
+    pheno$Phenotype[pheno$Phenotype==2]=1
+  }
+  
+  label=sub("raw","",sub("binary","",trait_metric))
+  label=gsub("_"," ",label)
+
+  symbiont_colors=c("#424a53","#7b9ed9","#2f7351","#a1f6b9")
+  names(symbiont_colors)=c("C3k","C3k/C3bo","C50b","C50c")
+  
+  #Subset the kmer distance matrix to retain only samples in that population
+  pheno$wgsID_short=sub("_","-",sub(".*Aspat_","",sub(".*2023_","",pheno$IID)))
+  
+  kmer_mat_group=kmer_mat[rownames(kmer_mat) %in% pheno$wgsID_short,colnames(kmer_mat) %in% pheno$wgsID_short]
     
-#Round values
-Covariate_group[,3:4]=round(Covariate_group[,3:4],3)
-      
-write.table(Covariate_group,paste0(path,"GWAS_covariates/Covariates_symb_DHWcol_Mortality_","Group1","_relat",r1,".txt"),quote=F,row.names=F)
+  #Plot the results of each PcoA
+  pcoa <- cmdscale(as.dist(kmer_mat_group), eig = TRUE, k = 10,add=TRUE)
+  
+  pcoa_scores <- data.frame(pcoa$points)
+  colnames(pcoa_scores)=paste0("PCo",seq(1,10))
+  pcoa_scores$wgsID_short=rownames(pcoa_scores)
+  
+  pheno=pheno %>% merge(pcoa_scores %>% dplyr::select(wgsID_short,PCo2,PCo3),by="wgsID_short") %>% subset(Phenotype!=-9) %>% mutate(Pop=group)
+  
+  pheno$locationID=sub("-.*","",pheno$wgsID_short)
+  
+  
+  
+  if(trait_metric=="In_situ_MIG_raw"){
+    pheno_lm=lm(Phenotype~locationID,data=pheno)
+    pheno$residuals=resid(pheno_lm)
+    pheno$Phenotype_site_centered=mean(pheno$Phenotype,na.rm=T)+pheno$residuals
+    
+    cor_plot=pheno %>% pivot_longer(PCo2:PCo3,names_to="Axis",values_to="Value") %>%
+      ggplot(aes(x=Value,y=Phenotype_site_centered,color=Pop))+
+      geom_point( size = 5,alpha=1) +
+      geom_smooth(method='lm', formula= y~x,size=1.5) + 
+      theme_classic()+
+      facet_wrap(~Axis,scales="free_x")+
+      labs(x="Symbiont principal coordinates",y=paste0(label," site-centered"))+
+      theme(axis.text.x=element_text(size=30,color="black"),
+            axis.text.y=element_text(size=30,color="black"),
+            axis.title.x = element_text(size=30,color="black"),
+            axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+            legend.text=element_text(size=25,color="black"),
+            legend.position ="none",
+            legend.background = element_rect(fill = "transparent"),
+            panel.background = element_rect(colour = "transparent", size=1.5),
+            strip.text=element_text(size=30,color="black"),
+            strip.background = element_rect(fill="white",color="black"),
+            axis.ticks.length = unit(0.3, "cm"),
+            axis.ticks = element_line(size = 1),
+            legend.key.width =  unit(1,"cm"))+
+      stat_cor(
+      show.legend = F,
+      method = "pearson",
+      label.x.npc = "left",
+      label.y.npc = "bottom",
+      color="black",
+      size = 8,
+      digits = 3,
+      aes(label = paste(
+        ..r.label..,  # correlation coefficient
+        ..p.label..,  # p-value
+        sep = "~`,`~"
+      ))
+    )+
+      labs(color="") + 
+      scale_color_manual(values=host_colors)
+  }else if(trait_metric=="In_situ_mortality_binary"){
+    pheno_glm=glm(Phenotype~locationID,data=pheno,family=binomial)
+    pheno$residuals=resid(pheno_glm,type="response")
+    pheno$Phenotype_site_centered=pheno$residuals
+    
+    cor_plot=pheno %>% pivot_longer(PCo2:PCo3,names_to="Axis",values_to="Value") %>%
+      ggplot(aes(x=Value,y=Phenotype_site_centered,color=Pop))+
+      geom_point( size = 5,alpha=1) +
+      geom_smooth(method='lm', formula= y~x,size=1.5) + 
+      theme_classic()+
+      facet_wrap(~Axis,scales="free_x")+
+      labs(x="Symbiont principal coordinates",y=paste0(label," site-centered"))+
+      theme(axis.text.x=element_text(size=30,color="black"),
+            axis.text.y=element_text(size=30,color="black"),
+            axis.title.x = element_text(size=30,color="black"),
+            axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+            legend.text=element_text(size=25,color="black"),
+            legend.position ="none",
+            legend.background = element_rect(fill = "transparent"),
+            panel.background = element_rect(colour = "transparent", size=1.5),
+            strip.text=element_text(size=30,color="black"),
+            strip.background = element_rect(fill="white",color="black"),
+            axis.ticks.length = unit(0.3, "cm"),
+            axis.ticks = element_line(size = 1),
+            legend.key.width =  unit(1,"cm"))+
+      stat_cor(
+      show.legend = F,
+      method = "pearson",
+      label.x.npc = "left",
+      label.y.npc = "bottom",
+      color="black",
+      size = 8,
+      digits = 3,
+      aes(label = paste(
+        ..r.label..,  # correlation coefficient
+        ..p.label..,  # p-value
+        sep = "~`,`~"
+      ))
+    )
+      labs(color="") + 
+      scale_color_manual(values=host_colors)
+    
+  }
+  
+  symbiont_cor[[trait_metric]]=cor_plot
+  
+  
+}
+```
+
+#5.4.2 In-situ bleaching and heat stress intensity
+```{r}
+group="Group1"
+
+heat_stress_data=read.csv(paste0(path,"Env_data/Coralwatch_2023_2024_bleaching_summary.csv"))
+heat_stress_data$dateSampled=as.Date(heat_stress_data$dateSampled,format="%d/%m/%Y")
+
+observation_dates=read.csv(paste0(path,"Phenotypic_data/Aspat_mortality_bleaching_observation_dates.csv"))
+observation_dates$dateSampled=as.Date(observation_dates$dateSampled,format="%d/%m/%Y")
+
+SST_cor=list()
+
+for(trait_metric in c("In_situ_MIG_raw","In_situ_mortality_binary")){
+  pheno=read.table(paste0(path,"Phenotypic_data/",trait_metric,"_",group,".txt"),header=T) %>% subset(Phenotype!=-9)
+  
+  trait=sub("_raw","",sub("_binary","",trait_metric))
+  pheno=pheno %>% merge(observation_dates %>% subset(Trait==trait) %>% dplyr::select(materialSampleID,dateSampled,locationID),by.x="IID",by.y="materialSampleID") %>%
+    merge(heat_stress_data %>% dplyr::select(locationID,dateSampled,SST_peak_before_survey,DHW_peak_before_survey,SST_peak,DHW_peak),by=c("locationID","dateSampled")) %>% mutate(Pop=group)
+  
+  label=sub("raw","",sub("binary","",trait_metric))
+  label=gsub("_"," ",label)
+  
+  if(trait_metric=="In_situ_MIG_raw"){
+    predictor="SST_peak_before_survey"
+    
+    pheno_lm=lm(Phenotype~locationID,data=pheno)
+    pheno$residuals=resid(pheno_lm)
+    pheno$Phenotype_site_centered=mean(pheno$Phenotype,na.rm=T)+pheno$residuals
+    
+    #Standard regression
+    cor_plot=pheno  %>%
+    ggplot(aes_string(x=predictor,y="Phenotype_site_centered",color="Pop"))+
+    geom_point( size = 5,alpha=1) +
+    geom_smooth(method='lm', formula= y~x,size=1.5) + 
+    theme_classic()+
+    labs(x=gsub("_"," ",predictor),y=paste0(label," site-centered"))+
+    theme(axis.text.x=element_text(size=30,color="black"),
+          axis.text.y=element_text(size=30,color="black"),
+          axis.title.x = element_text(size=30,color="black"),
+          axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+          legend.text=element_text(size=25,color="black"),
+          legend.position ="none",
+          legend.background = element_rect(fill = "transparent"),
+          panel.background = element_rect(colour = "transparent", size=1.5),
+          strip.text=element_text(size=30,color="black"),
+          strip.background = element_rect(fill="white",color="black"),
+          axis.ticks.length = unit(0.3, "cm"),
+          axis.ticks = element_line(size = 1),
+          legend.key.width =  unit(1,"cm"))+
+    stat_cor(
+    show.legend = F,
+    method = "pearson",
+    label.x.npc = "left",
+    label.y.npc = "bottom",
+    color="black",
+    size = 8,
+    digits = 3,
+    aes(label = paste(
+      ..r.label..,  # correlation coefficient
+      ..p.label..,  # p-value
+      sep = "~`,`~"
+    ))
+  )+
+    labs(color="") + 
+    scale_color_manual(values=host_colors)
+  
+  SST_cor[[trait_metric]]=cor_plot
+    
+    
+  }else if(trait_metric=="In_situ_mortality_binary"){
+    predictor="SST_peak"
+    pheno$Phenotype[pheno$Phenotype==1]=0
+    pheno$Phenotype[pheno$Phenotype==2]=1
+    
+    pheno_glm=glm(Phenotype~locationID,data=pheno,family=binomial)
+    pheno$residuals=resid(pheno_glm,type="response")
+    pheno$Phenotype_site_centered=pheno$residuals
+    
+    #Logistic regression
+    cor_plot=pheno  %>%
+    ggplot(aes_string(x=predictor,y="Phenotype_site_centered",color="Pop"))+
+    geom_point( size = 5,alpha=1,position=position_jitter(width=0.02,height=0)) +
+    geom_smooth(method='lm', formula= y~x,size=1.5) + 
+    theme_classic()+
+    labs(x=gsub("_"," ",predictor),y=paste0(label," site-centered"))+
+    theme(axis.text.x=element_text(size=30,color="black"),
+          axis.text.y=element_text(size=30,color="black"),
+          axis.title.x = element_text(size=30,color="black"),
+          axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+          legend.text=element_text(size=25,color="black"),
+          legend.position ="none",
+          legend.background = element_rect(fill = "transparent"),
+          panel.background = element_rect(colour = "transparent", size=1.5),
+          strip.text=element_text(size=30,color="black"),
+          strip.background = element_rect(fill="white",color="black"),
+          axis.ticks.length = unit(0.3, "cm"),
+          axis.ticks = element_line(size = 1),
+          legend.key.width =  unit(1,"cm"))+
+    labs(color="") +
+    stat_cor(
+    show.legend = F,
+    method = "pearson",
+    label.x.npc = "left",
+    label.y.npc = "bottom",
+    color="black",
+    size = 8,
+    digits = 3,
+    aes(label = paste(
+      ..r.label..,  # correlation coefficient
+      ..p.label..,  # p-value
+      sep = "~`,`~"
+    ))
+  )+ 
+    scale_color_manual(values=host_colors)
+  
+  SST_cor[[trait_metric]]=cor_plot
+  }
+}
+
+DHW_cor=list()
+
+for(trait_metric in c("In_situ_MIG_raw","In_situ_mortality_binary")){
+  pheno=read.table(paste0(path,"Phenotypic_data/",trait_metric,"_",group,".txt"),header=T) %>% subset(Phenotype!=-9)
+  
+  trait=sub("_raw","",sub("_binary","",trait_metric))
+  pheno=pheno %>% merge(observation_dates %>% subset(Trait==trait) %>% dplyr::select(materialSampleID,dateSampled,locationID),by.x="IID",by.y="materialSampleID") %>%
+    merge(heat_stress_data %>% dplyr::select(locationID,dateSampled,SST_peak_before_survey,DHW_peak_before_survey,SST_peak,DHW_peak),by=c("locationID","dateSampled")) %>% mutate(Pop=group)
+  
+  label=sub("raw","",sub("binary","",trait_metric))
+  label=gsub("_"," ",label)
+  
+  if(trait_metric=="In_situ_MIG_raw"){
+    predictor="DHW_peak_before_survey"
+    
+    pheno_lm=lm(Phenotype~locationID,data=pheno)
+    pheno$residuals=resid(pheno_lm)
+    pheno$Phenotype_site_centered=mean(pheno$Phenotype,na.rm=T)+pheno$residuals
+    
+    #Standard regression
+    cor_plot=pheno  %>%
+    ggplot(aes_string(x=predictor,y="Phenotype",color="Pop"))+
+    geom_point( size = 5,alpha=1) +
+    geom_smooth(method='lm', formula= y~x,size=1.5) + 
+    theme_classic()+
+    labs(x=gsub("_"," ",predictor),y=label)+
+    theme(axis.text.x=element_text(size=30,color="black"),
+          axis.text.y=element_text(size=30,color="black"),
+          axis.title.x = element_text(size=30,color="black"),
+          axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+          legend.text=element_text(size=25,color="black"),
+          legend.position ="none",
+          legend.background = element_rect(fill = "transparent"),
+          panel.background = element_rect(colour = "transparent", size=1.5),
+          strip.text=element_text(size=30,color="black"),
+          strip.background = element_rect(fill="white",color="black"),
+          axis.ticks.length = unit(0.3, "cm"),
+          axis.ticks = element_line(size = 1),
+          legend.key.width =  unit(1,"cm"))+
+    stat_cor(
+    show.legend = F,
+    method = "pearson",
+    label.x.npc = "left",
+    label.y.npc = "bottom",
+    color="black",
+    size = 8,
+    digits = 3,
+    aes(label = paste(
+      ..r.label..,  # correlation coefficient
+      ..p.label..,  # p-value
+      sep = "~`,`~"
+    ))
+  )+
+    labs(color="") + 
+    scale_color_manual(values=host_colors)
+  
+  DHW_cor[[trait_metric]]=cor_plot
+    
+    
+  }else if(trait_metric=="In_situ_mortality_binary"){
+    predictor="DHW_peak"
+    pheno$Phenotype[pheno$Phenotype==1]=0
+    pheno$Phenotype[pheno$Phenotype==2]=1
+    
+    pheno_glm=glm(Phenotype~locationID,data=pheno,family=binomial)
+    pheno$residuals=resid(pheno_glm,type="response")
+    pheno$Phenotype_site_centered=pheno$residuals
+    
+    #Logistic regression
+    cor_plot=pheno  %>%
+    ggplot(aes_string(x=predictor,y="Phenotype_site_centered",color="Pop"))+
+    geom_point( size = 5,alpha=1,position=position_jitter(width=0.02,height=0)) +
+    geom_smooth(method='lm', formula= y~x,size=1.5) + 
+    theme_classic()+
+    labs(x=gsub("_"," ",predictor),y=label)+
+    theme(axis.text.x=element_text(size=30,color="black"),
+          axis.text.y=element_text(size=30,color="black"),
+          axis.title.x = element_text(size=30,color="black"),
+          axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+          legend.text=element_text(size=25,color="black"),
+          legend.position ="none",
+          legend.background = element_rect(fill = "transparent"),
+          panel.background = element_rect(colour = "transparent", size=1.5),
+          strip.text=element_text(size=30,color="black"),
+          strip.background = element_rect(fill="white",color="black"),
+          axis.ticks.length = unit(0.3, "cm"),
+          axis.ticks = element_line(size = 1),
+          legend.key.width =  unit(1,"cm"))+
+    labs(color="") + 
+    scale_color_manual(values=host_colors)
+  
+  DHW_cor[[trait_metric]]=cor_plot
+  }
+}
+```
+
+#5.3 Make a single covariate correlation plot
+```{r}
+total_plot=cowplot::ggdraw() +
+  draw_plot(symbiont_cor[["In_situ_MIG_raw"]],x=0,y=0.5,width=0.4,height=0.5) +
+  draw_plot(symbiont_cor[["In_situ_mortality_binary"]],x=0,y=0,width=0.4,height=0.5) +
+  draw_plot(SST_cor[["In_situ_MIG_raw"]],x=0.42,y=0.5,width=0.25,height=0.5) +
+  draw_plot(SST_cor[["In_situ_mortality_binary"]],x=0.42,y=0,width=0.25,height=0.5)+
+  draw_plot(DHW_cor[["In_situ_MIG_raw"]],x=0.71,y=0.5,width=0.25,height=0.5) +
+  draw_plot(DHW_cor[["In_situ_mortality_binary"]],x=0.71,y=0,width=0.25,height=0.5)+
+  draw_plot_label(label=c("A","B"),x=c(0,0),y=c(1,0.5),size=40)+ 
+  theme(legend.key.width =unit(5,"cm"),plot.background = element_rect(fill="white",color="transparent"))
+  
+ggsave(total_plot,filename=paste0(figpath,"In_situ_phenotypes_site_centered_GWAS_covariates_correlations.png"),width=40,height=24,dpi=320)
+```
+
+#6. Generate symbiont covariance matrix in GRM format to use in GCTA
+```{r}
+trait="Chlorophyll"
+metric="6C_sitecentered_raw"
+metric="ED25_sitecentered_raw"
+Group="Group1"
+filt="GQ20_10mis_DP10_maf0.05_hwe_allrelated"
+
+grm_path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Geno_pheno_data/"
+
+#Read the ID of individuals that need to be in the GRM matrix
+grm_id=read.table(paste0(grm_path,"aspat_clean_all_chr_SNP_",filt,"_",Group,"_",trait,"_",metric,".greml.grm.id"),col.names=c("FID","IID")) %>% mutate(shortID=sub("_","-",sub(".*Aspat_","",IID)))
+
+#Subset the k-mer distance matrix 
+kmer_mat_sub=kmer_mat[grm_id$shortID,grm_id$shortID]
+colnames(kmer_mat_sub)=grm_id$IID
+rownames(kmer_mat_sub)=grm_id$IID
+
+#Comute the covariance matrix
+pcoa=cmdscale(as.dist(kmer_mat_sub), eig = TRUE,add=TRUE)
+K=pcoa$points %*% t(pcoa$points)
+
+K=K/mean(diag(K))
+
+# Lower triangle including diagonal
+vals <- K[lower.tri(K, diag = TRUE)]
+
+# GRM values
+con <- file(paste0(grm_path,"aspat_clean_all_chr_SNP_",filt,"_",Group,"_",trait,"_",metric,".symbiont.greml.grm.bin"), "wb")
+writeBin(as.numeric(vals), con, size = 4)
+close(con)
+
+# N values (any positive constant)
+con <- file(paste0(grm_path,"aspat_clean_all_chr_SNP_",filt,"_",Group,"_",trait,"_",metric,".symbiont.greml.grm.N.bin"), "wb")
+writeBin(rep(1, length(vals)), con, size = 4)
+close(con)
+
+# IDs
+write.table(
+    grm_id[, c("FID", "IID")],
+    paste0(grm_path,"aspat_clean_all_chr_SNP_",filt,"_",Group,"_",trait,"_",metric,".symbiont.greml.grm.id"),
+    quote = FALSE,
+    row.names = FALSE,
+    col.names = FALSE
+)
 ```
 
