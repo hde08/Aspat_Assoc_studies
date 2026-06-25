@@ -1,0 +1,246 @@
+---
+title: "Acute_stress_phenotype_BLUE"
+author: "Hugo DENIS"
+date: "2026-04-24"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+#Load package
+```{r}
+library(dplyr)
+library(stringr)
+library(tidyr)
+library(drc)
+library(openxlsx)
+library(ggplot2)
+library(patchwork)
+library(lme4)
+library(ggpubr)
+```
+
+
+#This script is used to compute Best Linear Unbiased Estimators of acute stress phenotype measurements (+6C treatment)
+
+#ADD NOTES DETAIL 
+
+#Load the metadata and raw measurements data
+```{r}
+path="/home/hdenis/Github/Aspat_Assoc_studies/data/"
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/phenotypic_data_filtration_standardization/"
+
+#Import colonies metadata
+meta_colony=read.xlsx(paste0(path,"RECOVER_ECT1_Aspat_GEOME.xlsx"),sheet = "Samples")
+
+#Correspondance between phenotype IDs and metadata materialsampleID
+meta_id=read.table(paste0(path,"Colony_metadata_Aspat_GBR_NC.txt"),header=T)
+
+#Env data (for plotting purposes)
+env_data=read.csv(paste0(path,"Env_data/RECOVER_ECT1_Aspat_env_metrics.csv"))
+
+#Import raw phenotypic data 
+#Hicks and St Crispin sites are excluded from the dataset at acute stress temperatures failed to reach target at these sites
+#Similarly CB sites phenotypic data is not usable due to low chl retention in all fragments including controls therefore these sistes are excluded 
+remove_sites=c("St Crispin","Hicks")
+FvFm_raw_GBR=read.csv(paste0(path,"Phenotypic_data/","ECT1_Aspat_FvFm.csv"),header=T,sep=";") %>% subset(!Site.name %in% remove_sites)
+  
+NDVI_raw_GBR=read.csv(paste0(path,"Phenotypic_data/","ECT1_Aspat_NDVI.csv"),header=T,sep=";")%>% subset(!Site.name %in% remove_sites)
+  
+RedInt_raw_NC=read.csv(paste0(path,"Phenotypic_data/","RECOVER_Aspat_RedInt.csv")) %>% subset(!Site.name %in% paste0("CB",as.character(seq(1,6))))
+
+#Append target MMM to the raw data
+NDVI_raw_GBR=NDVI_raw_GBR %>% merge(meta_id,by="eventID") %>% merge(meta_colony %>% mutate(wgsID_short=sub(".*Aspat_","",sub("_L.*","",materialSampleID))) %>% dplyr::select(wgsID_short,locationID,materialSampleID)) %>% merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID")
+
+RedInt_raw_NC=RedInt_raw_NC %>% merge(meta_id,by="eventID") %>% merge(meta_colony %>% mutate(wgsID_short=sub(".*2023_","",sub("_L.*","",materialSampleID))) %>% dplyr::select(wgsID_short,locationID,materialSampleID)) %>% merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID")
+
+#Compute temperature ranges used for each trait
+temp_ranges=rbind(NDVI_raw_GBR %>% group_by(locationID) %>% dplyr::summarize(minTemp=min(meanTemp_hold.adj),maxTemp=max(meanTemp_hold.adj)) %>% mutate(Trait="FvFm"),
+                  NDVI_raw_GBR %>% group_by(locationID) %>% dplyr::summarize(minTemp=min(meanTemp_hold.adj),maxTemp=max(meanTemp_hold.adj)) %>% mutate(Trait="NDVI"),
+                  RedInt_raw_NC %>% group_by(Site.name) %>% dplyr::summarize(minTemp=min(meanTempHold.adj),maxTemp=max(meanTempHold.adj)) %>% mutate(locationID=Site.name,Trait="RedInt") %>% dplyr::select(locationID,minTemp,maxTemp,Trait))
+```
+
+#List of individuals retained after filtration of genomic data 
+```{r}
+genomic_path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
+
+files=intersect(list.files(genomic_path,"aspat_clean_filtered_2_relat0.2_",full.names=T),
+                 list.files(genomic_path,".filelist.txt",full.names=T))
+files=files[!grepl("plinkformat",files)]
+
+indivs=files %>% lapply(function(x)read.table(x,col.names=c("IID")) %>% mutate(r=sub(".*relat","",sub("_Group.*","",basename(x))),Group=sub(".*relat0.2_","",sub(".filelist.*","",basename(x))))) %>% bind_rows()
+```
+
+#2 Compute BLUE of Single measurement traits : Chl under high heat (+6°C) 
+
+#2.1 Format the data 
+```{r}
+set.seed(42)
+
+#2.1 Prepare the data
+NDVI_6C_GBR <- NDVI_raw_GBR %>%
+  filter(Treatment == "+6C") %>%
+  group_by(locationID) %>%
+  mutate(temp_within_site = meanTemp_hold.adj -
+           mean(meanTemp_hold.adj, na.rm = TRUE)) %>%
+  ungroup()
+
+RedInt_6C_NC <- RedInt_raw_NC %>%
+  filter(Treatment == "6") %>%
+  group_by(locationID) %>%
+  mutate(temp_within_site = meanTempHold.adj -
+           mean(meanTempHold.adj, na.rm = TRUE)) %>%
+  ungroup()
+
+```
+
+#2.2 Recompute repeatability 
+```{r}
+fit_rep      <- lmer(MeanNDVI ~ locationID + temp_within_site + (1|eventID),
+                     data = NDVI_6C_GBR )
+vc           <- as.data.frame(VarCorr(fit_rep))
+sigma2_col   <- vc$vcov[vc$grp == "eventID"]
+sigma2_resid <- vc$vcov[vc$grp == "Residual"]
+sigma2_P     <- sigma2_col + sigma2_resid
+t_rep        <- sigma2_col / sigma2_P
+
+cat(sprintf("Repeatability t = %.3f  sigma2_P = %.5f\n", t_rep, sigma2_P))
+```
+
+#Beta testing 
+```{r}
+
+maf=0.3
+colonies <- unique(NDVI_6C_GBR$eventID)
+n_col    <- length(colonies)
+snp_df   <- data.frame(eventID = colonies, SNP = rbinom(n_col,2,maf))
+NDVI_6C_GBR <- left_join(NDVI_6C_GBR, snp_df, by = "eventID")
+
+# ── 3. Method 1: repeated measures ───────────────────────────────────────────
+# this is the 'full model' - the answer we'd get with x3 records per colony
+# 
+fit1 <- lmer(MeanNDVI ~ locationID + temp_within_site + SNP + (1|eventID),
+             data = NDVI_6C_GBR)
+b1   <- fixef(fit1)["SNP"]
+se1  <- sqrt(vcov(fit1)["SNP", "SNP"])
+
+cat(sprintf("\nMethod 1 (repeated measures):   beta = %.5f  SE = %.5f\n",
+            b1, se1))
+
+# now 2-stage analysis
+# ── Stage 1 ───────────────────────────────────────────────────────────────────
+
+fit_stage1 <- lm(MeanNDVI ~ locationID + temp_within_site + eventID,
+             data = NDVI_6C_GBR)
+coefs <- coef(fit_stage1)
+mu    <- coefs["(Intercept)"]
+
+# Site effects
+site_coefs <- coefs[grepl("^locationID", names(coefs)) &
+                      !grepl("temp_within_site", names(coefs))]
+site_df <- data.frame(
+  locationID = gsub("^locationID", "", names(site_coefs)),
+  site_effect = unname(site_coefs)
+) |>
+  bind_rows(data.frame(
+    locationID = setdiff(unique(NDVI_6C_GBR$locationID),
+                          gsub("^locationID", "", names(site_coefs))),
+    site_effect = 0))
+
+# Colony effects (NA = reference colony within site, set to 0)
+col_coefs <- coefs[grepl("^eventID", names(coefs))]
+col_df_fx <- data.frame(
+  eventID        = gsub("^eventID", "", names(col_coefs)),
+  colony_effect = ifelse(is.na(unname(col_coefs)), 0, unname(col_coefs))
+) |>
+  bind_rows(data.frame(
+    eventID        = setdiff(unique(NDVI_6C_GBR$eventID),
+                            gsub("^eventID", "", names(col_coefs))),
+    colony_effect = 0))
+
+# ── BLUE = mu + site + colony ─────────────────────────────────────────────────
+# note, BLUE can either be mu + site + colony OR mu + colony doesn't matter
+# however, site is always in 2nd stage, as colony effects nested within site
+# otherwise residual variance is messed up & model not equivalent to above
+#
+n_per_col <- NDVI_6C_GBR |>
+  group_by(eventID) |>
+  summarise(n = n(), .groups = "drop")
+
+blue_df <- col_df_fx |>
+  left_join(NDVI_6C_GBR |> distinct(eventID, locationID), by = "eventID") |>
+  left_join(site_df, by = "locationID") |>
+  mutate(BLUE = mu + site_effect + colony_effect) |>
+  left_join(n_per_col, by = "eventID") |>
+  mutate(n_eff  = n / (1 + (n - 1) * t_rep),
+         weight = n_eff) |>
+  left_join(snp_df, by = "eventID")
+
+# ── Stage 2 ───────────────────────────────────────────────────────────────────
+# fit the weighted model on the BLUE
+#
+fit2 <- lm(BLUE ~ locationID + SNP, weights = weight, data = blue_df)
+b2   <- coef(fit2)["SNP"]
+se2  <- sqrt(vcov(fit2)["SNP", "SNP"])
+
+cat(sprintf("Method 2: beta = %.5f  SE = %.5f\n", b2, se2))
+cat(sprintf("sigma2_e = %.5f  (sigma2_P = %.5f  ratio = %.3f)\n",
+            summary(fit2)$sigma^2, sigma2_P,
+            summary(fit2)$sigma^2 / sigma2_P))
+cat(sprintf("Beta ratio = %.4f\n", b2 / b1))
+cat(sprintf("SE ratio   = %.4f\n", se2 / se1))
+
+# we can see the same error/phenotypic variance as full model above
+# also same estimates for SNP effect and s.e. as above full model
+```
+
+#Compare BLUEs with previous average corrected by differences in experimental temperatures
+```{r}
+g="Group1"
+m="6C"
+meanNDVI_6C=read.table(paste0(path,"Phenotypic_data/","Chlorophyll_",m,"_raw_",g,".txt"),header=T) %>% mutate(eventID=paste0("Aspat_",sub(".*_","",IID))) %>%
+  rbind(read.table(paste0(path,"Phenotypic_data/","Chlorophyll_",m,"_raw_","Group2",".txt"),header=T) %>% mutate(eventID=paste0("Aspat_",sub(".*_","",IID))))
+
+
+
+BLUE_mean_df=meanNDVI_6C %>% merge(blue_df %>% dplyr::select(eventID,BLUE),by="eventID")
+
+title_text_size=25
+axis_text_size=20
+BLUE_mean_cor=BLUE_mean_df%>%
+  ggplot(aes(x=Phenotype,y=BLUE))+
+  geom_point( size = 5,alpha=1) +
+  geom_smooth(method='lm', formula= y~x,size=1.5) + 
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black"),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "none")+
+  labs(x="Temp-adjusted mean NDVI",y="NDVI BLUE")+
+  stat_cor(
+    method = "pearson",
+    label.x.npc = "center",
+    label.y.npc = "bottom",
+    size = 10,
+    digits = 3,
+    color="black",
+    aes(label = paste(
+      ..r.label..,  # correlation coefficient
+      ..p.label..,  # p-value
+      sep = "~`,`~"
+    ))
+  )
+
+ggsave(BLUE_mean_cor,filename=paste0(figpath,"BLUE_meanNDVI_correlation_GBR.png"),width=20,height=18,dpi=320)
+```
+

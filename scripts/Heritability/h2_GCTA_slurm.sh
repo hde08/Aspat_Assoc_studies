@@ -14,7 +14,7 @@
 #SBATCH -t 3-00:00:00
 
 #MEMORY
-#SBATCH --mem=20G # RAM per job given in megabytes (M), gigabytes (G), or terabytes (T)
+#SBATCH --mem=2G # RAM per job given in megabytes (M), gigabytes (G), or terabytes (T)
 
 
 #Output and error directory
@@ -25,7 +25,7 @@
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
 #SBATCH --cpus-per-task=4		# number of cores per job
 
-#SBATCH --array=1-3%3     	# job array
+#SBATCH --array=1     	# job array
 
 ### Ressources
 
@@ -93,6 +93,10 @@ BIM="aspat_SNP_GQ${GQ}_${MISS}mis_relat0.2_Group${G}_imputed_maf0.05_gf95_${TRAI
 
 BIM="aspat_clean_all_chr_SNP_GQ20_10mis_DP10_maf0.05_hwe_allrelated_Group${G}_${TRAIT}_${METRIC}"
 
+BIM="aspat_clean_all_chr_SNP_GQ20_20mis_DP5_maf0.05_hwe_allrelated_Group${G}_${TRAIT}_${METRIC}"
+
+BIM="aspat_clean_all_chr_SNP_GQ20_20mis_DP5_maf0.05_hwe_allrelated_Group12_${TRAIT}_${METRIC}"
+
 #1. Convert bim file to GCTA-compatible format  
 sed 's/\[Aspat\]//g' "${INDIR}${BIM}.bim" > "${INDIR}${BIM}.greml.bim"
 
@@ -124,23 +128,26 @@ gcta64 --grm "${INDIR}${BIM}.greml" \
 
 
 #Fit several covariance matrix to estimate symbiont contribution to the overall phenotype
-printf "%s\n%s\n" \
-"${INDIR}${BIM}.greml" \
-"${INDIR}${BIM}.symbiont.greml" \
-> "${INDIR}${BIM}.mgrm.txt"
+#printf "%s\n%s\n" \
+#"${INDIR}${BIM}.greml" \
+#"${INDIR}${BIM}.symbiont.greml" \
+#> "${INDIR}${BIM}.mgrm.txt"
+#
+##Only symbiont
+#gcta64 --grm "${INDIR}${BIM}.symbiont.greml" \
+#       --pheno "${INDIR}${BIM}.phen" \
+#       --reml \
+#       --out "${OUTDIR}${BIM}_symbiont_h2"
+#       
+##Host and symbiont at the same time 
+#gcta64 \
+#  --mgrm "${INDIR}${BIM}.mgrm.txt" \
+#  --pheno "${INDIR}${BIM}.phen" \
+#  --reml \
+#  --out "${OUTDIR}${BIM}_host_symbiont_partition"
 
-#Only symbiont
-gcta64 --grm "${INDIR}${BIM}.symbiont.greml" \
-       --pheno "${INDIR}${BIM}.phen" \
-       --reml \
-       --out "${OUTDIR}${BIM}_symbiont_h2"
-       
-#Host and symbiont at the same time 
-gcta64 \
-  --mgrm "${INDIR}${BIM}.mgrm.txt" \
-  --pheno "${INDIR}${BIM}.phen" \
-  --reml \
-  --out "${OUTDIR}${BIM}_host_symbiont_partition"
+
+#Estimate heritability jointly for both GBR populations
 
 
 

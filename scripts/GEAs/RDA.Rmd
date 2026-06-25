@@ -21,7 +21,7 @@ knitr::opts_chunk$set(echo = TRUE)
 
 #ADD FURTHER DESCRIPTION
 
-```{r}
+```{r import packages}
 library(vegan)
 library(dplyr)
 library(data.table)
@@ -39,7 +39,7 @@ library(tidyr)
 ```
 
 #Convert input parameters to be read in the script 
-```{r}
+```{r import parameters}
 Group=as.character(params$Group)
 GQ=as.character(params$GQ)
 MISS=as.character(params$MISS)
@@ -51,17 +51,22 @@ type=as.character(params$type)
 
 
 #Load data 
-```{r}
+```{r load the data}
 path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Postfilter_data/"
 env_path="/home/hdenis/Github/Aspat_Assoc_studies/data/GEAs/"
 outpath="/home/hdenis/Github/Aspat_Assoc_studies/results/geas/"
 figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/GEAs/"
 
 #Genotype data
-#genotypes=data.table::fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_",MISS,"mis_imiss_relat0.2_Group",Group,"_",filt,".raw"))
-#genotypes=data.frame(genotypes,check.names = F)
+genotypes=data.table::fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_",MISS,"mis_imiss_relat0.2_Group",Group,"_",filt,".raw"),sep=" ")
 
-genotypes=read.delim(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_",MISS,"mis_imiss_relat0.2_Group",Group,"_",filt,".raw"),header=T,check.names=F)
+if(Group=="1"){
+  genotypes_meta=data.table::fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_",MISS,"mis_imiss_relat0.2_Group",Group,"_",filt,".meta.raw"))
+
+genotypes[,1:6]=genotypes_meta
+}
+
+
 genotypes=data.frame(genotypes,check.names = F)
 
 #Create subset cor code troubleshooting
@@ -80,7 +85,7 @@ env=env %>% dplyr::select(-c(IID,locationID))
 ```
 
 #Standardize environmental predictors
-```{r}
+```{r standardize env}
 env=scale(env,center=TRUE,scale=TRUE)
 env=data.frame(env)
 
@@ -90,7 +95,7 @@ center_env=attr(env,'scaled:center')
 ```
 
 #Perform the RDA based Genome scan 
-```{r}
+```{r run RDA model}
 if(type=="multivariate"){
  formula=as.formula(paste("genotypes",paste(colnames(env),collapse="+"),sep="~"))
  RDAfull=vegan::rda(formula,env)
@@ -111,15 +116,15 @@ if(type=="multivariate"){
  RDAreduced=vegan::rda(formula,env)
  
  #Save model as RDS object
- saveRDS(RDAreduced,paste0(outpath,"RDA_univariatemodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,".rds"))
+ saveRDS(RDAreduced,paste0(outpath,"RDA_univariatemodel_",vars,"_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,".rds"))
  
  #Save model summary 
  out=capture.output(summary(RDAreduced))
- cat(out,file=paste0(outpath,"RDA_univariatemodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,"_summary.txt"),sep="\n",quote=F,row.names=F)
+ cat(out,file=paste0(outpath,"RDA_univariatemodel_",vars,"_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,"_summary.txt"),sep="\n",quote=F,row.names=F)
  
  #Test model significance
  signif=vegan::anova.cca(RDAreduced,permutations=100,parallel=5)
- write.table(data.frame(signif),paste0(outpath,"RDA_univariatemodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,"_significance.txt"),quote=F,row.names=F)
+ write.table(data.frame(signif),paste0(outpath,"RDA_univariatemodel_",vars,"_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,"_significance.txt"),quote=F,row.names=F)
  
 }else{
  print("Type of model mispecified")
@@ -127,7 +132,7 @@ if(type=="multivariate"){
 ```
 
 #Function to compute p.value for univariate RDA
-```{r}
+```{r import functions}
 compute_pvalue_1dimension=function(RDAfinal){
   K=1
   #The radapt function is no longer valid since we are working only in 1 dimension
@@ -142,6 +147,7 @@ compute_pvalue_1dimension=function(RDAfinal){
   
   #Adjusted p-values
   reschi2test <- pchisq(z2 / lambda, df = 1, lower.tail = FALSE)
+  reschi2test[reschi2test==0]=.Machine$double.xmin
   
   #Q-values
   qval <- qvalue(reschi2test)
@@ -155,7 +161,9 @@ compute_pvalue_1dimension=function(RDAfinal){
 ```
 
 #Compute loci p-values of association with environmental gradients and save results 
-```{r}
+```{r compute p-values}
+RDAreduced=readRDS(paste0(outpath,"RDA_univariatemodel_",vars,"_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,".rds"))
+
 source(paste0("/home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/","rdadapt.R"))
 
 if(type=="multivariate"){
@@ -171,7 +179,7 @@ if(type=="multivariate"){
   results<-compute_pvalue_1dimension(RDAreduced)
   
   results$locus=colnames(genotypes)
-  write.table(results,paste0(outpath,"RDA_univariatemodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,"_locus_pvalues.txt"),quote=F,row.names=F)
+  write.table(results,paste0(outpath,"RDA_univariatemodel_",vars,"_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,"_locus_pvalues.txt"),quote=F,row.names=F)
  
 }else{
  print("Type of model mispecified")

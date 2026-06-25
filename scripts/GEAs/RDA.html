@@ -218,7 +218,12 @@ outpath=&quot;/home/hdenis/Github/Aspat_Assoc_studies/results/geas/&quot;
 figpath=&quot;/home/hdenis/Github/Aspat_Assoc_studies/figures/GEAs/&quot;
 
 #Genotype data
-genotypes=data.table::fread(paste0(path,&quot;aspat_clean_all_chr_SNP_GQ&quot;,GQ,&quot;_&quot;,MISS,&quot;mis_imiss_relat0.2_Group&quot;,Group,&quot;_&quot;,filt,&quot;.raw&quot;))
+genotypes=data.table::fread(paste0(path,&quot;aspat_clean_all_chr_SNP_GQ&quot;,GQ,&quot;_&quot;,MISS,&quot;mis_imiss_relat0.2_Group&quot;,Group,&quot;_&quot;,filt,&quot;.raw&quot;),sep=&quot; &quot;)
+
+genotypes_meta=data.table::fread(paste0(path,&quot;aspat_clean_all_chr_SNP_GQ&quot;,GQ,&quot;_&quot;,MISS,&quot;mis_imiss_relat0.2_Group&quot;,Group,&quot;_&quot;,filt,&quot;.meta.raw&quot;))
+
+genotypes[,1:6]=genotypes_meta
+
 genotypes=data.frame(genotypes,check.names = F)
 
 #Create subset cor code troubleshooting
@@ -262,19 +267,22 @@ center_env=attr(env,&#39;scaled:center&#39;)</code></pre>
  RDAreduced=vegan::rda(formula,env)
  
  #Save model as RDS object
- saveRDS(RDAreduced,paste0(outpath,&quot;RDA_univariatemodel_Group&quot;,Group,&quot;_GQ&quot;,GQ,&quot;_&quot;,MISS,&quot;miss_&quot;,filt,&quot;.rds&quot;))
+ saveRDS(RDAreduced,paste0(outpath,&quot;RDA_univariatemodel&quot;,vars,&quot;_Group&quot;,Group,&quot;_GQ&quot;,GQ,&quot;_&quot;,MISS,&quot;miss_&quot;,filt,&quot;.rds&quot;))
  
  #Save model summary 
  out=capture.output(summary(RDAreduced))
- cat(out,file=paste0(outpath,&quot;RDA_univariatemodel_Group&quot;,Group,&quot;_GQ&quot;,GQ,&quot;_&quot;,MISS,&quot;miss_&quot;,filt,&quot;_summary.txt&quot;),sep=&quot;\n&quot;,quote=F,row.names=F)
+ cat(out,file=paste0(outpath,&quot;RDA_univariatemodel&quot;,vars,&quot;_Group&quot;,Group,&quot;_GQ&quot;,GQ,&quot;_&quot;,MISS,&quot;miss_&quot;,filt,&quot;_summary.txt&quot;),sep=&quot;\n&quot;,quote=F,row.names=F)
  
  #Test model significance
  signif=vegan::anova.cca(RDAreduced,permutations=100,parallel=5)
- write.table(data.frame(signif),paste0(outpath,&quot;RDA_univariatemodel_Group&quot;,Group,&quot;_GQ&quot;,GQ,&quot;_&quot;,MISS,&quot;miss_&quot;,filt,&quot;_significance.txt&quot;),quote=F,row.names=F)
+ write.table(data.frame(signif),paste0(outpath,&quot;RDA_univariatemodel&quot;,vars,&quot;_Group&quot;,Group,&quot;_GQ&quot;,GQ,&quot;_&quot;,MISS,&quot;miss_&quot;,filt,&quot;_significance.txt&quot;),quote=F,row.names=F)
  
 }else{
  print(&quot;Type of model mispecified&quot;)
 }</code></pre>
+<pre><code>## Warning in mclapply(splitIndices(nperm, parallel), getFlapply, mc.cores =
+## parallel, : scheduled cores 2, 5 did not deliver results, all values of the
+## jobs will be affected</code></pre>
 <p>#Function to compute p.value for univariate RDA</p>
 <pre class="r"><code>compute_pvalue_1dimension=function(RDAfinal){
   K=1
@@ -316,7 +324,7 @@ if(type==&quot;multivariate&quot;){
   results&lt;-compute_pvalue_1dimension(RDAreduced)
   
   results$locus=colnames(genotypes)
-  write.table(results,paste0(outpath,&quot;RDA_univariatemodel_Group&quot;,Group,&quot;_GQ&quot;,GQ,&quot;_&quot;,MISS,&quot;miss_&quot;,filt,&quot;_locus_pvalues.txt&quot;),quote=F,row.names=F)
+  write.table(results,paste0(outpath,&quot;RDA_univariatemodel&quot;,vars,&quot;_Group&quot;,Group,&quot;_GQ&quot;,GQ,&quot;_&quot;,MISS,&quot;miss_&quot;,filt,&quot;_locus_pvalues.txt&quot;),quote=F,row.names=F)
  
 }else{
  print(&quot;Type of model mispecified&quot;)

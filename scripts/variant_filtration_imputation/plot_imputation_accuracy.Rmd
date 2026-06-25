@@ -106,7 +106,7 @@ compute_accuracy_metrics_sites=function(df){
 #For each dataset load imputed vs called genotypes and compute imputation accuracy 
 ```{r}
 #for(f in unique(filt)[2:4]){
-for(f in c("15_30mis_allrelated_shapeit5_phased","15_20mis_allrelated_shapeit5_phased","15_10mis_allrelated_shapeit5_phased")){
+for(f in c("15_20mis_allrelated_shapeit5_phased","15_10mis_allrelated_shapeit5_phased")){
   files=imputed_files[filt==f]
   
   #Load original vs imputed genotypes
@@ -230,9 +230,9 @@ r2_plot=accuracy_global %>%
   theme_linedraw()+
   theme(axis.text.y=element_text(size=25,color="black"),
         axis.title.y=element_text(size=30,color="black",margin=margin(r=10,unit="pt")),
-        axis.title.x=element_text(size=30,color="black"),
+        axis.title.x=element_text(size=30,color="black",margin=margin(t=10,unit="pt")),
         legend.text=element_text(size=20,color="black"),
-        axis.text.x=element_text(size=25,color="black",angle=45,vjust=1,hjust=1),
+        axis.text.x=element_text(size=25,color="black"),
         strip.background = element_rect(fill="white",color="black"),
         strip.text=element_text(size=30,color="black"),
         panel.background =element_rect(fill="white"),
@@ -241,7 +241,7 @@ r2_plot=accuracy_global %>%
         panel.border=element_rect(colour="black",fill=NA,size=0.5),
         plot.background = element_rect(fill="white",color="transparent"),
         legend.position = "none")+
-  labs(y=expression(Accuracy~(R^2)),x="Filtration / Imputation",fill="")+
+  labs(y=expression(Accuracy~(R^2)),x="Genotype quality filter / Imputation method",fill="")+
     scale_x_discrete(labels=as_labeller(c("15_30mis_allrelated_shapeit5_phased"="GQ>15\nShapeit5\n+Beagle",
                                           "15_30mis_allrelated"="GQ>15\nBeagle",
                                           "20_30mis_allrelated"="GQ>20\nBeagle",
@@ -291,9 +291,9 @@ for(g in unique(accuracy_global$Group)){
 host_colors=c("#724b5e","#ed6b5e","#bfbff1","#feaf88")
 names(host_colors)=c("Group1","Group2","Group3","Group4")
 
-filter="15_30mis_allrelated"
+filter="15_30mis_allrelated_shapeit5_phased"
 
-miss_perc=read.table(paste0(path,"Downsampling_percentage_","GQ",filter,".txt"),col.names=c("Group","sample","Genotyped"))
+miss_perc=read.table(paste0(path,"Downsampling_percentage_","GQ",sub("_phased","",filter),".txt"),col.names=c("Group","sample","Genotyped"))
 
 accuracy_global_extended=accuracy_global %>% subset(filt==filter) %>% merge(miss_perc %>% dplyr::select(sample,Genotyped),by="sample") %>% mutate(Masked_proportion=100*(1-Genotyped))
 
@@ -320,6 +320,75 @@ r2_plot_masked=accuracy_global_extended %>%
   scale_y_continuous(breaks=c(0.825,0.85,0.875,0.9,0.925))
 
 ggsave(r2_plot_masked,filename=paste0(figpath,"R2_Genotype_dosage_masked_prop_summary.png"),width=18,height=14,dpi=320)
+```
+
+
+#Plot effect of missingness on R2 
+```{r}
+filt_colors=c("#1f7a4a","#5fd98a","#a1f6b9")
+names(filt_colors)=c("15_10mis_allrelated_shapeit5_phased","15_20mis_allrelated_shapeit5_phased","15_30mis_allrelated_shapeit5_phased")
+
+
+r2_plot_miss=accuracy_global %>%
+  subset(filt %in% c("15_10mis_allrelated_shapeit5_phased","15_20mis_allrelated_shapeit5_phased","15_30mis_allrelated_shapeit5_phased")) %>%
+  ggplot(aes(x=filt,y=R2,fill=filt,color=filt))+
+  geom_point(size=6,alpha=0.7,show.legend = F)+
+  stat_boxplot(geom='errorbar',position=position_dodge(width=0.75),width=0.2,color="black",show.legend = F)+
+  geom_boxplot(position=position_dodge(width=0.75),outliers=FALSE,color="black")+
+  facet_wrap(~Group,ncol=2,labeller=labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC","Group4"="CB")),scales="free_y")+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=25,color="black"),
+        axis.title.y=element_text(size=30,color="black",margin=margin(r=10,unit="pt")),
+        axis.title.x=element_text(size=30,color="black",margin=margin(t=10,unit="pt")),
+        legend.text=element_text(size=20,color="black"),
+        axis.text.x=element_text(size=25,color="black",angle=0),
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=30,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=60,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "none")+
+  labs(y=expression(Accuracy~(R^2)),x="Pre-imputation locus missingness",fill="")+
+    scale_x_discrete(labels=as_labeller(c("15_30mis_allrelated_shapeit5_phased"="<30%",
+                                          "15_20mis_allrelated_shapeit5_phased"="<20%",
+                                          "15_10mis_allrelated_shapeit5_phased"="<10%")))+
+  scale_fill_manual(values=filt_colors)+
+  scale_color_manual(values=filt_colors)
+
+ggsave(r2_plot_miss,filename=paste0(figpath,"R2_Genotype_dosage__missingness_summary.png"),width=18,height=14,dpi=320)
+```
+
+#Test wether accuracy is signficantly higher in one of the datasets
+```{r}
+#Test significance for R2
+for(g in unique(accuracy_global$Group)){
+  anova=aov(R2~filt,data=accuracy_global %>%
+  subset(filt %in% c("15_10mis_allrelated_shapeit5_phased","15_20mis_allrelated_shapeit5_phased","15_30mis_allrelated_shapeit5_phased")) %>%
+  subset(Group==g))
+  
+  print(g)
+  
+  print(summary(anova))
+  
+  print(TukeyHSD(anova))
+  
+}
+
+#Test significance for NRC
+for(g in unique(accuracy_global$Group)){
+  anova=aov(NRC~filt,data=accuracy_global %>%
+  subset(filt %in% c("15_10mis_allrelated_shapeit5_phased","15_20mis_allrelated_shapeit5_phased","15_30mis_allrelated_shapeit5_phased")) %>%
+  subset(Group==g))
+  
+  print(g)
+  
+  print(summary(anova))
+  
+  print(TukeyHSD(anova))
+  
+}
 ```
 
 #Plot NRC as a function of MAF for each dataset 
@@ -361,9 +430,9 @@ Concordance_maf=accuracy_mafbin %>%
   group_by(Group,MAF) %>%
   dplyr::summarise(across(all_of(names(color_metrics)),~mean(.x,na.rm=TRUE))) %>%
   gather(Matching_hom_major:Matching_overall,key="Metric",value="Value")%>%
-  ggplot(aes(x=MAF,y=Value,color=Metric,group=Metric))+
-  geom_line(linewidth=1.5)+
-  geom_point(size=6,alpha=1)+
+  ggplot(aes(x=MAF,y=Value,fill=Metric,color=Metric,group=Metric))+
+  geom_line(linewidth=1.5,show.legend = F)+
+  geom_point(size=6,alpha=1,color="black",shape=21)+
   facet_wrap(~Group,ncol=2,labeller=labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC","Group4"="CB")))+
   theme_linedraw()+
   theme(axis.text.y=element_text(size=25,color="black"),
@@ -378,12 +447,13 @@ Concordance_maf=accuracy_mafbin %>%
         panel.border=element_rect(colour="black",fill=NA,size=0.5),
         plot.background = element_rect(fill="white",color="transparent"),
         legend.position = "bottom",
-        legend.spacing.x = unit(4,"cm"),
+        legend.spacing.x = unit(2,"cm"),
         legend.key.width = unit(1.5,"cm"),
-        legend.text=element_text(size=20,color="black",margin=margin(r=30,l=5,unit="pt")),
+        legend.text=element_text(size=20,color="black",margin=margin(r=10,l=2,unit="pt")),
         legend.title=element_text(size=25,color="black"))+
-  labs(y="% Match",x="MAF",color="Sites")+
-  scale_color_manual(values=color_metrics,labels=as_labeller(c("Matching_hom_major"="Major Homozygous","Matching_hom_minor"="Minor Homozygous","Matching_het"="Heterozygous","Matching_overall"="Overall")))
+  labs(y="% Match",x="MAF",fill="Sites")+
+  scale_fill_manual(values=color_metrics,labels=as_labeller(c("Matching_hom_major"="Major Homozygous","Matching_hom_minor"="Minor Homozygous","Matching_het"="Heterozygous","Matching_overall"="Overall")))+
+  scale_color_manual(values=color_metrics)
 
 ggsave(Concordance_maf,filename=paste0(figpath,"Concordance_maf_summary.png"),width=22,height=12,dpi=320)
 ```
@@ -392,14 +462,15 @@ ggsave(Concordance_maf,filename=paste0(figpath,"Concordance_maf_summary.png"),wi
 ```{r}
 #Aggregate plots 
 total_plot=cowplot::ggdraw() +
-  draw_plot(r2_plot,x=0,y=0.5,width=0.6,height=0.5) +
-  draw_plot(r2_plot_masked,x=0.6,y=0.5,width=0.4,height=0.5) +
-  draw_plot(NRC_maf_plot,x=0,y=0,width=0.4,height=0.5)+
-  draw_plot(Concordance_maf,x=0.45,y=0,width=0.55,height=0.5)+
-  draw_plot_label(label=c("A","B","C","D"),x=c(0,0.62,0,0.42),y=c(1,1,0.5,0.5),size=35)+ 
+  draw_plot(r2_plot,x=0,y=0.5,width=0.5,height=0.5) +
+  draw_plot(r2_plot_miss,x=0.52,y=0.53,width=0.49,height=0.47) +
+  draw_plot(r2_plot_masked,x=0,y=0,width=0.3,height=0.5) +
+  draw_plot(NRC_maf_plot,x=0.3,y=0,width=0.3,height=0.5)+
+  draw_plot(Concordance_maf,x=0.62,y=0,width=0.38,height=0.5)+
+  draw_plot_label(label=c("A","B","C","D","E"),x=c(0,0.52,0,0.3,0.61),y=c(1,1,0.5,0.5,0.5),size=35)+ 
   theme(legend.key.width =unit(5,"cm"),plot.background = element_rect(fill="white"))
 
-ggsave(total_plot,filename=paste0(figpath,"Imputation_accuracy_global_plot.png"),width=28,height=18,dpi=500)
+ggsave(total_plot,filename=paste0(figpath,"Imputation_accuracy_global_plot.png"),width=34,height=18,dpi=500)
 ```
 
 

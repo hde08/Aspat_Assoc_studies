@@ -14,7 +14,7 @@
 #SBATCH -t 3-00:00:00
 
 #MEMORY
-#SBATCH --mem=20G # RAM per job given in megabytes (M), gigabytes (G), or terabytes (T)
+#SBATCH --mem=5G # RAM per job given in megabytes (M), gigabytes (G), or terabytes (T)
 
 
 #Output and error directory
@@ -23,9 +23,9 @@
 
 #SBATCH --nodes=1               # use 1 node
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
-#SBATCH --cpus-per-task=3		# number of cores per job
+#SBATCH --cpus-per-task=1		# number of cores per job
 
-#SBATCH --array=1-14%4   	# job array
+#SBATCH --array=1-20%10   	# job array
 
 ### Ressources
 
@@ -755,16 +755,16 @@ FILT="_allrelated"
 #  
 #done
 
-chr="scaffold_${SLURM_ARRAY_TASK_ID}"
-G=4
-
-DOWNSAMPLED_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_downsampled.vcf.gz"
-PHASED_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased.vcf.gz"
-
-PHASED_VCF_CHR="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_${chr}.bcf"
-  
-/home/hdenis/Programs/shapeit5_compiled/phase_common_static --input "$DOWNSAMPLED_VCF" --output "$PHASED_VCF_CHR" --log "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_${chr}.log"  --region "$chr" --thread 3 --output-format bcf 
-
+#chr="scaffold_${SLURM_ARRAY_TASK_ID}"
+#G=4
+#
+#DOWNSAMPLED_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_downsampled.vcf.gz"
+#PHASED_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased.vcf.gz"
+##
+##PHASED_VCF_CHR="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_${chr}.bcf"
+##  
+##/home/hdenis/Programs/shapeit5_compiled/phase_common_static --input "$DOWNSAMPLED_VCF" --output "$PHASED_VCF_CHR" --log "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_${chr}.log"  --region "$chr" --thread 3 --output-format bcf 
+#
 #
 ##Aggregate vcf files together 
 #bcftools concat \
@@ -833,10 +833,10 @@ PHASED_VCF_CHR="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Gro
 #tabix "${INDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.vcf.gz"
 #
 ##1.4 Compute MAF from the original genotypes to assess effect of MAF filtering on imputation accuracy 
-#plink --vcf "${INDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.vcf.gz" --allow-extra-chr --out "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}" --freq --const-fid --keep-allele-order --set-missing-var-ids @:#[Aspat] 
-#
-#rm "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.log"
-#rm "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.nosex"
+plink --vcf "${INDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.vcf.gz" --allow-extra-chr --out "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}" --freq --const-fid --keep-allele-order --set-missing-var-ids @:#[Aspat] 
+
+rm "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.log"
+rm "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.nosex"
 
 #1.5 Measure imputation accuracy for masked genotypes 
 #Metrics = R2 and minor allele discrepancy 
@@ -866,42 +866,42 @@ PHASED_VCF_CHR="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Gro
 #done < "${SAMPLE_LIST}"
 #
 #Alternative to run quicker using arrays 
-#INDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
-#OUTDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Imputation_accuracy_data/"
-#BASE="aspat_clean"
-#
-#GQ=15
-#MISS=20
-#FILT="_allrelated"
-#
-#G=1
-#
-#SAMPLE_LIST="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_downsample.filelist.txt"
-#
-#mapfile -t SAMPLES < "$SAMPLE_LIST"
-#
-#SAMPLE="${SAMPLES[$((SLURM_ARRAY_TASK_ID-1))]}"
-#
-#BED_FILE="${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_masked.bed"
-#OUTPUT_FILE="${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis${FILT}_shapeit5_phased_imputed_genotypes.txt"
-#VCF_DOWNSAMPLED="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_beagle_imputed.vcf.gz"
-#VCF_ORIGINAL="${INDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.vcf.gz"
-#  
-##Extract the downsampled individual and original genotypes at the masked sites
-#bcftools view -s "${SAMPLE}" -R "$BED_FILE" -Ou "$VCF_ORIGINAL" | \
-#bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t[%GT\t]\n' > "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_original_tmp.txt"
-#  
-##Extract the downsampled individual and imputed genotypes at the masked sites
-#bcftools view -s "${SAMPLE}_downsampled" -R "$BED_FILE" -Ou "$VCF_DOWNSAMPLED" | \
-#bcftools query -f '[%GT]\n' > "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imputed_tmp.txt"
-#
-##Concatenate in single file 
-#paste "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_original_tmp.txt" "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imputed_tmp.txt" > "$OUTPUT_FILE"
-#  
-##Clean up 
-#rm "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_original_tmp.txt"
-#rm "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imputed_tmp.txt"
-#rm "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_masked.bed"
+INDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
+OUTDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Imputation_accuracy_data/"
+BASE="aspat_clean"
+
+GQ=15
+MISS=30
+FILT="_allrelated"
+
+G=4
+
+SAMPLE_LIST="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_downsample.filelist.txt"
+
+mapfile -t SAMPLES < "$SAMPLE_LIST"
+
+SAMPLE="${SAMPLES[$((SLURM_ARRAY_TASK_ID-1))]}"
+
+BED_FILE="${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_masked.bed"
+OUTPUT_FILE="${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis${FILT}_shapeit5_phased_imputed_genotypes.txt"
+VCF_DOWNSAMPLED="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_beagle_imputed.vcf.gz"
+VCF_ORIGINAL="${INDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.vcf.gz"
+  
+#Extract the downsampled individual and original genotypes at the masked sites
+bcftools view -s "${SAMPLE}" -R "$BED_FILE" -Ou "$VCF_ORIGINAL" | \
+bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t[%GT\t]\n' > "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_original_tmp.txt"
+  
+#Extract the downsampled individual and imputed genotypes at the masked sites
+bcftools view -s "${SAMPLE}_downsampled" -R "$BED_FILE" -Ou "$VCF_DOWNSAMPLED" | \
+bcftools query -f '[%GT]\n' > "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imputed_tmp.txt"
+
+#Concatenate in single file 
+paste "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_original_tmp.txt" "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imputed_tmp.txt" > "$OUTPUT_FILE"
+  
+#Clean up 
+rm "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_original_tmp.txt"
+rm "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imputed_tmp.txt"
+rm "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_masked.bed"
 
 #################################################################################
 #Same approach but downsampling across SNPs this time 

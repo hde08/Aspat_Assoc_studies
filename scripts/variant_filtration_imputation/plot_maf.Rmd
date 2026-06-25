@@ -1,0 +1,83 @@
+---
+title: "Plot MAF"
+author: "Hugo DENIS"
+date: "2024-01-25"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+#Packages
+```{r}
+library(openxlsx)
+library(dplyr)
+library(ggplot2)
+library(stringr)
+library(tidyr)
+library(cowplot)
+library(data.table)
+```
+
+#Script to plot MAF distribution prior to genotype imputation 
+
+#1. Load the data 
+```{r}
+path='/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/'
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/variant_filtration_imputation/"
+
+GQ="GQ15"
+
+#Site minor allele frequency 
+maf=intersect(list.files(path,pattern=".frq",full.names=T),list.files(path,pattern=GQ,full.names=T)) %>%
+  lapply(function(x)fread(x,header=T) %>% mutate(Group=sub(".*related_","",sub(".frq","",basename(x))))) %>% bind_rows()
+
+maf=as.data.frame(maf)
+
+#Convert to real MAF (reference allele is encoded according to the regerence genome and might not be the most frequent allele in this population)
+maf=maf %>% mutate(MAF=pmin(MAF,1-MAF))
+```
+
+#2. Plot the MAF distribution
+```{r}
+#Visualize the distribution of MAF for each population
+Group_colors=c("#724b5e","#ed6b5e","#bfbff1","#feaf88")
+names(Group_colors)=c("Group1","Group2","Group3","Group4")
+
+maf_plot = maf %>% 
+  ggplot(aes(x=MAF,fill=Group)) + 
+  geom_histogram(colour="black",position="identity",show.legend = F,binwidth = 0.01) + 
+  facet_wrap(~Group,scales="free",ncol=2,labeller=labeller(Group=c("Group1"="Central/Northern GBR","Group2"="Southern GBR","Group3"="New Caledonia","Group4"="Chesterfields-Bellona")))+
+  theme_classic()+ 
+  theme(axis.text.x = element_text(size=20,color="black"),
+        axis.text.y = element_text(size=20,color="black"),
+        axis.title.y = element_text(size=20,color="black",margin=margin(r=10,unit="pt")),
+        axis.title.x = element_text(size=20,color="black",margin=margin(t=10,unit="pt")),
+        legend.text=element_text(size=20),
+        legend.title=element_text(size=20),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),
+        strip.text=element_text(size=30,color="black"),
+        strip.background = element_rect(fill="white",color="black"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        legend.key.width = unit(5,"mm"),
+        legend.key.height=unit(15,"mm")) + 
+  labs(x="Minor allele frequency (MAF)",y="#") + 
+  geom_vline(xintercept=0.05,linetype="dashed",size=1)+
+  geom_vline(xintercept=0.01,linetype="dashed",size=1)+
+  scale_fill_manual(values=Group_colors)+
+    scale_y_continuous(
+        labels = function(x) {
+            parse(text = gsub(
+                "e\\+",
+                " %*% 10^",
+                format(x, scientific = TRUE)
+            ))
+        }
+    )
+
+ggsave(maf_plot ,filename=paste0(figpath,"Site_maf_30mis_",GQ,"_allpops",".png"),width=18,height=12,dpi=320)
+```
+

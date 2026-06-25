@@ -5,7 +5,7 @@
 
 ### partition
 ##SBATCH --nodelist=nea-sms 
-#SBATCH --partition=local
+#SBATCH --partition=lake
 
 ### JOB NAME
 #SBATCH -J GONE
@@ -25,7 +25,7 @@
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
 #SBATCH --cpus-per-task=5		# number of cores per job
 
-#SBATCH --array=4     	# job array
+#SBATCH --array=2     	# job array
 
 ### Ressources
 
@@ -70,6 +70,9 @@ rm $PBS_NODEFILE
 
 INDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
 OUTDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/GONE_data/"
+
+#Change path to use partition lake 
+OUTDIR="/nvme/bio/data_hdenis/GONE_data/"
 
 G=${SLURM_ARRAY_TASK_ID}
 
@@ -116,17 +119,70 @@ GONE_FILE="${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_hwe"
 
 
 #1.2 Launch GONE
-cd "${OUTDIR}"
+#cd "${OUTDIR}Group${G}"
 
-#Space launches of GONE by 5s to give each run a clock-derived seed 
-for run in {1..20}
+#cd "${OUTDIR}"
+#
+##Space launches of GONE by 5s to give each run a clock-derived seed 
+#for run in {1..20}
+#do
+#  sleep $((run * 5))
+#
+#
+#  /home/hdenis/Programs/GONE_install/GONE/GONE-master/Linux/script_GONE.sh "${GONE_FILE}"
+#
+#  mv "OUTPUT_${GONE_FILE}" "OUTPUT_${GONE_FILE}_run${run}" 
+#  mv "Output_Ne_${GONE_FILE}" "Output_Ne_${GONE_FILE}_run${run}" 
+#  mv "Output_d2_${GONE_FILE}" "Output_d2_${GONE_FILE}_run${run}" 
+#  
+#done
+
+
+#For comparison of results include a MAF filter 
+
+VCF="${INDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_allrelated_Group${G}"
+
+FILTERED_VCF="${INDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_maf0.01_hwe"
+
+GONE_FILE="${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_maf0.01_hwe"
+
+##1.1 Filtration of related individuals and sites no MAF filter and convert to the correct format 
+#KEEP_SAMPLES="${INDIR}${BASE}_filtered_2_relat0.2_Group${G}.filelist.txt"
+#
+##Convert txt files of samples ID to plink format 
+#awk '{for(i=1; i<=NF; i++) $i="0\t"$i}1' "${KEEP_SAMPLES}" > "${KEEP_SAMPLES/filelist/plinkformat.filelist}"
+#
+#plink --vcf "${VCF}.vcf.gz" --allow-extra-chr --keep "${KEEP_SAMPLES/filelist/plinkformat.filelist}" --maf 0.01 --hwe 1e-6 midp --out "${FILTERED_VCF}" --const-fid --keep-allele-order --make-bed --set-missing-var-ids @:#[Aspat] 
+#
+#
+##Make ped and map file 
+#plink --bfile "${FILTERED_VCF}" --recode --out "${FILTERED_VCF}" --allow-extra-chr --const-fid --keep-allele-order --set-missing-var-ids @:#[Aspat] 
+#
+#rm "${FILTERED_VCF}.log"
+#rm "${FILTERED_VCF}.nosex"
+#
+#cp "${FILTERED_VCF}.map" "${OUTDIR}${GONE_FILE}.map"
+#cp "${FILTERED_VCF}.ped" "${OUTDIR}${GONE_FILE}.ped"
+#
+##Re-encode chromosomes in .map file as integer as expected by GONE
+#awk '{
+#    sub("scaffold_","",$1)
+#    print
+#}' OFS="\t" \
+#"${OUTDIR}${GONE_FILE}.map" \
+#> tmp.map && mv tmp.map "${OUTDIR}${GONE_FILE}.map"
+
+cd "${OUTDIR}Group${G}_maf0.01"
+
+for run in {1..3}
 do
   sleep $((run * 5))
+
 
   /home/hdenis/Programs/GONE_install/GONE/GONE-master/Linux/script_GONE.sh "${GONE_FILE}"
 
   mv "OUTPUT_${GONE_FILE}" "OUTPUT_${GONE_FILE}_run${run}" 
-  mv "Output_${GONE_FILE}" "OUTPUT_${GONE_FILE}_run${run}" 
+  mv "Output_Ne_${GONE_FILE}" "Output_Ne_${GONE_FILE}_run${run}" 
+  mv "Output_d2_${GONE_FILE}" "Output_d2_${GONE_FILE}_run${run}" 
   
 done
-

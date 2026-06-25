@@ -90,6 +90,13 @@ VCF="${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_imputed_maf
 GENO_DIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
 VCF="aspat_clean_all_chr_SNP_GQ20_10mis_DP10_maf0.05_hwe_allrelated_Group${G}"
 
+#More lenient dataset
+VCF="aspat_clean_all_chr_SNP_GQ20_20mis_DP5_maf0.05_hwe_allrelated_Group${G}"
+
+#Joint filtering of both GBR populations 
+G=12
+VCF="aspat_clean_all_chr_SNP_GQ20_20mis_DP5_maf0.05_hwe_allrelated_Group${G}"
+
 TRAIT="Chlorophyll"
 METRIC="ED25_RINT"
 #METRIC="ED25_sitecentered_RINT"
@@ -110,7 +117,7 @@ METRIC="6C_sitecentered_raw"
 #For other populations, individual with missing data are used to compute the kinship matrix but are not considered in the association tests. 
 
 
-if [ "$G" = "1" ] && [ "$TRAIT" = "Chlorophyll" ]; then
+if [[ ( "$G" == "1" || "$G" == "12" ) && "$TRAIT" == "Chlorophyll" ]]; then
   echo "C/N GBR population, remove HICKS and ST CRISPIN sites where there is no phenotype data"
   
   bcftools query -l "${GENO_DIR}${VCF}.vcf.gz" \
@@ -131,12 +138,27 @@ rm "${OUTDIR}${VCF}.log"
 rm "${OUTDIR}${VCF}.nosex"
 
 #2. Insert phenotype values in the ped file 
+
+#{ head -n 1 "${PHENO_DIR}${TRAIT}_${METRIC}_Group1.txt"; \
+#  tail -n +2 "${PHENO_DIR}${TRAIT}_${METRIC}_Group1.txt"; \
+#  tail -n +2 "${PHENO_DIR}${TRAIT}_${METRIC}_Group2.txt"; } \
+#> "${PHENO_DIR}${TRAIT}_${METRIC}_Group12.txt"
+
+
 PHENOTYPE="${PHENO_DIR}${TRAIT}_${METRIC}_Group${G}.txt"
 GENOTYPE="${OUTDIR}${VCF}.ped"
 
 OUTPUT="aspat_SNP_GQ${GQ}_${MISS}mis_relat0.2_Group${G}_imputed_maf0.05_gf95_${TRAIT}_${METRIC}"
 
 OUTPUT="aspat_clean_all_chr_SNP_GQ20_10mis_DP10_maf0.05_hwe_allrelated_Group${G}_${TRAIT}_${METRIC}"
+
+#More stringent filtering 
+OUTPUT="aspat_clean_all_chr_SNP_GQ20_20mis_DP5_maf0.05_hwe_allrelated_Group${G}_${TRAIT}_${METRIC}"
+
+#Joint filtering of both GBR populations 
+OUTPUT="aspat_clean_all_chr_SNP_GQ20_20mis_DP5_maf0.05_hwe_allrelated_Group12_${TRAIT}_${METRIC}"
+
+OUTPUT="aspat_clean_all_chr_SNP_GQ20_20mis_DP5_maf0.05_hwe_allrelated_Group12_${TRAIT}_${METRIC}"
 
 #For each line in the ped file, replace the phenotype dummy value by the corresponding value in phenotype file 
 awk -F "[[:space:]]+" '

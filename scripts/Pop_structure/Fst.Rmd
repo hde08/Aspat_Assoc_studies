@@ -1,0 +1,69 @@
+---
+title: "Compute Fst among reefs"
+author: "Hugo DENIS"
+date: "2025-03-10"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Rscript to compute genome-wide Fst among reefs within each A. cf. spathulata population 
+
+#ADD FURTHER DESCRIPTION
+
+```{r import packages}
+library(hierfstat)
+library(dplyr)
+library(tidyr)
+library(data.table)
+library(ggplot2)
+```
+
+#Filtration parameters of files to use for Fst computation 
+#Related individuals (r>0.2) removed
+```{r import parameters}
+GQ="20"
+MISS="30"
+filt="maf0.05"
+```
+
+
+#Load data and compute average Fst among each reef (locationID)
+```{r load the data}
+path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
+outpath="/home/hdenis/Github/Aspat_Assoc_studies/results/Fst/"
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/pop_structure/"
+
+Fst_list=list()
+for(Group in c(1,2,3,4)){
+  
+  #Import Genotype data
+  genotypes=data.table::fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_",MISS,"mis_imiss_Group",Group,"_",filt,".raw"),sep=" ")
+  genotypes=data.frame(genotypes,check.names = F)
+  genotypes$locationID=sub("_.*","",sub(".*Aspat_","",sub(".*2023_","",genotypes$IID)))
+  
+  #Convert to hierfstat format and compute basic stats (including Fst)
+  geno <- data.frame(
+    pop = genotypes$locationID,
+    genotypes %>% dplyr::select(-FID, -IID, -PAT, -MAT, -SEX, -PHENOTYPE)
+)
+  # ensure numeric 
+  geno[, -1] <- lapply(geno[, -1], as.numeric)
+  
+  #Compute pairwise reef Fst 
+  reef_Fst <- pairwise.WCfst(geno)
+  
+  Fst_list[[paste0("Group",Group)]]=reef_Fst
+  
+}
+
+saveRDS(Fst_list,paste0(outpath,"Reef_Fst_","aspat_clean_all_chr_SNP_GQ",GQ,"_",MISS,"mis_imiss_allgroups_",filt,".rds"))
+```
+
+#Plot Fst among reefs within each population 
+```{r}
+
+```
+
