@@ -98,6 +98,14 @@ FILTERED_MAF_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${NEW_FIL
 
 ##Remove related individuals
 #plink --vcf "${IMPUTED_VCF}" --allow-extra-chr --keep "${KEEP_SAMPLES/filelist/plinkformat.filelist}" --out "${FILTERED_VCF}" --const-fid --keep-allele-order --recode vcf-iid bgz --set-missing-var-ids @:#[Aspat] 
+
+#Safe alternative to preserve phasing
+bcftools view \
+    -S "${KEEP_SAMPLES}" \
+    -i 'MAF>0.05' \
+    -Oz -o "${FILTERED_MAF_VCF}.vcf.gz" \
+    "$IMPUTED_VCF"
+
 #
 #rm "${FILTERED_VCF}.log"
 #rm "${FILTERED_VCF}.nosex"

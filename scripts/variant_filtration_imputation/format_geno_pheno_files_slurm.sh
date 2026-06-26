@@ -88,6 +88,9 @@ FILT="_allrelated"
 VCF="${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_imputed_maf0.05_gf95"
 
 GENO_DIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
+
+GENO_DIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Postfilter_data/"
+
 VCF="aspat_clean_all_chr_SNP_GQ20_10mis_DP10_maf0.05_hwe_allrelated_Group${G}"
 
 #More lenient dataset
