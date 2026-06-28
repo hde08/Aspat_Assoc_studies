@@ -25,7 +25,7 @@
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
 #SBATCH --cpus-per-task=5		# number of cores per job
 
-#SBATCH --array=2     	# job array
+#SBATCH --array=1     	# job array
 
 ### Ressources
 
@@ -120,11 +120,11 @@ GONE_FILE="${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_hwe"
 
 #1.2 Launch GONE
 #cd "${OUTDIR}Group${G}"
-
-#cd "${OUTDIR}"
+#
+##cd "${OUTDIR}"
 #
 ##Space launches of GONE by 5s to give each run a clock-derived seed 
-#for run in {1..20}
+#for run in {20..20}
 #do
 #  sleep $((run * 5))
 #
@@ -138,7 +138,7 @@ GONE_FILE="${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_hwe"
 #done
 
 
-#For comparison of results include a MAF filter 
+#2.  For comparison of results include a MAF filter MAF>0.01
 
 VCF="${INDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_allrelated_Group${G}"
 
@@ -172,8 +172,62 @@ GONE_FILE="${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_maf0.
 #"${OUTDIR}${GONE_FILE}.map" \
 #> tmp.map && mv tmp.map "${OUTDIR}${GONE_FILE}.map"
 
-cd "${OUTDIR}Group${G}_maf0.01"
+#cd "${OUTDIR}Group${G}_maf0.01"
+#
+#for run in {1..3}
+#do
+#  sleep $((run * 5))
+#
+#
+#  /home/hdenis/Programs/GONE_install/GONE/GONE-master/Linux/script_GONE.sh "${GONE_FILE}"
+#
+#  mv "OUTPUT_${GONE_FILE}" "OUTPUT_${GONE_FILE}_run${run}" 
+#  mv "Output_Ne_${GONE_FILE}" "Output_Ne_${GONE_FILE}_run${run}" 
+#  mv "Output_d2_${GONE_FILE}" "Output_d2_${GONE_FILE}_run${run}" 
+#  
+#done
 
+#3. Check whether downsampling individuals changes the results 
+
+FILTERED_VCF="${INDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_hwe"
+
+GONE_FILE="${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_hwe_subsampled70"
+
+## Randomly select 70 individuals
+#shuf "${FILTERED_VCF}.fam" | head -n 70 | awk '{print $1, $2}' > "${FILTERED_VCF}_random70.txt"
+#
+## Keep only those individuals and make ped and map file 
+#plink \
+#  --bfile "${FILTERED_VCF}" \
+#  --keep "${FILTERED_VCF}_random70.txt" \
+#  --recode \
+#  --out "${FILTERED_VCF}_subsampled70" \
+#  --allow-extra-chr \
+#  --const-fid \
+#  --keep-allele-order \
+#  --set-missing-var-ids @:#[Aspat]
+#
+#rm "${FILTERED_VCF}_subsampled70.log"
+#rm "${FILTERED_VCF}_subsampled70.nosex"
+#
+#cp "${FILTERED_VCF}_subsampled70.map" "${OUTDIR}${GONE_FILE}.map"
+#cp "${FILTERED_VCF}_subsampled70.ped" "${OUTDIR}${GONE_FILE}.ped"
+#
+##Re-encode chromosomes in .map file as integer as expected by GONE
+#awk '{
+#    sub("scaffold_","",$1)
+#    print
+#}' OFS="\t" \
+#"${OUTDIR}${GONE_FILE}.map" \
+#> tmp.map && mv tmp.map "${OUTDIR}${GONE_FILE}.map"
+
+
+#1.2 Launch GONE
+#cd "${OUTDIR}Group${G}"
+
+cd "${OUTDIR}_subsample70"
+
+#Space launches of GONE by 5s to give each run a clock-derived seed 
 for run in {1..3}
 do
   sleep $((run * 5))

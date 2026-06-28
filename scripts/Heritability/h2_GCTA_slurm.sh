@@ -147,8 +147,16 @@ gcta64 --grm "${INDIR}${BIM}.greml" \
 #  --out "${OUTDIR}${BIM}_host_symbiont_partition"
 
 
-#Estimate heritability jointly for both GBR populations
+#Estimate heritability jointly for both GBR populations -> Does not work 
 
+#3. Try to perform LD pruning before to computing the GRM 
+plink --bfile "${INDIR}${BIM}" --allow-extra-chr --indep-pairwise 200 20 0.2 --out "${INDIR}${BIM}_LD0.2" --const-fid --keep-allele-order --set-missing-var-ids @:#[Aspat]
+    
+plink --vcf "${OUTDIR}Imputed_files/${BASE}_all_chr_SNP_filtered_2_GQ${g}_0mis_imputed_maf0.05_maxgeno95_Group${G}_relat${r}.vcf.gz" --allow-extra-chr --extract "${OUTDIR}Imputed_files/${BASE}_all_chr_SNP_filtered_2_GQ${g}_0mis_imputed_maf0.05_maxgeno95_Group${G}_relat${r}_LD0.2.prune.in" --out "${OUTDIR}Imputed_files/${BASE}_all_chr_SNP_filtered_2_GQ${g}_0mis_imputed_maf0.05_maxgeno95_Group${G}_relat${r}_LD0.2" --const-fid --keep-allele-order --recode vcf-iid bgz --set-missing-var-ids @:#[Aspat] 
+
+plink --bfile data \
+      --indep-pairwise 50 5 0.2 \
+      --out data_pruned
 
 
 #       

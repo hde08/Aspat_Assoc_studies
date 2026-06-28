@@ -76,37 +76,65 @@ VCF="${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_sp_bg_imput
 
 #Given the rate of LD decay within populations (R2<0.2 within 1.2-2.6kb) and marker density (spacing of 90-160bp between SNPs based on global marker density and size of the reference genome) we compute pi using two distinct window size : 2kb and 5kb
 
-#Generate map file 
-bcftools query -f '%CHROM\t%CHROM:%POS\t0\t%POS\n' "${INDIR}${VCF}.vcf.gz" > "${INDIR}${VCF}.map"
-
-selscan \
+for chr in scaffold_{1..14}; do
+    
+    #Generate map file 
+    bcftools query -r $chr -f '%CHROM\t%CHROM:%POS\t0\t%POS\n' "${INDIR}${VCF}.vcf.gz" > "${INDIR}${VCF}_${chr}.map"
+    
+    #Extract chromosome vcf 
+    bcftools view \
+    -r "$chr" \
+    -Oz \
+    -o "${INDIR}${VCF}_${chr}.vcf.gz" \
+    "${INDIR}${VCF}.vcf.gz"
+    
+    tabix "${INDIR}${VCF}_${chr}.vcf.gz"
+    
+    #Perform selscan in 2kb windows 
+    selscan \
     --pi \
-    --vcf "${INDIR}${VCF}.vcf.gz" \
+    --vcf "${INDIR}${VCF}_${chr}.vcf.gz" \
     --pi-win 2000 \
-    --out "${INDIR}${VCF}_pi_2kb" \
-    --map "${INDIR}${VCF}.map" \
+    --out "${INDIR}${VCF}_${chr}" \
+    --map "${INDIR}${VCF}_${chr}.map" \
     --pmap #Use physical distances as recombination rates are unknown 
     
-selscan \
-    --pi \
-    --vcf "${INDIR}${VCF}.vcf.gz" \
-    --pi-win 5000 \
-    --out "${INDIR}${VCF}_pi_5kb" \
-    --map "${INDIR}${VCF}.map" \
-    --pmap #Use physical distances as recombination rates are unknown 
+    #Perform selscan in 5kb windows 
+    selscan \
+        --pi \
+        --vcf "${INDIR}${VCF}_${chr}.vcf.gz" \
+        --pi-win 5000 \
+        --out "${INDIR}${VCF}_${chr}" \
+        --map "${INDIR}${VCF}_${chr}.map" \
+        --pmap #Use physical distances as recombination rates are unknown 
+
+done
+
+#Aggregate result files 
+cat ${INDIR}${VCF}_scaffold_?.pi.2000bp.out > "${OUTDIR}${VCF}_all_chr.pi.2000bp.out"
+
+cat ${INDIR}${VCF}_scaffold_?.pi.5000bp.out > "${OUTDIR}${VCF}_all_chr.pi.5000bp.out"
+
     
 #1.2 Number of segregating sites by lengtht (nSL)
 #This statistic is computed for each individual SNP so there is no need to specify a window size
 #When aggregating SNP scores, using the median (rather than max) nSL value in the window is more appropriate Horscroft et al., 2019
 
 #1.2.1 Without subsampling each population 
-selscan \
+for chr in scaffold_{1..14}; do
+
+    selscan \
     --nsl \
-    --vcf "${INDIR}${VCF}.vcf.gz" \
-    --out "${OUTDIR}${VCF}_nsl"
+    --vcf "${INDIR}${VCF}_${chr}.vcf.gz" \
+    --out "${INDIR}${VCF}_${chr}"
     
-norm --nsl \
-     --files "${OUTDIR}${VCF}_nsl.nsl.out"
+    norm --nsl \
+     --files "${INDIR}${VCF}_${chr}.nsl.out"
+done
+
+#Aggregate result files 
+cat ${INDIR}${VCF}_scaffold_?.nsl.out.100bins.norm > "${OUTDIR}${VCF}_all_chr.nsl.out.100bins.norm"
+
      
 #1.2.2 With subsampling of each population (n=70)
 
@@ -115,13 +143,27 @@ shuf -n 70 <(bcftools query -l "${INDIR}${VCF}.vcf.gz") > "${INDIR}${VCF}_random
 bcftools view -S "${INDIR}${VCF}_random70.txt" -Oz -o "${INDIR}${VCF}_subsampled70.vcf.gz" "${INDIR}${VCF}.vcf.gz"
 tabix -p vcf "${INDIR}${VCF}_subsampled70.vcf.gz"
 
-selscan \
-    --nsl \
-    --vcf "${INDIR}${VCF}_subsampled70.vcf.gz" \
-    --out "${OUTDIR}${VCF}_subsampled70_nsl"
+for chr in scaffold_{1..14}; do
 
-norm --nsl \
-     --files "${OUTDIR}${VCF}_subsampled70_nsl.out"
+    #Extract chromosome vcf 
+    bcftools view \
+    -r "$chr" \
+    -Oz \
+    -o "${INDIR}${VCF}_subsampled70_${chr}.vcf.gz" \
+    "${INDIR}${VCF}_subsampled70.vcf.gz"
+    
+    tabix "${INDIR}${VCF}_subsampled70_${chr}.vcf.gz"
+    
+    selscan \
+    --nsl \
+    --vcf "${INDIR}${VCF}_subsampled70_${chr}.vcf.gz" \
+    --out "${INDIR}${VCF}_subsampled70_${chr}"
+    
+    norm --nsl \
+     --files "${INDIR}${VCF}_subsampled70_${chr}.nsl.out"
+done
+
+cat ${INDIR}${VCF}_subsampled70_scaffold_?.nsl.out.100bins.norm > "${OUTDIR}${VCF}_all_chr.nsl.out.100bins.norm"
      
 #1.2.3 Haplotype homozygosity (H12)
 #Compute from python script from original study accessible at : https://github.com/ngarud/SelectionHapStats/
@@ -163,7 +205,7 @@ for chr in scaffold_{1..14}; do
 done
 
 #1.2.3.6 Concatenate results across chromosomes 
-cat ${INDIR}${VCF}_scaffold_?_H12_peaks_tagged.txt > "${INDIR}${VCF}_all_chr_H12_peaks_tagged.txt"
+cat ${INDIR}${VCF}_scaffold_?_H12_peaks_tagged.txt > "${OUTDIR}${VCF}_all_chr_H12_peaks_tagged.txt"
 
 #Remove intermediary files 
 rm ${INDIR}${VCF}_scaffold_?_raw_genotypes.txt

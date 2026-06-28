@@ -25,7 +25,7 @@
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
 #SBATCH --cpus-per-task=1		# number of cores per job
 
-#SBATCH --array=70-100%2   	# job array 1-6%2      
+#SBATCH --array=3,10%1   	# job array 1-6%2      
 
 ### Ressources
 
@@ -78,6 +78,7 @@ G=1
 permut=${SLURM_ARRAY_TASK_ID}
 
 Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/RDA_permutation.Rmd', params = list(Group = '${G}', GQ = '${GQ}', MISS = '${MISS}', type = '${analysis}', vars = '${vars}',axes='${axes}',filt='${filt}',permutation='${permut}'))"
+
 
 #1.Compute covariance matrix from vcf file (optional to add if already computed)
 #Rscript /home/hdenis/Coral-Genomics/Analyses_Scripts/Compute_SNP_cov_matrix.R
