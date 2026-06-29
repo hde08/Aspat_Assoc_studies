@@ -95,7 +95,7 @@ BIM="aspat_clean_all_chr_SNP_GQ20_10mis_DP10_maf0.05_hwe_allrelated_Group${G}_${
 
 BIM="aspat_clean_all_chr_SNP_GQ20_20mis_DP5_maf0.05_hwe_allrelated_Group${G}_${TRAIT}_${METRIC}"
 
-BIM="aspat_clean_all_chr_SNP_GQ20_20mis_DP5_maf0.05_hwe_allrelated_Group12_${TRAIT}_${METRIC}"
+#BIM="aspat_clean_all_chr_SNP_GQ20_20mis_DP5_maf0.05_hwe_allrelated_Group12_${TRAIT}_${METRIC}"
 
 #1. Convert bim file to GCTA-compatible format  
 sed 's/\[Aspat\]//g' "${INDIR}${BIM}.bim" > "${INDIR}${BIM}.greml.bim"
@@ -151,13 +151,37 @@ gcta64 --grm "${INDIR}${BIM}.greml" \
 
 #3. Try to perform LD pruning before to computing the GRM 
 plink --bfile "${INDIR}${BIM}" --allow-extra-chr --indep-pairwise 200 20 0.2 --out "${INDIR}${BIM}_LD0.2" --const-fid --keep-allele-order --set-missing-var-ids @:#[Aspat]
-    
-plink --vcf "${OUTDIR}Imputed_files/${BASE}_all_chr_SNP_filtered_2_GQ${g}_0mis_imputed_maf0.05_maxgeno95_Group${G}_relat${r}.vcf.gz" --allow-extra-chr --extract "${OUTDIR}Imputed_files/${BASE}_all_chr_SNP_filtered_2_GQ${g}_0mis_imputed_maf0.05_maxgeno95_Group${G}_relat${r}_LD0.2.prune.in" --out "${OUTDIR}Imputed_files/${BASE}_all_chr_SNP_filtered_2_GQ${g}_0mis_imputed_maf0.05_maxgeno95_Group${G}_relat${r}_LD0.2" --const-fid --keep-allele-order --recode vcf-iid bgz --set-missing-var-ids @:#[Aspat] 
 
-plink --bfile data \
-      --indep-pairwise 50 5 0.2 \
-      --out data_pruned
+plink --bfile "${INDIR}${BIM}" --allow-extra-chr --extract "${INDIR}${BIM}_LD0.2.prune.in" --out "${INDIR}${BIM}_LD0.2" --make-bed --const-fid --keep-allele-order --set-missing-var-ids @:#[Aspat]
 
+#3.1. Convert bim file to GCTA-compatible format  
+sed 's/\[Aspat\]//g' "${INDIR}${BIM}_LD0.2.bim" > "${INDIR}${BIM}_LD0.2.greml.bim"
+
+awk 'BEGIN{OFS="\t"} {gsub(/scaffold_/,"",$1); print}' \
+"${INDIR}${BIM}_LD0.2.greml.bim" \
+> "${INDIR}${BIM}_LD0.2.greml.tmp.bim"
+
+#Replace the original .bim with the cleaned version
+mv "${INDIR}${BIM}_LD0.2.greml.tmp.bim" "${INDIR}${BIM}_LD0.2.greml.bim"
+
+#Copy the other files 
+cp "${INDIR}${BIM}_LD0.2.fam" "${INDIR}${BIM}_LD0.2.greml.fam"
+cp "${INDIR}${BIM}_LD0.2.ped" "${INDIR}${BIM}_LD0.2.greml.ped"
+cp "${INDIR}${BIM}_LD0.2.bed" "${INDIR}${BIM}_LD0.2.greml.bed"
+
+
+#2. Compute the genomic relationship matrix 
+gcta64 --bfile "${INDIR}${BIM}_LD0.2.greml" --maf 0.05 --make-grm --out "${INDIR}${BIM}_LD0.2.greml" --thread-num 4
+
+
+#Create the .phen file 
+awk '{print $1, $2, $6}' "${INDIR}${BIM}_LD0.2.ped" > "${INDIR}${BIM}_LD0.2.phen"
+
+#Compute narrow-sense heritability 
+gcta64 --grm "${INDIR}${BIM}_LD0.2.greml" \
+       --pheno "${INDIR}${BIM}_LD0.2.phen" \
+       --reml \
+       --out "${OUTDIR}${BIM}_LD0.2_h2"
 
 #       
 #       

@@ -25,7 +25,7 @@
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
 #SBATCH --cpus-per-task=1		# number of cores per job
 
-#SBATCH --array=1      	# job array
+#SBATCH --array=1-4%4      	# job array
 
 ### Ressources
 
@@ -305,7 +305,7 @@ KEEP_SAMPLES="${OUTDIR}${BASE}_filtered_2_Group${G}.filelist.txt"
 #plink --vcf "${OUTDIR}${BASE}_all_chr_SNP_GQ15_30mis_imiss_allrelated_Group${G}.vcf.gz" --allow-extra-chr --freq --out "${OUTDIR}${BASE}_all_chr_SNP_GQ15_30mis_imiss_allrelated_Group${G}" --const-fid --keep-allele-order --set-missing-var-ids @:#[Aspat]
 
 #2.1.10 Produce .raw file for export in R (MAF>0.05 and no related individuals for Fst estimates)
-plink --vcf "${OUTDIR}${BASE}_all_chr_SNP_GQ20_30mis_imiss_Group${G}.vcf.gz" --allow-extra-chr --maf 0.05  --recode A --out "${OUTDIR}${BASE}_all_chr_SNP_GQ20_30mis_imiss_Group${G}_maf0.05" --const-fid --keep-allele-order --set-missing-var-ids @:#[Aspat]
+#plink --vcf "${OUTDIR}${BASE}_all_chr_SNP_GQ20_30mis_imiss_Group${G}.vcf.gz" --allow-extra-chr --maf 0.05  --recode A --out "${OUTDIR}${BASE}_all_chr_SNP_GQ20_30mis_imiss_Group${G}_maf0.05" --const-fid --keep-allele-order --set-missing-var-ids @:#[Aspat]
 
 ##Produce pop file for locationID 
 #bcftools query -l "${OUTDIR}${BASE}_all_chr_SNP_GQ20_30mis_imiss_Group${G}.vcf.gz" | \
@@ -329,14 +329,20 @@ plink --vcf "${OUTDIR}${BASE}_all_chr_SNP_GQ20_30mis_imiss_Group${G}.vcf.gz" --a
 
 #vcftools --gzvcf "${INDIR}${BASE}_all_chr_SNP_annotated.vcf.gz" --keep "${KEEP_SAMPLES}" --remove-indels --remove-filtered-all --minGQ 20 --mac 1 --minDP 5 --minQ 30 --max-missing 0.8 --min-meanDP 5 --max-meanDP 30 --min-alleles 2 --max-alleles 2 --maf 0.05 --hwe 1e-6 --recode --recode-INFO-all --stdout | bgzip -c > "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_DP5_maf0.05_hwe_allrelated_Group${G}.vcf.gz"
 
+KEEP_SAMPLES="${OUTDIR}${BASE}_filtered_2_relat0.2_Group${G}.filelist.txt"
+
+vcftools --gzvcf "${INDIR}${BASE}_all_chr_SNP_annotated.vcf.gz" --keep "${KEEP_SAMPLES}" --remove-indels --remove-filtered-all --minGQ 20 --mac 1 --minDP 3 --minQ 30 --max-missing 0.8 --min-meanDP 5 --max-meanDP 30 --min-alleles 2 --max-alleles 2 --maf 0.01 --hwe 1e-8 --recode --recode-INFO-all --stdout | bgzip -c > "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_DP3_maf0.01_hwe_relat0.2_Group${G}.vcf.gz"
+
+vcftools --gzvcf "${INDIR}${BASE}_all_chr_SNP_annotated.vcf.gz" --keep "${KEEP_SAMPLES}" --remove-indels --remove-filtered-all --minGQ 15 --mac 1 --minDP 3 --minQ 30 --max-missing 0.8 --min-meanDP 5 --max-meanDP 30 --min-alleles 2 --max-alleles 2 --maf 0.01 --hwe 1e-8 --recode --recode-INFO-all --stdout | bgzip -c > "${OUTDIR}${BASE}_all_chr_SNP_GQ15_20mis_DP3_maf0.01_hwe_relat0.2_Group${G}.vcf.gz"
+
 #Joint filtration of both GBR populations
-cat "${OUTDIR}${BASE}_filtered_2_Group1.filelist.txt" \
-    "${OUTDIR}${BASE}_filtered_2_Group2.filelist.txt" \
-    > "${OUTDIR}${BASE}_filtered_2_Group12.filelist.txt"
+#cat "${OUTDIR}${BASE}_filtered_2_Group1.filelist.txt" \
+#    "${OUTDIR}${BASE}_filtered_2_Group2.filelist.txt" \
+#    > "${OUTDIR}${BASE}_filtered_2_Group12.filelist.txt"
     
 #vcftools --gzvcf "${INDIR}${BASE}_all_chr_SNP_annotated.vcf.gz" --keep "${OUTDIR}${BASE}_filtered_2_Group12.filelist.txt" --remove-indels --remove-filtered-all --minGQ 20 --mac 1 --minDP 5 --minQ 30 --max-missing 0.8 --min-meanDP 5 --max-meanDP 30 --min-alleles 2 --max-alleles 2 --maf 0.05 --hwe 1e-6 --recode --recode-INFO-all --stdout | bgzip -c > "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_DP5_maf0.05_hwe_allrelated_Group12.vcf.gz"
     
-vcftools --gzvcf "${INDIR}${BASE}_all_chr_SNP_annotated.vcf.gz" --keep "${OUTDIR}${BASE}_filtered_2_Group12.filelist.txt" --remove-indels --remove-filtered-all --minGQ 15 --mac 1 --minDP 5 --minQ 30 --max-missing 0.8 --min-meanDP 5 --max-meanDP 30 --min-alleles 2 --max-alleles 2 --maf 0.01 --hwe 1e-6 --recode --recode-INFO-all --stdout | bgzip -c > "${OUTDIR}${BASE}_all_chr_SNP_GQ15_20mis_DP5_maf0.01_hwe_allrelated_Group12.vcf.gz"
+#vcftools --gzvcf "${INDIR}${BASE}_all_chr_SNP_annotated.vcf.gz" --keep "${OUTDIR}${BASE}_filtered_2_Group12.filelist.txt" --remove-indels --remove-filtered-all --minGQ 15 --mac 1 --minDP 5 --minQ 30 --max-missing 0.8 --min-meanDP 5 --max-meanDP 30 --min-alleles 2 --max-alleles 2 --maf 0.01 --hwe 1e-6 --recode --recode-INFO-all --stdout | bgzip -c > "${OUTDIR}${BASE}_all_chr_SNP_GQ15_20mis_DP5_maf0.01_hwe_allrelated_Group12.vcf.gz"
 
 #Group1 : 634 samples / GQ20, 20mis : X SNPs / GQ20, 30mis : X SNPs / GQ15, 20mis : X SNPs / GQ15, 30mis : X SNPs
 #Group2 : 170 samples / GQ20, 20mis : X SNPs/ GQ20, 30mis : X SNPs/ GQ15, 20mis :  X SNPs/ GQ15, 30mis : X SNPs

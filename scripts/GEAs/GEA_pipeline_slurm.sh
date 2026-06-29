@@ -25,7 +25,7 @@
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
 #SBATCH --cpus-per-task=1		# number of cores per job
 
-#SBATCH --array=3,10%1   	# job array 1-6%2      
+#SBATCH --array=1-60%3   	# job array 1-6%2      
 
 ### Ressources
 
@@ -74,10 +74,80 @@ filt="sp_bg_imputed_maf0.05_gf95" #Post-imputation filter information
 #Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/RDA.Rmd', params = list(Group = '${G}', GQ = '${GQ}', MISS = '${MISS}', type = '${analysis}', vars = '${vars}',axes='${axes}',filt='${filt}'))"
 
 #1.2 Perform a RDA with environmental permutations to generate a null distribution
-G=1
+#G=3
+#permut=${SLURM_ARRAY_TASK_ID}
+#
+#Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/RDA_permutation.Rmd', params = list(Group = '${G}', GQ = '${GQ}', MISS = '${MISS}', type = '${analysis}', vars = '${vars}',axes='${axes}',filt='${filt}',permutation='${permut}'))"
+
+###############################################################################################
+########### 2. Aggregate SNP scores using the WZA method                     ##################
+###############################################################################################
+
+#Use the pvalues from the RDA to apply the WZA method (Booker 2023)
+#We observe LD decays rapidly within each population (r2<0.2 within 1-2kb). Following autho's recommandation we compute windows scores based on a window size larger than LD decay (5kb) and compare the results to other window sizes (10 and 20 kb). 
+
+#2.1 First we compute the WZA for the real data
+#G=${SLURM_ARRAY_TASK_ID} #Group ID : to select appropriate genotype file
+#GQ=15 #Genotype quality filter
+#MISS=30 #Missingness filter before imputation
+#analysis="multivariate" #Type of RDA (multivariate/univariate)
+#filt="sp_bg_imputed_maf0.05_gf95" #Post-imputation filter information
+#
+#VCF="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_${filt}"
+#
+#RDA_OUTPUT="RDA_fullmodel_Group${G}_GQ${GQ}_${MISS}miss_${filt}_locus_pvalues.txt"
+#
+#WINDOW_SIZES=(5000 10000 20000)
+#
+#for SIZE in "${WINDOW_SIZES[@]}"; do
+#  WZA_FILE="RDA_fullmodel_Group${G}_GQ${GQ}_${MISS}miss_${filt}_locus_pvalues_WZA_format_${SIZE}bp.csv"
+#  
+#  WZA_OUTPUT="RDA_fullmodel_Group${G}_GQ${GQ}_${MISS}miss_${filt}_WZA_${SIZE}bp.csv"
+#
+#  bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/WZA_slurm.sh \
+#  $SIZE \
+#  $VCF \
+#  $WZA_FILE \
+#  $RDA_OUTPUT \
+#  $WZA_OUTPUT
+#  F
+#  
+#done
+
+
+#2.2 Then we compute it for RDA based on environmental permutations
+GQ=15 #Genotype quality filter
+MISS=30 #Missingness filter before imputation
+analysis="multivariate" #Type of RDA (multivariate/univariate)
+filt="sp_bg_imputed_maf0.05_gf95" #Post-imputation filter information
+
+G=3
+VCF="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_${filt}"
+
 permut=${SLURM_ARRAY_TASK_ID}
 
-Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/RDA_permutation.Rmd', params = list(Group = '${G}', GQ = '${GQ}', MISS = '${MISS}', type = '${analysis}', vars = '${vars}',axes='${axes}',filt='${filt}',permutation='${permut}'))"
+RDA_OUTPUT="RDA_fullmodel_Group${G}_GQ${GQ}_${MISS}miss_${filt}_locus_pvalues_permut${permut}.txt"
+
+WINDOW_SIZES=(5000 10000 20000)
+
+for SIZE in "${WINDOW_SIZES[@]}"; do
+  WZA_FILE="RDA_fullmodel_Group${G}_GQ${GQ}_${MISS}miss_${filt}_locus_pvalues_permut${permut}_WZA_format_${SIZE}bp.csv"
+  
+  WZA_OUTPUT="RDA_fullmodel_Group${G}_GQ${GQ}_${MISS}miss_${filt}_permut${permut}_WZA_${SIZE}bp.csv"
+
+  bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/WZA_slurm.sh \
+  $SIZE \
+  $VCF \
+  $WZA_FILE \
+  $RDA_OUTPUT \
+  $WZA_OUTPUT \
+  T
+  
+done
+
+
+
+############### OLD VERSION OF THE SCRIPT #################""
 
 
 #1.Compute covariance matrix from vcf file (optional to add if already computed)
@@ -126,32 +196,9 @@ Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/G
 #Rscript -e 'rmarkdown::render('/home/hdenis/Coral-Genomics/Scripts/Assoc_studies/RDA_permutation_Global.Rmd', params = list(Group = '$G', relat = '$r', GQ='$GQ', type = '$t', vars = '$vars', axes = '$axes',replicate = '$INDEX'))'
 
 
-#3. Use the pvalues from the RDA to apply the WZA method (Booker 2023)
-#Using the source method so that variables don't need to be redefined here 
 
 
-##This was changed to also compute the WZA on windows shifted by 20kb 
-#G='1234'
-#G=${SLURM_ARRAY_TASK_ID}
-#GQ=15 #Genotype quality filter
-#r='0.2' #Max relatedness between individuals 
-##t='pRDA_host_pcs_MMMonly'
-##t='pRDA_MMMonly'
-#t='RDA_MMMonly'
-#
-#OUTDIR='/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_outputs/WZA/'
-#INDIR='/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_outputs/RDA/'
-#INFILE='${INDIR}RDA_locus_pvalues_Group${G}_GQ${GQ}_relat${r}_${t}.txt'
-#
-#WINDOW_SIZES=(5000 10000 20000 30000 40000 50000)
-#WINDOW_SIZES=(20000)
-#for SIZE in '${WINDOW_SIZES[@]}'; do
-#  OUTFILE='${INDIR}RDA_locus_pvalues_Group${G}_GQ${GQ}_relat${r}_${t}_WZA_format_${SIZE}bp.csv'
-#  OUTFILE_SHIFTED='${INDIR}RDA_locus_pvalues_Group${G}_GQ${GQ}_relat${r}_${t}_WZA_format_${SIZE}bp_shifted10kb.csv'
-#  WZA_OUTPUT='${OUTDIR}RDA_Group${G}_GQ${GQ}_relat${r}_${t}_WZA_${SIZE}bp.csv'
-#  WZA_OUTPUT_SHIFTED='${OUTDIR}RDA_Group${G}_GQ${GQ}_relat${r}_${t}_WZA_${SIZE}bp_shifted10kb.csv'
-#  source /home/hdenis/Coral-Genomics/Scripts/Assoc_studies/WZA.sh
-#done
+
 
 
 

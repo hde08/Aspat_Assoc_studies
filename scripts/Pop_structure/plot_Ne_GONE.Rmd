@@ -47,6 +47,11 @@ Ne_summary <- Ne_data %>%
 #2. Plot Ne change for each population 
 ```{r}
 #Make a single plot for LD decay across populations 
+Group_colors=c("#724b5e","#ed6b5e","#bfbff1","#feaf88","black","grey")
+names(Group_colors)=c("Group1","Group2","Group3","Group4","Group1_subsampled70","Group2_maf0.01")
+
+Ne_summary$Group=factor(Ne_summary$Group,levels=c("Group1","Group2","Group4","Group3","Group1_subsampled70","Group2_maf0.01"))
+
 Group_colors=c("#724b5e","#ed6b5e","#bfbff1","#feaf88")
 names(Group_colors)=c("Group1","Group2","Group3","Group4")
 

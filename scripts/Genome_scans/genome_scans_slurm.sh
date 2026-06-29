@@ -14,7 +14,7 @@
 #SBATCH -t 3-00:00:00
 
 #MEMORY
-#SBATCH --mem=20G # RAM per job given in megabytes (M), gigabytes (G), or terabytes (T)
+#SBATCH --mem=10G # RAM per job given in megabytes (M), gigabytes (G), or terabytes (T)
 
 
 #Output and error directory
@@ -169,46 +169,46 @@ cat ${INDIR}${VCF}_subsampled70_scaffold_?.nsl.out.100bins.norm > "${OUTDIR}${VC
 #Compute from python script from original study accessible at : https://github.com/ngarud/SelectionHapStats/
 #THis is ran on each chromosome separately
 
-tabix "${INDIR}${VCF}.vcf.gz"
-
-SAMPLES_N=$(bcftools query -l "${INDIR}${VCF}.vcf.gz" | wc -l)
-
-for chr in scaffold_{1..14}; do
-    
-    #1.2.3.1 Convert vcf.gz file to haplotype table 
-    bcftools query -r $chr \
-        -f '%POS\t%REF\t%ALT[\t%GT]\n' "${INDIR}${VCF}.vcf.gz" > "${INDIR}${VCF}_${chr}_raw_genotypes.txt"
-    
-    #1.2.3.2 Convert haplotype table to haplotype matrix
-    python /home/hdenis/Github/Aspat_Assoc_studies/scripts/Genome_scans/vcf_to_haplotypes.py "${INDIR}${VCF}_${chr}_raw_genotypes.txt" "${INDIR}${VCF}_${chr}_haplotypes.txt" $SAMPLES_N
-
-    #1.2.3.3 Compute haplotype 1 and 2 frequency (H1, H2, H12)
-    #Using a window size (number of SNPs) of 30 and 50 SNPs (approximately 3-8kb)
-    #This script utilizes python2
-    module load conda
-    conda activate h12_env
-    
-    python2 /home/hdenis/Github/Aspat_Assoc_studies/scripts/Genome_scans/H12_H2H1.py "${INDIR}${VCF}_${chr}_haplotypes.txt" $SAMPLES_N  \
-        -w 50 \
-        -j 10 \
-        -o "${INDIR}${VCF}_${chr}_H12.txt"
-    
-    #1.2.3.4 Detect H12 peaks 
-    python2 /home/hdenis/Github/Aspat_Assoc_studies/scripts/Genome_scans/H12peakFinder.py "${INDIR}${VCF}_${chr}_H12.txt" \
-        -o "${INDIR}${VCF}_${chr}_H12_peaks.txt" \
-        -t 0.1
-    
-    #1.2.3.5 Add chromosome information
-    awk -v chr=$chr 'BEGIN{OFS="\t"} {print chr, $0}' \
-        "${INDIR}${VCF}_${chr}_H12_peaks.txt" > "${INDIR}${VCF}_${chr}_H12_peaks_tagged.txt"
-
-done
-
-#1.2.3.6 Concatenate results across chromosomes 
-cat ${INDIR}${VCF}_scaffold_?_H12_peaks_tagged.txt > "${OUTDIR}${VCF}_all_chr_H12_peaks_tagged.txt"
-
-#Remove intermediary files 
-rm ${INDIR}${VCF}_scaffold_?_raw_genotypes.txt
-rm ${INDIR}${VCF}_scaffold_?_haplotypes.txt
-rm ${INDIR}${VCF}_scaffold_?_H12_peaks.txt
-rm ${INDIR}${VCF}_scaffold_?_H12_peaks_tagged.txt
+#tabix "${INDIR}${VCF}.vcf.gz"
+#
+#SAMPLES_N=$(bcftools query -l "${INDIR}${VCF}.vcf.gz" | wc -l)
+#
+#for chr in scaffold_{1..14}; do
+#    
+#    #1.2.3.1 Convert vcf.gz file to haplotype table 
+#    bcftools query -r $chr \
+#        -f '%POS\t%REF\t%ALT[\t%GT]\n' "${INDIR}${VCF}.vcf.gz" > "${INDIR}${VCF}_${chr}_raw_genotypes.txt"
+#    
+#    #1.2.3.2 Convert haplotype table to haplotype matrix
+#    python /home/hdenis/Github/Aspat_Assoc_studies/scripts/Genome_scans/vcf_to_haplotypes.py "${INDIR}${VCF}_${chr}_raw_genotypes.txt" "${INDIR}${VCF}_${chr}_haplotypes.txt" $SAMPLES_N
+#
+#    #1.2.3.3 Compute haplotype 1 and 2 frequency (H1, H2, H12)
+#    #Using a window size (number of SNPs) of 30 and 50 SNPs (approximately 3-8kb)
+#    #This script utilizes python2
+#    module load conda
+#    conda activate h12_env
+#    
+#    python2 /home/hdenis/Github/Aspat_Assoc_studies/scripts/Genome_scans/H12_H2H1.py "${INDIR}${VCF}_${chr}_haplotypes.txt" $SAMPLES_N  \
+#        -w 50 \
+#        -j 10 \
+#        -o "${INDIR}${VCF}_${chr}_H12.txt"
+#    
+#    #1.2.3.4 Detect H12 peaks 
+#    python2 /home/hdenis/Github/Aspat_Assoc_studies/scripts/Genome_scans/H12peakFinder.py "${INDIR}${VCF}_${chr}_H12.txt" \
+#        -o "${INDIR}${VCF}_${chr}_H12_peaks.txt" \
+#        -t 0.1
+#    
+#    #1.2.3.5 Add chromosome information
+#    awk -v chr=$chr 'BEGIN{OFS="\t"} {print chr, $0}' \
+#        "${INDIR}${VCF}_${chr}_H12_peaks.txt" > "${INDIR}${VCF}_${chr}_H12_peaks_tagged.txt"
+#
+#done
+#
+##1.2.3.6 Concatenate results across chromosomes 
+#cat ${INDIR}${VCF}_scaffold_?_H12_peaks_tagged.txt > "${OUTDIR}${VCF}_all_chr_H12_peaks_tagged.txt"
+#
+##Remove intermediary files 
+#rm ${INDIR}${VCF}_scaffold_?_raw_genotypes.txt
+#rm ${INDIR}${VCF}_scaffold_?_haplotypes.txt
+#rm ${INDIR}${VCF}_scaffold_?_H12_peaks.txt
+#rm ${INDIR}${VCF}_scaffold_?_H12_peaks_tagged.txt

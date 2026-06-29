@@ -240,9 +240,22 @@ rownames(env)=env$IID
 #Remove individuals genotypes from reef sites with &lt; 5 individuals 
 rownames(genotypes)=genotypes$IID
 genotypes=genotypes %&gt;% dplyr::select(-c(FID,IID,PAT,MAT,SEX,PHENOTYPE))
-genotypes=genotypes[env$IID,]
+genotypes=genotypes[env$IID,]</code></pre>
+<p>#Permute environmental conditions across reefs</p>
+<pre class="r"><code>env_reef_perm =env %&gt;%
+    distinct(locationID, .keep_all = TRUE) %&gt;%
+    dplyr::select(-c(IID))
 
-env=env %&gt;% dplyr::select(-c(IID,locationID))</code></pre>
+env_reef_perm$locationID=sample(env_reef_perm$locationID)
+
+original_order=env$IID
+
+#Map permutted environmental conditions back to individuals
+env_perm=env_reef_perm[match(env$locationID,env_reef_perm$locationID),]
+env_perm$IID=env$IID
+rownames(env_perm)=env_perm$IID
+
+env=env_perm %&gt;% dplyr::select(-c(IID,locationID))</code></pre>
 <p>#Standardize environmental predictors</p>
 <pre class="r"><code>env=scale(env,center=TRUE,scale=TRUE)
 env=data.frame(env)
@@ -250,9 +263,6 @@ env=data.frame(env)
 #Recover scaling coefficients
 scale_env=attr(env,&#39;scaled:scale&#39;)
 center_env=attr(env,&#39;scaled:center&#39;)</code></pre>
-<p>#Permute individuals across reefs</p>
-<pre class="r"><code>#Shuffle predictors while retaining the correlation between environmental predictors
-env[,] &lt;- env[sample(nrow(env)),]</code></pre>
 <p>#Perform the RDA based Genome scan</p>
 <pre class="r"><code>if(type==&quot;multivariate&quot;){
  formula=as.formula(paste(&quot;genotypes&quot;,paste(colnames(env),collapse=&quot;+&quot;),sep=&quot;~&quot;))

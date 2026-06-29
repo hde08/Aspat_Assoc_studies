@@ -82,8 +82,24 @@ rownames(env)=env$IID
 rownames(genotypes)=genotypes$IID
 genotypes=genotypes %>% dplyr::select(-c(FID,IID,PAT,MAT,SEX,PHENOTYPE))
 genotypes=genotypes[env$IID,]
+```
 
-env=env %>% dplyr::select(-c(IID,locationID))
+#Permute environmental conditions across reefs 
+```{r}
+env_reef_perm =env %>%
+    distinct(locationID, .keep_all = TRUE) %>%
+    dplyr::select(-c(IID))
+
+env_reef_perm$locationID=sample(env_reef_perm$locationID)
+
+original_order=env$IID
+
+#Map permutted environmental conditions back to individuals
+env_perm=env_reef_perm[match(env$locationID,env_reef_perm$locationID),]
+env_perm$IID=env$IID
+rownames(env_perm)=env_perm$IID
+
+env=env_perm %>% dplyr::select(-c(IID,locationID))
 ```
 
 #Standardize environmental predictors
@@ -96,12 +112,7 @@ scale_env=attr(env,'scaled:scale')
 center_env=attr(env,'scaled:center')
 ```
 
-#Permute individuals across reefs 
-```{r}
 
-#Shuffle predictors while retaining the correlation between environmental predictors
-env[,] <- env[sample(nrow(env)),]
-```
 
 
 #Perform the RDA based Genome scan 

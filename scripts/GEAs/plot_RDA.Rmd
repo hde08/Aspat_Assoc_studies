@@ -1,0 +1,244 @@
+---
+title: "Popgen_Assoc_studies"
+author: "Hugo DENIS"
+date: "2025-02-18"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# R script to perform sensitivity analyses prior to running final models 
+
+```{r}
+library(ggplot2)
+library(dplyr)
+library(vegan)
+library(tibble)
+library(corrplot)
+library(ggpubr)
+library(ggpmisc)
+```
+
+#Load data 
+```{r}
+path="C:/Users/Hugo/Documents/Data/3rd_manuscript_data/"
+figpath="C:/Users/Hugo/Documents/Figures/3rd_manuscript_figures/"
+
+#Size of chromosomes to convert SNPs position within chrosomes to a global position along the genome 
+bed=read.table(paste0(path,"Reference_genome/Amil_scaffolds_final_v3_windows_10000bp.bed"),col.names=c("chr","start","end","windows_name"))
+chr_size=bed  %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>% arrange(chr_num) %>% group_by(chr_num) %>% summarise(size=max(end)-min(start)) %>% mutate(cumsize=cumsum(size)) %>% mutate(mid_point=round(cumsize-size/2))
+chr_size$cumsize_prev=c(0,chr_size$cumsize[1:13])
+
+#Metadata
+metadata=read.table(paste0(path,"Colony_metadata_Aspat_GBR_NC.txt"),header=T,sep="\t")
+site_metadata=metadata %>% group_by(locationID) %>% dplyr::summarize(Lon=mean(as.numeric(Lon),na.rm=T),Lat=mean(as.numeric(Lat),na.rm=T),N=n(),MMM=mean(MMM_5km),Geographic_cluster=unique(Geographic_cluster))
+```
+
+#1. Plot individuals and loci distribution in RDA space (RDA within populations)
+```{r}
+#Define FDR
+target_q <- 0.01
+#Define FWER
+target_p <-0.01
+
+GQ="15"
+type="RDA"
+r="0.2"
+
+chr_colors <- rep(c("grey60", "lightblue"), length.out = length(unique(chr_size$chr_num)))
+chr_colors=c(chr_colors,"red","orange")
+
+for(Group in c("1","3","4")){
+  
+  
+  #Read RDA-derived p-values 
+  rda=read.table(paste0(path,"RDA_results/RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,".txt"),header=T) %>% mutate(Group=Group,GQ=GQ,type=type,relat=r)
+  rda$chr_num=as.numeric(sub(".*_","",sub("\\:.*","",rda$locus)))
+  rda$pos=as.numeric(sub(".*:","",sub("\\[.*","",rda$locus)))
+  
+  #Read RDA model
+  #Plot outliers loci in RDA space (both correction)
+  rda_model=readRDS(paste0(path,"RDA_results/RDA_finalmodel_Group",Group,"_GQ",GQ,"_relat",r,"_",type,".rds"))
+  
+  #Define FWER
+  thres_bonff <- target_p/length(rda$p.values)
+  
+  #Identify outliers loci based on se thresholds 
+  outliers1=rda$locus[rda$q.values < target_q]
+  outliers2=rda$locus[rda$p.values < thres_bonff]
+    
+  ## Formatting table for ggplot
+  locus_scores <- scores(rda_model, choices=c(1:2), display="species", scaling="none")
+  TAB_loci <- data.frame(names = row.names(locus_scores), locus_scores)
+  TAB_loci$type <- "neutral"
+  TAB_loci$type[TAB_loci$names%in%outliers1] <- "outlier1"
+  TAB_loci$type[TAB_loci$names%in%outliers2] <- "outlier2"
+    
+  TAB_loci$type <- factor(TAB_loci$type, levels = c("neutral", "outlier1","outlier2"))
+  TAB_loci <- TAB_loci[order(TAB_loci$type),]
+  TAB_var <- as.data.frame(scores(rda_model, choices=c(1,2), display="bp")) # pull the biplot scores
+    
+  #Percentage of constrained variance explained by first axes
+  eigenvalues <- rda_model$CCA$eig
+  # Calculate the percentage of variance explained by each axis
+  variance_explained <- eigenvalues / sum(eigenvalues) * 100
+  RDA1_percent <- round(variance_explained[1], 1)
+  RDA2_percent <- round(variance_explained[2], 1)
+    
+  #Scale the size of arrows on the plot 
+  scale1=abs(min(TAB_loci$RDA1)*20)
+    
+  coeff=1.1*scale1/max(abs(TAB_var$RDA1))
+    
+  # TAB_loci=TAB_loci %>% slice_head(n=1000)
+  # TAB_loci$type[100]="outlier1"
+  # TAB_loci$type[101]="outlier2"
+    
+  #Shorten variable names 
+  row.names(TAB_var)[row.names(TAB_var)=="DHW_max_5km"]="Max DHW"
+  row.names(TAB_var)[row.names(TAB_var)=="SSTmax_99th_percentile_5km"]="99th % Max SST"
+  row.names(TAB_var)[row.names(TAB_var)=="DHW_freq_sup8_5km"]="DHW>8 Freq"
+  row.names(TAB_var)[row.names(TAB_var)=="DHW_freq_sup4_5km"]="DHW>4 Freq"
+  row.names(TAB_var)[row.names(TAB_var)=="DHW_avg_5km"]="mean DHW"
+  row.names(TAB_var)[row.names(TAB_var)=="Kd490_median"]="Turbidity"
+  row.names(TAB_var)[row.names(TAB_var)=="Depth_corrected"]="Depth"
+  row.names(TAB_var)[row.names(TAB_var)=="Chla_median"]="Chla"
+  row.names(TAB_var)[row.names(TAB_var)=="kurtosis_5km"]="SST kurtosis"
+  
+  row.names(TAB_var)=sub("_5km","",row.names(TAB_var))
+  row.names(TAB_var)=sub("_"," ",row.names(TAB_var))
+  
+  maxRDA1=max(abs(TAB_var$RDA1))
+  maxRDA2=max(abs(TAB_var$RDA2))
+  nudgex=maxRDA1/60
+  nudgey=maxRDA2/70
+  
+  TAB_var$nudgex=if_else(TAB_var$RDA1>=0,nudgex,-nudgex)
+  TAB_var$nudgey=if_else(TAB_var$RDA2>=0,nudgey,-nudgey)
+  
+  #Plot loci distribution 
+  rda_biplot=ggplot()+
+    geom_point(data = TAB_loci %>% subset(type=="neutral"), aes(x=RDA1*20, y=RDA2*20), size = 4,alpha=0.8,colour="gray90") +
+    geom_point(data = TAB_loci %>% subset(type!="neutral"), aes(x=RDA1*20, y=RDA2*20,colour = type), size = 4,alpha=0.8)+
+    geom_hline(yintercept=0, linetype="dashed", color = "black", size=0.6) +
+    geom_vline(xintercept=0, linetype="dashed", color = "black", size=0.6) +
+    scale_color_manual(values = c("orange", "red"),labels=as_labeller(c("outlier1"=paste0("FDR<",target_q),"outlier2"=paste0("FWER<",target_p))),name="") +
+    geom_segment(data = TAB_var, aes(xend=coeff*RDA1, yend=coeff*RDA2, x=0, y=0), colour="black", size=1.2, linetype=1, arrow=arrow(length = unit(0.04, "npc"))) +
+    geom_label(data = TAB_var, aes(x=(coeff*RDA1)+nudgex, y=(coeff*RDA2)+nudgey, label = row.names(TAB_var)), size = 7) +
+    xlab(paste0("RDA1 (",as.character(RDA1_percent),"%)")) + ylab(paste0("RDA2 (",as.character(RDA2_percent),"%)")) +theme_minimal()+ theme(title=element_text(size=25,colour="black"),axis.text.x = element_text(size=25,colour="black"),axis.text.y = element_text(size=25,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),plot.background =element_rect(fill="white",color="transparent")) + theme(legend.position=c(0.1,0.1)) + coord_cartesian(clip = "off") +
+    scale_x_continuous(limits = ggpmisc::symmetric_limits) +
+    scale_y_continuous(limits = ggpmisc::symmetric_limits)+ guides(color = guide_legend(override.aes = list(size = 5))) 
+  
+  ggsave(rda_biplot,filename=paste0(figpath,type,"_Group",Group,"_GQ",GQ,"_r",r,"_loci_biplot.png"),width=12,height=10,dpi=320)
+  
+  
+  #Plot individuals distribution 
+  individual_scores <- data.frame(vegan::scores(rda_model, display = "sites"))
+  individual_scores$wgsID_short=rownames(individual_scores)  
+  individual_scores=individual_scores %>% merge(metadata %>% dplyr::select(wgsID_short,locationID),by="wgsID_short")
+  
+  scale1=abs(min(individual_scores$RDA1)*1)
+  coeff=0.9*scale1/max(abs(TAB_var$RDA1))
+  
+  rda_biplot=ggplot()  +
+    geom_point(data = individual_scores, aes(x=RDA1, y=RDA2, colour = locationID), size = 4,alpha=0.8)+
+    geom_hline(yintercept=0, linetype="dashed", color = "black", size=0.6) +
+    geom_vline(xintercept=0, linetype="dashed", color = "black", size=0.6) +
+    geom_segment(data = TAB_var, aes(xend=coeff*RDA1, yend=coeff*RDA2, x=0, y=0), colour="black", size=1.2, linetype=1, arrow=arrow(length = unit(0.04, "npc"))) +
+    ggrepel::geom_label_repel(data = TAB_var, aes(x=(coeff*RDA1)+nudgex, y=(coeff*RDA2)+nudgey, label = row.names(TAB_var)), size = 7) +
+    xlab(paste0("RDA1 (",as.character(RDA1_percent),"%)")) + ylab(paste0("RDA2 (",as.character(RDA2_percent),"%)")) +
+    guides(color=guide_legend(title="Reef"))+theme_minimal()+ theme(title=element_text(size=25,colour="black"),axis.text.x = element_text(size=25,colour="black"),axis.text.y = element_text(size=25,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),plot.background =element_rect(fill="white",color="transparent")) + theme(legend.position="right") + coord_cartesian(clip = "off") +
+    scale_x_continuous(limits = ggpmisc::symmetric_limits) +
+    scale_y_continuous(limits = ggpmisc::symmetric_limits)
+  
+  ggsave(rda_biplot,filename=paste0(figpath,type,"_Group",Group,"_GQ",GQ,"_r",r,"_individual_biplot.png"),width=12,height=10,dpi=320)
+}
+```
+
+#Plot Manhatan plots across populations
+#Combine with a Manhatan plot of PicMin across populations
+#Annotate with genomic function
+#On the side show the distrubution of number of windows found in common depending on significant thresholds 
+```{r}
+chr_colors <- rep(c("grey60", "lightblue"), length.out = length(unique(chr_size$chr_num)))
+chr_colors=c(chr_colors,"red","orange")
+
+for(Group in c("1","3","4")){
+  
+  #Read RDA-derived p-values 
+  rda=read.table(paste0(path,"RDA_results/RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,".txt"),header=T) %>% mutate(Group=Group,GQ=GQ,type=type,relat=r)
+  rda$chr_num=as.numeric(sub(".*_","",sub("\\:.*","",rda$locus)))
+  rda$pos=as.numeric(sub(".*:","",sub("\\[.*","",rda$locus)))
+  
+  #Compute cumulative SNPs position for plotting 
+  rda <- rda %>%
+  arrange(chr_num, pos) %>%
+  left_join(chr_size, by = "chr_num") %>%
+  mutate(
+    cumpos =pos+cumsize_prev) %>%
+  ungroup()
+    
+  #Assign different color to SNPs with q-value below target
+  rda$chr_num=ifelse(rda$q.values <target_q, 16, rda$chr_num)
+    
+  #Get the p-value from this dataset corresponding to a q-value 
+  if(sum(rda$q.values < target_q)>0){
+    p_corresponding=max(rda$p.values[rda$q.values< target_q])
+  }else{
+    p_corresponding=NA
+  }
+  
+  #Define FWER
+  thres_bonff <- target_p/length(rda$p.values)
+  rda$chr_num=ifelse(rda$p.values < thres_bonff, 15, rda$chr_num)
+  
+  manhattan_plot=rda %>%  ggplot(aes(y=-log10(p.values),x=cumpos,color=factor(chr_num)))+
+    geom_point(alpha = 0.8, size = 2)  + theme_minimal() +  # Scatter plot
+    scale_color_manual(values = chr_colors) +  # Alternating grey & light blue
+    geom_hline(yintercept = -log10(p_corresponding), linetype = "dashed", color = "black") +  # Alternating grey & light blue
+    geom_hline(yintercept = -log10(thres_bonff), linetype = "dashed", color = "black") +
+    scale_x_continuous(breaks=chr_size$mid_point,labels=chr_size$chr_num) + theme(title=element_text(size=25,colour="black"),axis.text.x = element_text(size=30,colour="black"),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm")) + labs(x="Chromosome #",y = expression(-log[10](P)),title=paste0(type,", Group",Group,", GQ",GQ,", r<",r)) +theme(legend.position="none",plot.background = element_rect(fill="white",color="transparent")) 
+  
+  ggsave(manhattan_plot,filename=paste0(figpath,type,"_Group",Group,"_GQ",GQ,"_r",r,"_manhatan_plot.png"),width=16,height=10,dpi=320)
+}
+```
+
+#Save most significant SNPs from RDA for genomic prediction models 
+```{r}
+#1. Save top 10,000 SNPs identified in each population 
+SNP_summary=data.frame()
+
+GQ="15"
+type="RDA"
+r="0.2"
+
+chr_colors <- rep(c("grey60", "lightblue"), length.out = length(unique(chr_size$chr_num)))
+chr_colors=c(chr_colors,"red","orange")
+
+for(Group in c("1","3","4")){
+  rda=read.table(paste0(path,"RDA_results/RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,".txt"),header=T) %>% mutate(Group=Group,GQ=GQ,type=type,relat=r)
+  rda$chr_num=as.numeric(sub(".*_","",sub("\\:.*","",rda$locus)))
+  rda$pos=as.numeric(sub(".*:","",sub("\\[.*","",rda$locus)))
+  rda <- rda %>% arrange(chr_num, pos) %>% left_join(chr_size, by = "chr_num") %>% mutate(
+      cumpos =pos+cumsize_prev) %>%
+    ungroup()
+  
+  top_snps=rda %>% arrange(p.values) %>% slice_head(n=10000)
+  write.table(top_snps,paste0(path,"RDA_results//RDA_top10k_SNPs_Group",Group,"_GQ",GQ,"_relat",r,".txt"),row.names=F,quote=F)
+}
+
+for(Group in c("1","3","4")){
+  rda=read.table(paste0(path,"RDA_results/RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,"_MMMonly.txt"),header=T) %>% mutate(Group=Group,GQ=GQ,type=type,relat=r)
+  rda$chr_num=as.numeric(sub(".*_","",sub("\\:.*","",rda$locus)))
+  rda$pos=as.numeric(sub(".*:","",sub("\\[.*","",rda$locus)))
+  rda <- rda %>% arrange(chr_num, pos) %>% left_join(chr_size, by = "chr_num") %>% mutate(
+      cumpos =pos+cumsize_prev) %>%
+    ungroup()
+  
+  top_snps=rda %>% arrange(p.values) %>% slice_head(n=10000)
+  write.table(top_snps,paste0(path,"RDA_results//RDA_MMMonly_top10k_SNPs_Group",Group,"_GQ",GQ,"_relat",r,".txt"),row.names=F,quote=F)
+}
+```
+
