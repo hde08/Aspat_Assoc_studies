@@ -75,7 +75,8 @@ indivs=files %>% lapply(function(x)read.table(x,col.names=c("IID")) %>% mutate(r
 
 #2 Compute BLUE of Single measurement traits : Chl under high heat (+6°C) 
 
-#2.1 Format the data 
+#2.1 Format the data for each dataset separately 
+#Since site (locationID) is included as a factor in the BLUE, it is not necessary to separate the Central/North GBR and South GBR datasets at this stage
 ```{r}
 set.seed(42)
 
@@ -96,22 +97,35 @@ RedInt_6C_NC <- RedInt_raw_NC %>%
 
 ```
 
-#2.2 Recompute repeatability 
+#2.2 Compute trait repeatability (t)
 ```{r}
+#For NDVI
 fit_rep      <- lmer(MeanNDVI ~ locationID + temp_within_site + (1|eventID),
                      data = NDVI_6C_GBR )
 vc           <- as.data.frame(VarCorr(fit_rep))
 sigma2_col   <- vc$vcov[vc$grp == "eventID"]
 sigma2_resid <- vc$vcov[vc$grp == "Residual"]
-sigma2_P     <- sigma2_col + sigma2_resid
-t_rep        <- sigma2_col / sigma2_P
+sigma2_P_NDVI     <- sigma2_col + sigma2_resid
+t_rep_NDVI        <- sigma2_col / sigma2_P_NDVI
 
-cat(sprintf("Repeatability t = %.3f  sigma2_P = %.5f\n", t_rep, sigma2_P))
+cat(sprintf("NDVI Repeatability t = %.3f  sigma2_P = %.5f\n", t_rep_NDVI, sigma2_P_NDVI))
+
+#For RedInt
+fit_rep      <- lmer(Invert_Red.adj ~ locationID + temp_within_site + (1|eventID),
+                     data = RedInt_6C_NC )
+vc           <- as.data.frame(VarCorr(fit_rep))
+sigma2_col   <- vc$vcov[vc$grp == "eventID"]
+sigma2_resid <- vc$vcov[vc$grp == "Residual"]
+sigma2_P_RedInt     <- sigma2_col + sigma2_resid
+t_rep_RedInt        <- sigma2_col / sigma2_P_RedInt 
+
+cat(sprintf("RedInt Repeatability t = %.3f  sigma2_P = %.5f\n", t_rep_RedInt, sigma2_P_RedInt))
 ```
 
-#Beta testing 
+#2.3. Create full model
+#This is not required to compute the BLUE
+#This is only used for beta testing to confirm that results are equivalent 
 ```{r}
-
 maf=0.3
 colonies <- unique(NDVI_6C_GBR$eventID)
 n_col    <- length(colonies)
@@ -128,8 +142,12 @@ se1  <- sqrt(vcov(fit1)["SNP", "SNP"])
 
 cat(sprintf("\nMethod 1 (repeated measures):   beta = %.5f  SE = %.5f\n",
             b1, se1))
+```
 
-# now 2-stage analysis
+#2.4 Compute +6C BLUE 
+```{r}
+#For NDVI 
+
 # ── Stage 1 ───────────────────────────────────────────────────────────────────
 
 fit_stage1 <- lm(MeanNDVI ~ locationID + temp_within_site + eventID,
@@ -169,19 +187,74 @@ n_per_col <- NDVI_6C_GBR |>
   group_by(eventID) |>
   summarise(n = n(), .groups = "drop")
 
-blue_df <- col_df_fx |>
+blue_df_NDVI <- col_df_fx |>
   left_join(NDVI_6C_GBR |> distinct(eventID, locationID), by = "eventID") |>
   left_join(site_df, by = "locationID") |>
   mutate(BLUE = mu + site_effect + colony_effect) |>
   left_join(n_per_col, by = "eventID") |>
-  mutate(n_eff  = n / (1 + (n - 1) * t_rep),
+  mutate(n_eff  = n / (1 + (n - 1) * t_rep_NDVI),
          weight = n_eff) |>
   left_join(snp_df, by = "eventID")
+
+
+#For RedInt
+
+# ── Stage 1 ───────────────────────────────────────────────────────────────────
+fit_stage1 <- lm(Invert_Red.adj ~ locationID + temp_within_site + eventID,
+                     data = RedInt_6C_NC )
+coefs <- coef(fit_stage1)
+mu    <- coefs["(Intercept)"]
+
+# Site effects
+site_coefs <- coefs[grepl("^locationID", names(coefs)) &
+                      !grepl("temp_within_site", names(coefs))]
+site_df <- data.frame(
+  locationID = gsub("^locationID", "", names(site_coefs)),
+  site_effect = unname(site_coefs)
+) |>
+  bind_rows(data.frame(
+    locationID = setdiff(unique(RedInt_6C_NC$locationID),
+                          gsub("^locationID", "", names(site_coefs))),
+    site_effect = 0))
+
+# Colony effects (NA = reference colony within site, set to 0)
+col_coefs <- coefs[grepl("^eventID", names(coefs))]
+col_df_fx <- data.frame(
+  eventID        = gsub("^eventID", "", names(col_coefs)),
+  colony_effect = ifelse(is.na(unname(col_coefs)), 0, unname(col_coefs))
+) |>
+  bind_rows(data.frame(
+    eventID        = setdiff(unique(RedInt_6C_NC$eventID),
+                            gsub("^eventID", "", names(col_coefs))),
+    colony_effect = 0))
+
+# ── BLUE = mu + site + colony ─────────────────────────────────────────────────
+# note, BLUE can either be mu + site + colony OR mu + colony doesn't matter
+# however, site is always in 2nd stage, as colony effects nested within site
+# otherwise residual variance is messed up & model not equivalent to above
+#
+n_per_col <- RedInt_6C_NC |>
+  group_by(eventID) |>
+  summarise(n = n(), .groups = "drop")
+
+blue_df_RedInt <- col_df_fx |>
+  left_join(RedInt_6C_NC |> distinct(eventID, locationID), by = "eventID") |>
+  left_join(site_df, by = "locationID") |>
+  mutate(BLUE = mu + site_effect + colony_effect) |>
+  left_join(n_per_col, by = "eventID") |>
+  mutate(n_eff  = n / (1 + (n - 1) * t_rep_RedInt),
+         weight = n_eff) |>
+  left_join(snp_df, by = "eventID")
+
+```
+
+#2.5 Groundtruh weighted BLUE with full model 
+```{r}
 
 # ── Stage 2 ───────────────────────────────────────────────────────────────────
 # fit the weighted model on the BLUE
 #
-fit2 <- lm(BLUE ~ locationID + SNP, weights = weight, data = blue_df)
+fit2 <- lm(BLUE ~ locationID + SNP, weights = weight, data = blue_df_NDVI)
 b2   <- coef(fit2)["SNP"]
 se2  <- sqrt(vcov(fit2)["SNP", "SNP"])
 
@@ -196,6 +269,7 @@ cat(sprintf("SE ratio   = %.4f\n", se2 / se1))
 # also same estimates for SNP effect and s.e. as above full model
 ```
 
+
 #Compare BLUEs with previous average corrected by differences in experimental temperatures
 ```{r}
 g="Group1"
@@ -205,7 +279,7 @@ meanNDVI_6C=read.table(paste0(path,"Phenotypic_data/","Chlorophyll_",m,"_raw_",g
 
 
 
-BLUE_mean_df=meanNDVI_6C %>% merge(blue_df %>% dplyr::select(eventID,BLUE),by="eventID")
+BLUE_mean_df=meanNDVI_6C %>% merge(blue_df_NDVI %>% dplyr::select(eventID,BLUE),by="eventID")
 
 title_text_size=25
 axis_text_size=20
@@ -242,5 +316,74 @@ BLUE_mean_cor=BLUE_mean_df%>%
   )
 
 ggsave(BLUE_mean_cor,filename=paste0(figpath,"BLUE_meanNDVI_correlation_GBR.png"),width=20,height=18,dpi=320)
+
+g="Group3"
+m="6C"
+meanRedInt_6C=read.table(paste0(path,"Phenotypic_data/","Chlorophyll_",m,"_raw_",g,".txt"),header=T) %>% mutate(eventID=sub(".*2023_","",IID))
+
+
+
+BLUE_mean_df=meanRedInt_6C%>% merge(blue_df_RedInt %>% dplyr::select(eventID,BLUE),by="eventID")
+
+title_text_size=25
+axis_text_size=20
+BLUE_mean_cor=BLUE_mean_df%>%
+  ggplot(aes(x=Phenotype,y=BLUE))+
+  geom_point( size = 5,alpha=1) +
+  geom_smooth(method='lm', formula= y~x,size=1.5) + 
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black"),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "none")+
+  labs(x="Temp-adjusted mean NDVI",y="NDVI BLUE")+
+  stat_cor(
+    method = "pearson",
+    label.x.npc = "center",
+    label.y.npc = "bottom",
+    size = 10,
+    digits = 3,
+    color="black",
+    aes(label = paste(
+      ..r.label..,  # correlation coefficient
+      ..p.label..,  # p-value
+      sep = "~`,`~"
+    ))
+  )
+
+ggsave(BLUE_mean_cor,filename=paste0(figpath,"BLUE_meanNDVI_correlation_NC.png"),width=20,height=18,dpi=320)
+```
+
+#Save +6C BLUEs for use in GCTA and GEMMA 
+#Save to correct format
+```{r}
+indivs$eventID=if_else(indivs$Group %in% c("Group3","Group4"),sub(".*2023_","",indivs$IID),paste0("Aspat_",sub(".*_","",indivs$IID)))
+
+blue_df=rbind(blue_df_NDVI %>% dplyr::select(eventID,BLUE),
+              blue_df_RedInt %>% dplyr::select(eventID,BLUE))
+
+blue_df=blue_df %>% merge(indivs %>% dplyr::select(IID,Group,eventID),by="eventID")
+
+m="6C"
+for(g in unique(blue_df$Group)){
+  
+  BLUE_sub=indivs %>% subset(Group==g) %>% merge(blue_df %>% subset(Group==g) %>% mutate(FID=0) %>% ungroup() %>% dplyr::select(FID,eventID,BLUE),by.x="eventID",by.y="eventID",all.x=T) %>% dplyr::select(FID,IID,BLUE)
+  
+  colnames(BLUE_sub)=c("FID","IID","Phenotype")
+  BLUE_sub$Phenotype[is.na(BLUE_sub$Phenotype)]=-9
+  
+  print(nrow(BLUE_sub))
+  
+  write.table(BLUE_sub,paste0(path,"Phenotypic_data/","Chlorophyll_",m,"_BLUE_",g,".txt"),quote=F,row.names=F)
+}
+
 ```
 
