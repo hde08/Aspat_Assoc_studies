@@ -25,7 +25,7 @@
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
 #SBATCH --cpus-per-task=4		# number of cores per job
 
-#SBATCH --array=1     	# job array
+#SBATCH --array=1-3%3     	# job array
 
 ### Ressources
 
@@ -70,6 +70,7 @@ rm $PBS_NODEFILE
 
 INDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Geno_pheno_data/"
 OUTDIR="/home/hdenis/Github/Aspat_Assoc_studies/results/heritability/"
+COVAR_DIR="/home/hdenis/Github/Aspat_Assoc_studies/data/GWAS_covariates/"
 
 G=${SLURM_ARRAY_TASK_ID}
 GQ=15
@@ -80,20 +81,34 @@ METRIC="ED25_RINT"
 #METRIC="ED25_sitecentered_RINT"
 #METRIC="ED50_sitecentered_raw"
 METRIC="ED25_sitecentered_raw"
+
+METRIC="ED25_raw"
 #METRIC="9C_raw"
 METRIC="6C_sitecentered_raw"
 
-#TRAIT="In_situ_MIG"
-#METRIC="raw"
+TRAIT="In_situ_MIG"
+METRIC="raw"
 #
-#TRAIT="In_situ_mortality"
-#METRIC="binary"
+TRAIT="In_situ_mortality"
+METRIC="binary"
 
 BIM="aspat_SNP_GQ${GQ}_${MISS}mis_relat0.2_Group${G}_imputed_maf0.05_gf95_${TRAIT}_${METRIC}"
 
 BIM="aspat_clean_all_chr_SNP_GQ20_10mis_DP10_maf0.05_hwe_allrelated_Group${G}_${TRAIT}_${METRIC}"
 
 BIM="aspat_clean_all_chr_SNP_GQ20_20mis_DP5_maf0.05_hwe_allrelated_Group${G}_${TRAIT}_${METRIC}"
+
+BIM="aspat_clean_all_chr_SNP_GQ15_20mis_DP3_maf0.01_hwe_relat0.2_Group${G}_${TRAIT}_${METRIC}"
+
+BIM="aspat_clean_all_chr_SNP_GQ15_10mis_DP3_maf0.01_hwe_relat0.2_Group${G}_${TRAIT}_${METRIC}"
+
+BIM="aspat_clean_all_chr_SNP_GQ15_05mis_DP3_maf0.01_hwe_relat0.2_Group${G}_${TRAIT}_${METRIC}"
+
+BIM="aspat_clean_all_chr_SNP_GQ20_20mis_DP3_maf0.01_hwe_relat0.2_Group${G}_${TRAIT}_${METRIC}"
+
+#BIM="aspat_clean_all_chr_SNP_GQ20_10mis_DP3_maf0.01_hwe_relat0.2_Group${G}_${TRAIT}_${METRIC}"
+#
+#BIM="aspat_clean_all_chr_SNP_GQ20_05mis_DP3_maf0.01_hwe_relat0.2_Group${G}_${TRAIT}_${METRIC}"
 
 #BIM="aspat_clean_all_chr_SNP_GQ20_20mis_DP5_maf0.05_hwe_allrelated_Group12_${TRAIT}_${METRIC}"
 
@@ -125,6 +140,36 @@ gcta64 --grm "${INDIR}${BIM}.greml" \
        --pheno "${INDIR}${BIM}.phen" \
        --reml \
        --out "${OUTDIR}${BIM}_h2"
+       
+#Compute narrow-sense heritability, including covariates 
+COVAR="SST_peak"
+COVAR="Symb_PCo2_Symb_PCo3"
+COVAR="SST_peak_Symb_PCo2_Symb_PCo3"
+
+gcta64 --grm "${INDIR}${BIM}.greml" \
+       --pheno "${INDIR}${BIM}.phen" \
+       --reml \
+       --out "${OUTDIR}${BIM}_covar_${COVAR}_h2" \
+       --qcovar "${COVAR_DIR}${TRAIT}_${METRIC}_Group${G}_${COVAR}.txt"
+       
+#Compute narrow-sense heritability, including covariates and reef as categorical covariate
+COVAR="SST_peak"
+COVAR="Symb_PCo2_Symb_PCo3"
+
+gcta64 --grm "${INDIR}${BIM}.greml" \
+       --pheno "${INDIR}${BIM}.phen" \
+       --reml \
+       --out "${OUTDIR}${BIM}_covariate_${COVAR}_locationID_h2" \
+       --qcovar "${COVAR_DIR}${TRAIT}_${METRIC}_Group${G}_${COVAR}.txt" \
+       --covar "${COVAR_DIR}${TRAIT}_${METRIC}_Group${G}_locationID.txt"
+
+#Just controlling for locationID
+gcta64 --grm "${INDIR}${BIM}.greml" \
+       --pheno "${INDIR}${BIM}.phen" \
+       --reml \
+       --out "${OUTDIR}${BIM}_covariate_locationID_h2" \
+       --covar "${COVAR_DIR}${TRAIT}_${METRIC}_Group${G}_locationID.txt"
+       
 
 
 #Fit several covariance matrix to estimate symbiont contribution to the overall phenotype
@@ -175,13 +220,43 @@ gcta64 --bfile "${INDIR}${BIM}_LD0.2.greml" --maf 0.05 --make-grm --out "${INDIR
 
 
 #Create the .phen file 
-awk '{print $1, $2, $6}' "${INDIR}${BIM}_LD0.2.ped" > "${INDIR}${BIM}_LD0.2.phen"
+awk '{print $1, $2, $6}' "${INDIR}${BIM}.ped" > "${INDIR}${BIM}_LD0.2.phen"
 
 #Compute narrow-sense heritability 
 gcta64 --grm "${INDIR}${BIM}_LD0.2.greml" \
        --pheno "${INDIR}${BIM}_LD0.2.phen" \
        --reml \
        --out "${OUTDIR}${BIM}_LD0.2_h2"
+       
+#4. Try reducing missingness before computing the GRM 
+BIM_NEW="aspat_clean_all_chr_SNP_GQ20_10mis_DP3_maf0.01_hwe_relat0.2_Group${G}_${TRAIT}_${METRIC}"
+
+plink --bfile "${INDIR}${BIM}" --allow-extra-chr --geno 0.1 --make-bed --out "${INDIR}${BIM_NEW}" --const-fid --keep-allele-order --set-missing-var-ids @:#[Aspat]*
+
+cp "${INDIR}${BIM}.fam" "${INDIR}${BIM_NEW}.fam"
+cp "${INDIR}${BIM}.ped" "${INDIR}${BIM_NEW}.ped"
+
+BIM_NEW="aspat_clean_all_chr_SNP_GQ20_05mis_DP3_maf0.01_hwe_relat0.2_Group${G}_${TRAIT}_${METRIC}"
+
+plink --bfile "${INDIR}${BIM}" --allow-extra-chr --geno 0.05 --make-bed --out "${INDIR}${BIM_NEW}" --const-fid --keep-allele-order --set-missing-var-ids @:#[Aspat]*
+
+cp "${INDIR}${BIM}.fam" "${INDIR}${BIM_NEW}.fam"
+cp "${INDIR}${BIM}.ped" "${INDIR}${BIM_NEW}.ped"
+
+BIM_NEW="aspat_clean_all_chr_SNP_GQ15_10mis_DP3_maf0.01_hwe_relat0.2_Group${G}_${TRAIT}_${METRIC}"
+
+plink --bfile "${INDIR}${BIM}" --allow-extra-chr --geno 0.1 --make-bed --out "${INDIR}${BIM_NEW}" --const-fid --keep-allele-order --set-missing-var-ids @:#[Aspat]*
+
+cp "${INDIR}${BIM}.fam" "${INDIR}${BIM_NEW}.fam"
+cp "${INDIR}${BIM}.ped" "${INDIR}${BIM_NEW}.ped"
+
+
+BIM_NEW="aspat_clean_all_chr_SNP_GQ15_05mis_DP3_maf0.01_hwe_relat0.2_Group${G}_${TRAIT}_${METRIC}"
+
+plink --bfile "${INDIR}${BIM}" --allow-extra-chr --geno 0.05 --make-bed --out "${INDIR}${BIM_NEW}" --const-fid --keep-allele-order --set-missing-var-ids @:#[Aspat]*
+
+cp "${INDIR}${BIM}.fam" "${INDIR}${BIM_NEW}.fam"
+cp "${INDIR}${BIM}.ped" "${INDIR}${BIM_NEW}.ped"
 
 #       
 #       
