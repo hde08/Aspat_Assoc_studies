@@ -25,7 +25,7 @@
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
 #SBATCH --cpus-per-task=5		# number of cores per job
 
-#SBATCH --array=1     	# job array
+#SBATCH --array=2,3     	# job array
 
 ### Ressources
 
@@ -124,7 +124,7 @@ GONE_FILE="${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_hwe"
 ##cd "${OUTDIR}"
 #
 ##Space launches of GONE by 5s to give each run a clock-derived seed 
-#for run in {20..20}
+#for run in {1..20}
 #do
 #  sleep $((run * 5))
 #
@@ -225,10 +225,33 @@ GONE_FILE="${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_hwe_s
 #1.2 Launch GONE
 #cd "${OUTDIR}Group${G}"
 
-cd "${OUTDIR}_subsample70"
+#cd "${OUTDIR}_subsample70"
+#
+##Space launches of GONE by 5s to give each run a clock-derived seed 
+#for run in {1..3}
+#do
+#  sleep $((run * 5))
+#
+#
+#  /home/hdenis/Programs/GONE_install/GONE/GONE-master/Linux/script_GONE.sh "${GONE_FILE}"
+#
+#  mv "OUTPUT_${GONE_FILE}" "OUTPUT_${GONE_FILE}_run${run}" 
+#  mv "Output_Ne_${GONE_FILE}" "Output_Ne_${GONE_FILE}_run${run}" 
+#  mv "Output_d2_${GONE_FILE}" "Output_d2_${GONE_FILE}_run${run}" 
+#  
+#done
 
-#Space launches of GONE by 5s to give each run a clock-derived seed 
-for run in {1..3}
+#2.  For comparison test lowering the maxSNP parameter 
+
+VCF="${INDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_allrelated_Group${G}"
+
+FILTERED_VCF="${INDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_maf0.01_hwe"
+
+GONE_FILE="${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_hwe"
+
+cd "${OUTDIR}Group${G}_20k"
+
+for run in {1..5}
 do
   sleep $((run * 5))
 

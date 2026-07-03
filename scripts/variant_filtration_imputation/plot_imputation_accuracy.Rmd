@@ -272,7 +272,7 @@ for(g in unique(accuracy_global$Group)){
 #Test significance for NRC
 for(g in unique(accuracy_global$Group)){
   anova=aov(NRC~filt,data=accuracy_global %>%
-  subset(filt %in% c("15_30mis_allrelated","20_30mis_allrelated","15_30mis_allrelated_shapeit5_phased")) %>%
+  subset(filt %in% c("15_30mis_allrelated","20_30mis_allrelated","15_30mis_allrelated_shapeit5_phased","20_20mis")) %>%
   subset(Group==g))
   
   print(g)

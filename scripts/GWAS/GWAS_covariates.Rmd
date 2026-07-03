@@ -1531,6 +1531,198 @@ total_plot=cowplot::ggdraw() +
 ggsave(total_plot,filename=paste0(figpath,"In_situ_phenotypes_site_centered_GWAS_covariates_correlations.png"),width=40,height=24,dpi=320)
 ```
 
+#Save covariates files 
+```{r}
+#1. Covariates for in-situ traits 
+
+outpath="/home/hdenis/Github/Aspat_Assoc_studies/data/GWAS_covariates/"
+
+trait_metric="In_situ_mortality_binary"
+trait_metric="In_situ_MIG_raw"
+
+covar="SST_peak"
+covar=c("SST_peak","Symb_PCo2","Symb_PCo3")
+covar=c("Symb_PCo2","Symb_PCo3")
+
+pheno=read.table(paste0(path,"Phenotypic_data/",trait_metric,"_",group,".txt"),header=T)
+
+IID_order=pheno$IID
+
+trait=sub("_raw","",sub("_binary","",trait_metric))
+
+pheno=pheno %>% merge(observation_dates %>% subset(Trait==trait) %>% dplyr::select(materialSampleID,dateSampled,locationID),by.x="IID",by.y="materialSampleID",all.x=T) %>%
+    merge(heat_stress_data %>% dplyr::select(locationID,dateSampled,SST_peak_before_survey,DHW_peak_before_survey,SST_peak,DHW_peak),by=c("locationID","dateSampled"),all.x=T)
+
+pheno$wgsID_short=sub("_","-",sub(".*Aspat_","",sub(".*2023_","",pheno$IID)))
+
+kmer_mat_group=kmer_mat[rownames(kmer_mat) %in% pheno$wgsID_short,colnames(kmer_mat) %in% pheno$wgsID_short]
+    
+#Plot the results of each PcoA
+pcoa <- cmdscale(as.dist(kmer_mat_group), eig = TRUE, k = 10,add=TRUE)
+  
+pcoa_scores <- data.frame(pcoa$points)
+colnames(pcoa_scores)=paste0("PCo",seq(1,10))
+pcoa_scores$wgsID_short=rownames(pcoa_scores)
+  
+pheno=pheno %>% merge(pcoa_scores %>% dplyr::select(wgsID_short,PCo2,PCo3),by="wgsID_short",all.x=T)
+
+rownames(pheno)=pheno$IID
+
+
+colnames(pheno)[colnames(pheno)=="PCo2"]="Symb_PCo2"
+colnames(pheno)[colnames(pheno)=="PCo3"]="Symb_PCo3"
+
+covar_file=pheno[IID_order,c("FID","IID",covar)]  
+
+#Save covariate file
+write.table(covar_file,paste0(outpath,trait_metric,"_",group,"_",paste(covar,collapse="_"),".txt"),quote=F,row.names=F)
+
+#Encode locationID as catagorical covariate
+pheno$locationID=sub("_.*","",sub(".*Aspat_","",pheno$IID))
+
+cat_covar=pheno[IID_order,c("FID","IID","locationID")]  
+
+write.table(cat_covar,paste0(outpath,trait_metric,"_",group,"_","locationID",".txt"),quote=F,row.names=F)
+
+
+#2. Covariates for acute traits 
+
+trait_metric="Chlorophyll_ED25_sitecentered_raw"
+trait_metric="Chlorophyll_ED25_raw"
+trait_metric="Chlorophyll_6C_BLUE"
+covar=c("Symb_PCo2","Symb_PCo3")
+
+pheno=read.table(paste0(path,"Phenotypic_data/",trait_metric,"_",group,".txt"),header=T)
+pheno$wgsID_short=sub("_","-",sub(".*Aspat_","",sub(".*2023_","",pheno$IID)))
+
+IID_order=pheno$IID
+
+kmer_mat_group=kmer_mat[rownames(kmer_mat) %in% pheno$wgsID_short,colnames(kmer_mat) %in% pheno$wgsID_short]
+    
+#Plot the results of each PcoA
+pcoa <- cmdscale(as.dist(kmer_mat_group), eig = TRUE, k = 10,add=TRUE)
+  
+pcoa_scores <- data.frame(pcoa$points)
+colnames(pcoa_scores)=paste0("PCo",seq(1,10))
+pcoa_scores$wgsID_short=rownames(pcoa_scores)
+  
+pheno=pheno %>% merge(pcoa_scores %>% dplyr::select(wgsID_short,PCo2,PCo3),by="wgsID_short",all.x=T)
+
+colnames(pheno)[colnames(pheno)=="PCo2"]="Symb_PCo2"
+colnames(pheno)[colnames(pheno)=="PCo3"]="Symb_PCo3"
+
+rownames(pheno)=pheno$IID
+
+covar_file=pheno[IID_order,c("FID","IID",covar)]  
+
+#Save covariate file
+write.table(covar_file,paste0(outpath,trait_metric,"_",group,"_",paste(covar,collapse="_"),".txt"),quote=F,row.names=F)
+
+#Encode locationID as catagorical covariate
+pheno$locationID=sub("_.*","",sub(".*2023_","",sub(".*Aspat_","",pheno$IID)))
+
+cat_covar=pheno[IID_order,c("FID","IID","locationID")]  
+
+write.table(cat_covar,paste0(outpath,trait_metric,"_",group,"_","locationID",".txt"),quote=F,row.names=F)
+```
+
+#Format covariates files for GEMMA 
+```{r}
+geno_path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Geno_pheno_data/"
+outpath="/home/hdenis/Github/Aspat_Assoc_studies/data/GWAS_covariates/"
+
+#2. Covariates for acute traits 
+trait_metric="Chlorophyll_ED25_raw"
+covar=c("Symb_PCo2","Symb_PCo3")
+
+GQ="15"
+MISS="30"
+
+for(Group in c(1:3)){
+  #Load ped file
+  fam=data.frame(fread(paste0(geno_path,"aspat_clean_all_chr_SNP_GQ",GQ,"_",MISS,"mis_imiss_relat0.2_Group",Group,"_sp_bg_imputed_maf0.05_gf95_",trait_metric,".fam"),select=1:6))
+  colnames(fam)=c("FID" ,"IID" ,"PID" ,"MID" ,"SEX" ,"PHENO")
+  
+  #Load categorical covariate file (Reef site)
+  cat_covariate=read.table(paste0(outpath,trait_metric,"_Group",Group,"_","locationID",".txt"),header=T)
+  
+   #Load continuous covariate file (Symbionts and others)
+  cont_covariate=read.table(paste0(outpath,trait_metric,"_Group",Group,"_","Symb_PCo2_Symb_PCo3",".txt"),header=T)
+  
+  #Append continuous covariates
+  gemma_covariate=fam %>% dplyr::select(IID) %>% mutate(Intercept=1) %>% merge(cont_covariate %>% dplyr::select(-c(FID)),by="IID")
+  rownames(gemma_covariate)=gemma_covariate$IID
+  gemma_covariate=gemma_covariate[fam$IID,]
+  
+  #Save
+  write.table(gemma_covariate %>% dplyr::select(-IID),paste0(outpath,trait_metric,"_Group",Group,"_","Symb_PCo2_Symb_PCo3","_GEMMA.txt"),row.names = F,quote=F,col.names=F,sep="\t")
+  
+  #Re-encode categorical covariates as dummy variables 
+  cat_covariate$locationID=as.factor(cat_covariate$locationID)
+  dummy=model.matrix(~locationID,data=cat_covariate)[,-1]
+  
+  gemma_covariate=fam %>% dplyr::select(IID) %>% mutate(Intercept=1) %>% merge(cbind(IID=cat_covariate$IID,dummy),by="IID")
+  rownames(gemma_covariate)=gemma_covariate$IID
+  gemma_covariate=gemma_covariate[fam$IID,]
+  
+  write.table(gemma_covariate %>% dplyr::select(-IID),paste0(outpath,trait_metric,"_Group",Group,"_","locationID","_GEMMA.txt"),row.names = F,quote=F,col.names=F,sep="\t")
+  
+  #Combine the two 
+  gemma_covariate=fam %>% dplyr::select(IID) %>% mutate(Intercept=1) %>% 
+    merge(cont_covariate %>% dplyr::select(-c(FID)),by="IID") %>%
+    merge(cbind(IID=cat_covariate$IID,dummy),by="IID")
+  rownames(gemma_covariate)=gemma_covariate$IID
+  gemma_covariate=gemma_covariate[fam$IID,]
+  
+  write.table(gemma_covariate %>% dplyr::select(-IID),paste0(outpath,trait_metric,"_Group",Group,"_","Symb_PCo2_Symb_PCo3_locationID","_GEMMA.txt"),row.names = F,quote=F,col.names=F,sep="\t")
+}
+
+#Covariates for in-situ traits 
+trait_metric="In_situ_mortality_binary"
+trait_metric="In_situ_MIG_raw"
+Group="1"
+
+#Load ped file
+fam=data.frame(fread(paste0(geno_path,"aspat_clean_all_chr_SNP_GQ",GQ,"_",MISS,"mis_imiss_relat0.2_Group",Group,"_sp_bg_imputed_maf0.05_gf95_",trait_metric,".fam"),select=1:6))
+colnames(fam)=c("FID" ,"IID" ,"PID" ,"MID" ,"SEX" ,"PHENO")
+
+#Load categorical covariate file (Reef site)
+cat_covariate=read.table(paste0(outpath,trait_metric,"_Group",Group,"_","locationID",".txt"),header=T)
+
+#Load continuous covariate file (Symbionts and others)
+cont_covariate=read.table(paste0(outpath,trait_metric,"_Group",Group,"_","Symb_PCo2_Symb_PCo3",".txt"),header=T)
+
+#Append continuous covariates
+gemma_covariate=fam %>% dplyr::select(IID) %>% mutate(Intercept=1) %>% merge(cont_covariate %>% dplyr::select(-c(FID)),by="IID")
+rownames(gemma_covariate)=gemma_covariate$IID
+gemma_covariate=gemma_covariate[fam$IID,]
+
+#Save
+write.table(gemma_covariate,paste0(outpath,trait_metric,"_Group",Group,"_","Symb_PCo2_Symb_PCo3","_GEMMA.txt"),row.names = F,quote=F)
+
+#Re-encode categorical covariates as dummy variables 
+cat_covariate$locationID=as.factor(cat_covariate$locationID)
+dummy=model.matrix(~locationID,data=cat_covariate)[,-1]
+
+gemma_covariate=fam %>% dplyr::select(IID) %>% mutate(Intercept=1) %>% merge(cbind(IID=cat_covariate$IID,dummy),by="IID")
+rownames(gemma_covariate)=gemma_covariate$IID
+gemma_covariate=gemma_covariate[fam$IID,]
+
+write.table(gemma_covariate,paste0(outpath,trait_metric,"_Group",Group,"_","locationID","_GEMMA.txt"),row.names = F,quote=F)
+
+#Combine the two 
+gemma_covariate=fam %>% dplyr::select(IID) %>% mutate(Intercept=1) %>% 
+  merge(cont_covariate %>% dplyr::select(-c(FID)),by="IID") %>%
+  merge(cbind(IID=cat_covariate$IID,dummy),by="IID")
+rownames(gemma_covariate)=gemma_covariate$IID
+gemma_covariate=gemma_covariate[fam$IID,]
+
+write.table(gemma_covariate,paste0(outpath,trait_metric,"_Group",Group,"_","Symb_PCo2_Symb_PCo3_locationID","_GEMMA.txt"),row.names = F,quote=F)
+
+```
+
+
+
 #6. Generate symbiont covariance matrix in GRM format to use in GCTA
 ```{r}
 trait="Chlorophyll"

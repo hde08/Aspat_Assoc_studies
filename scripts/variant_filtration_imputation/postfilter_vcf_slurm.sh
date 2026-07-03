@@ -109,6 +109,11 @@ bcftools view \
 #
 #rm "${FILTERED_VCF}.log"
 #rm "${FILTERED_VCF}.nosex"
+
+#Compute distribution of hwe statistic
+plink --vcf "${FILTERED_VCF}.vcf.gz" --allow-extra-chr --out "${FILTERED_VCF}" \
+ --hardy --const-fid --keep-allele-order --set-missing-var-ids @:#[Aspat] 
+
 #
 ##Remove sites with MAF<0.05
 # plink --vcf "${FILTERED_VCF}.vcf.gz" --allow-extra-chr --maf 0.05 --out "${FILTERED_MAF_VCF}" --const-fid --keep-allele-order --recode vcf-iid bgz --set-missing-var-ids @:#[Aspat] 
@@ -153,7 +158,7 @@ rm "${FILTERED_MAF_GF_VCF}.nosex"
 rm "${FILTERED_MAF_VCF}_exclude_variants.bed"
 rm "${FILTERED_MAF_VCF}.frqx"
     
-#Final notes on number of retained individuals and SNPs across datasets
+#Final notes on number of retained individuals and SNPs across datasets after applying MAF and genotype frequency filters 
 #Group1 : 624 samples / GQ20, 30mis : X SNPs / GQ15, 30mis : 2,053,079 SNPs
 #Group2 : 133 samples / GQ20, 30mis : X SNPs / GQ15, 30mis : 2,148,642 SNPs
 #Group3 : 157 samples / GQ20, 30mis : X SNPs / GQ15, 30mis : 3,767,803 SNPs

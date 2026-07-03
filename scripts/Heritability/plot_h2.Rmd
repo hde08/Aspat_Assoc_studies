@@ -26,15 +26,34 @@ library(ggpubr)
 figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/heritability/"
 path='/home/hdenis/Github/Aspat_Assoc_studies/results/heritability/'
 
-h2=list.files(path,pattern=".hsq",full.names = T)[1:20] %>%
-  lapply(function(x)read.table(x,sep="\t",comment.char = "",fill=T,header=T) %>% mutate(Group=paste0("Group",sub("_.*","",sub(".*Group","",basename(x)))),Trait=sub(".*Group[0-9]+_","",sub("_h2.*","",basename(x))))) %>% bind_rows()
+h2=list.files(path,pattern=".hsq",full.names = T) %>%
+  lapply(function(x)read.table(x,sep="\t",comment.char = "",fill=T,header=T) %>% mutate(Group=paste0("Group",sub("_.*","",sub(".*Group","",basename(x)))),
+       Trait=sub(".*Group[0-9]+_","",sub("_covar.*","",sub("_h2.*","",basename(x)))),
+       GQ=sub("_.*","",sub(".*GQ","",basename(x))),
+       MISS=sub(".*_","",sub("mis.*","",basename(x))),
+       COVARIATE=sub(".*covar","",sub("h2.*","",basename(x)))
+       )) %>% bind_rows()
 
 n=h2 %>% subset(Source=="n") %>% mutate(N=Variance)
 
-h2=h2%>% subset(Source=="V(G)/Vp") %>% merge(n %>% dplyr::select(Group,Trait,N),by=c("Group","Trait"))
+h2=h2%>% subset(Source=="V(G)/Vp") %>% merge(n %>% dplyr::select(Group,Trait,GQ,N,MISS,COVARIATE),by=c("Group","Trait","GQ","MISS","COVARIATE"))
+
+h2$COVARIATE[h2$COVARIATE=="iate_locationID_"]="locationID"
+h2$COVARIATE[h2$COVARIATE=="_SST_peak_Symb_PCo2_Symb_PCo3_"]="SST_peak"
 
 ```
 
+#Save h2 summary with selected models 
+```{r}
+h2=h2 %>% subset(GQ==20)
+
+h2=h2 %>% subset((Trait=="Chlorophyll_6C_BLUE" & COVARIATE=="locationID") | (Trait=="Chlorophyll_ED25_raw" & COVARIATE=="locationID") |(Trait=="In_situ_MIG_raw" & COVARIATE=="locationID") | (Trait=="In_situ_mortality_binary" & COVARIATE=="SST_peak"))
+
+write.table(h2,paste0(path,"SNP_based_h2_summary_selected_models.txt"),quote=F,row.names=F)
+```
+
+
+#Plot h2 variation
 ```{r}
 host_colors=c("#724b5e","#ed6b5e","#bfbff1","#feaf88")
 names(host_colors)=c("Group1","Group2","Group3","Group4")

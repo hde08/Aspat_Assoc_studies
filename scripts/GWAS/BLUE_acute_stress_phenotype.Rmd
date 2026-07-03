@@ -260,8 +260,8 @@ se2  <- sqrt(vcov(fit2)["SNP", "SNP"])
 
 cat(sprintf("Method 2: beta = %.5f  SE = %.5f\n", b2, se2))
 cat(sprintf("sigma2_e = %.5f  (sigma2_P = %.5f  ratio = %.3f)\n",
-            summary(fit2)$sigma^2, sigma2_P,
-            summary(fit2)$sigma^2 / sigma2_P))
+            summary(fit2)$sigma^2, sigma2_P_NDVI,
+            summary(fit2)$sigma^2 / sigma2_P_NDVI))
 cat(sprintf("Beta ratio = %.4f\n", b2 / b1))
 cat(sprintf("SE ratio   = %.4f\n", se2 / se1))
 
@@ -375,12 +375,10 @@ blue_df=blue_df %>% merge(indivs %>% dplyr::select(IID,Group,eventID),by="eventI
 m="6C"
 for(g in unique(blue_df$Group)){
   
-  BLUE_sub=indivs %>% subset(Group==g) %>% merge(blue_df %>% subset(Group==g) %>% mutate(FID=0) %>% ungroup() %>% dplyr::select(FID,eventID,BLUE),by.x="eventID",by.y="eventID",all.x=T) %>% dplyr::select(FID,IID,BLUE)
+  BLUE_sub=indivs %>% mutate(FID=0) %>% subset(Group==g) %>% merge(blue_df %>% subset(Group==g)  %>% ungroup() %>% dplyr::select(eventID,BLUE),by.x="eventID",by.y="eventID",all.x=T) %>% dplyr::select(FID,IID,BLUE)
   
   colnames(BLUE_sub)=c("FID","IID","Phenotype")
   BLUE_sub$Phenotype[is.na(BLUE_sub$Phenotype)]=-9
-  
-  print(nrow(BLUE_sub))
   
   write.table(BLUE_sub,paste0(path,"Phenotypic_data/","Chlorophyll_",m,"_BLUE_",g,".txt"),quote=F,row.names=F)
 }

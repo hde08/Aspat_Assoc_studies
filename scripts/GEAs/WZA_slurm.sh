@@ -66,8 +66,6 @@ rm $PBS_NODEFILE
 
 #PATH
 GENO_DIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Postfilter_data/"
-INDIR="/home/hdenis/Github/Aspat_Assoc_studies/results/geas/"
-OUTDIR="/home/hdenis/Github/Aspat_Assoc_studies/results/geas/WZA/"
 
 REFDIR="/home/hdenis/Github/Aspat_Assoc_studies/data/Ref_genomes/"
 REF="Amil_scaffolds_final_v3"
@@ -78,6 +76,7 @@ WZA_FILE="$3"
 RDA_OUTPUT="$4"
 WZA_OUTPUT="$5"
 PERMUTATION="$6"
+METHOD="$7"
 
 
 ###############################################################################################
@@ -123,10 +122,24 @@ PERMUTATION="$6"
 ###############################################################################################
 
 #Change directories if working with permutted dataset
-if [ "$PERMUTATION" == "T" ]; then
-  INDIR="/home/hdenis/Github/Aspat_Assoc_studies/results/geas/permutations/"
-  OUTDIR="/home/hdenis/Github/Aspat_Assoc_studies/results/geas/WZA/permutations/"
+INDIR="/home/hdenis/Github/Aspat_Assoc_studies/results/geas/"
+OUTDIR="/home/hdenis/Github/Aspat_Assoc_studies/results/geas/WZA/"
+
+if [ "$METHOD" == "kendall" ] && [ "$PERMUTATION" == "T" ]; then
+    INDIR="/home/hdenis/Github/Aspat_Assoc_studies/results/geas/kendall_thau/permutations/"
+    OUTDIR="/home/hdenis/Github/Aspat_Assoc_studies/results/geas/WZA/kendall_thau/permutations/"
+elif [ "$METHOD" == "kendall" ]; then
+    INDIR="/home/hdenis/Github/Aspat_Assoc_studies/results/geas/kendall_thau/"
+    OUTDIR="/home/hdenis/Github/Aspat_Assoc_studies/results/geas/WZA/kendall_thau/"
+elif [ "$METHOD" == "RDA" ] && [ "$PERMUTATION" == "T" ]; then
+    INDIR="/home/hdenis/Github/Aspat_Assoc_studies/results/geas/permutations/"
+    OUTDIR="/home/hdenis/Github/Aspat_Assoc_studies/results/geas/WZA/permutations/"  
 fi
+
+echo $PERMUTATION
+echo $METHOD
+echo $INDIR
+echo $OUTDIR
 
 #2.1 Compute Minor allele frequencies for loci used in the GEA analyses. 
 #In the WZ score, SNPs are weighted by their expect heterosygosity. This is because SNPs with highest heterosigosity contain more information about ancestry. The expected heterosigosity is computed as Het = 2p*q = 2p*(1-p) where p is the minor allele frequency

@@ -14,7 +14,7 @@
 #SBATCH -t 3-00:00:00
 
 #MEMORY
-#SBATCH --mem=5G # RAM per job given in megabytes (M), gigabytes (G), or terabytes (T)
+#SBATCH --mem=2G # RAM per job given in megabytes (M), gigabytes (G), or terabytes (T)
 
 
 #Output and error directory
@@ -25,7 +25,7 @@
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
 #SBATCH --cpus-per-task=1		# number of cores per job
 
-#SBATCH --array=1-20%10   	# job array
+#SBATCH --array=1-10%1   	# job array
 
 ### Ressources
 
@@ -578,7 +578,7 @@ G=${SLURM_ARRAY_TASK_ID}
 
 GQ=15
 MISS=30
-FILT="_allrelated"
+FILT="_DP5_allrelated"
 
 #plink --vcf "${INDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.vcf.gz" --allow-extra-chr --out "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_miss" --threads 4 --missing --const-fid --keep-allele-order --set-missing-var-ids @:#[Aspat] 
 #
@@ -588,7 +588,7 @@ FILT="_allrelated"
 ##1.1.2 Pick 10 individuals with lowest missingness 
 #SAMPLE_LIST="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_downsample.filelist.txt"
 #
-#cat "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_miss.imiss" |  tail -n +2 | sort -k6,6n | awk '{print $2}' | head -n 20 > "${SAMPLE_LIST}"
+#cat "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_miss.imiss" |  tail -n +2 | sort -k6,6n | awk '{print $2}' | head -n 10 > "${SAMPLE_LIST}"
 #
 ##Highest missingness observed across individuals 
 #MAX_MISS=$(cat "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_miss.imiss" |  tail -n +2 | sort -k6,6n | awk '{print $6}' | tail -n 1)
@@ -741,7 +741,7 @@ FILT="_allrelated"
 #
 ## Re-index
 #tabix "$DOWNSAMPLED_VCF"
-#
+
 ##1.3.1 Perform phasing using shapeit5
 ##Shapeit5 forces phasing to be done by chromosome 
 #DOWNSAMPLED_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_downsampled.vcf.gz"
@@ -773,7 +773,6 @@ FILT="_allrelated"
 #
 #bcftools index "$PHASED_VCF"
 #
-#rm "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_scaffold_*.vcf.gz"
 #
 ##1.3.2 Perform imputation using Beagle v5.5
 #
@@ -833,10 +832,10 @@ FILT="_allrelated"
 #tabix "${INDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.vcf.gz"
 #
 ##1.4 Compute MAF from the original genotypes to assess effect of MAF filtering on imputation accuracy 
-plink --vcf "${INDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.vcf.gz" --allow-extra-chr --out "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}" --freq --const-fid --keep-allele-order --set-missing-var-ids @:#[Aspat] 
-
-rm "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.log"
-rm "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.nosex"
+#plink --vcf "${INDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.vcf.gz" --allow-extra-chr --out "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}" --freq --const-fid --keep-allele-order --set-missing-var-ids @:#[Aspat] 
+#
+#rm "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.log"
+#rm "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.nosex"
 
 #1.5 Measure imputation accuracy for masked genotypes 
 #Metrics = R2 and minor allele discrepancy 
@@ -870,9 +869,9 @@ INDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefi
 OUTDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Imputation_accuracy_data/"
 BASE="aspat_clean"
 
-GQ=15
+GQ=20
 MISS=30
-FILT="_allrelated"
+FILT="_DP5_allrelated"
 
 G=4
 
@@ -886,6 +885,8 @@ BED_FILE="${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_masked.be
 OUTPUT_FILE="${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis${FILT}_shapeit5_phased_imputed_genotypes.txt"
 VCF_DOWNSAMPLED="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_beagle_imputed.vcf.gz"
 VCF_ORIGINAL="${INDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.vcf.gz"
+
+tabix "$VCF_ORIGINAL"
   
 #Extract the downsampled individual and original genotypes at the masked sites
 bcftools view -s "${SAMPLE}" -R "$BED_FILE" -Ou "$VCF_ORIGINAL" | \
@@ -1091,7 +1092,6 @@ rm "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_masked.bed"
 ################################################################################
 
 ##Based on preliminary imputation accuracy tests, imputation accuracy is maximized for sites with GQ>15, 30% missingness and keeping all related individuals 
-##Performing the imputation with Beagle or Shapeit5 + Beagle does not change the results therefore we only use Beagle for simplicity 
 #
 #INDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
 #OUTDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Postfilter_data/"

@@ -1,0 +1,127 @@
+---
+title: "Perform GEAs using Kendall thau"
+author: "Hugo DENIS"
+date: "2025-03-10"
+output: html_document
+params:
+  Group: "1"
+  GQ: 15
+  MISS: 30
+  filt: "sp_bg_imputed_maf0.05_gf95"
+  vars: "SST_mean"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Rscript to find loci under natural selection using univariate regression (Kendall thau)
+
+```{r}
+library(vegan)
+library(dplyr)
+library(data.table)
+library(ggplot2)
+library(parallel)
+library(foreach)
+library(doParallel)
+library(qvalue)
+# library(sp,lib.loc="/home/hdenis/R/x86_64-pc-linux-gnu-library/4.3")
+# library(adegenet)
+# library(dartR)
+```
+
+#Convert input parameters to be read in the script 
+```{r import parameters}
+Group=as.character(params$Group)
+GQ=as.character(params$GQ)
+MISS=as.character(params$MISS)
+vars=as.character(strsplit(params$vars, ",")[[1]])
+filt=as.character(params$filt)
+```
+
+#Load data 
+```{r load the data}
+path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Postfilter_data/"
+env_path="/home/hdenis/Github/Aspat_Assoc_studies/data/GEAs/"
+outpath="/home/hdenis/Github/Aspat_Assoc_studies/results/geas/kendall_thau/"
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/GEAs/"
+
+#Genotype data
+genotypes=data.table::fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_",MISS,"mis_imiss_relat0.2_Group",Group,"_",filt,".raw"),sep=" ")
+
+if(Group=="1"){
+  genotypes_meta=data.table::fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_",MISS,"mis_imiss_relat0.2_Group",Group,"_",filt,".meta.raw"))
+
+genotypes[,1:6]=genotypes_meta
+}
+
+
+genotypes=data.frame(genotypes,check.names = F)
+
+#Create subset cor code troubleshooting
+#genotypes=genotypes[,1:1000]
+
+#Load Environmental data and subset dataset to requested variables 
+env=read.csv(paste0(env_path,"Group",Group,"_RDA_predictors_values.csv"))
+rownames(env)=env$IID
+```
+
+#Convert genotypes to allele frequencies at the reef level 
+```{r convert genotypes to af}
+genotypes=genotypes %>% merge(env %>% dplyr::select(IID,locationID),by="IID")
+
+locationID <- factor(genotypes$locationID)
+
+geno <- as.matrix(genotypes[, !names(genotypes) %in% c("FID","IID","PAT","MAT","SEX","PHENOTYPE","locationID")])
+
+af <- rowsum(geno, group = locationID)/(2 * as.vector(table(locationID)))
+  
+env=env %>% distinct(locationID,.keep_all = T)
+rownames(env)=env$locationID
+env=env[rownames(af),]
+```
+
+
+#Perform Kendall's thau correlation between environmental predictors and loci
+```{r compute kendall thau}
+#Create function to perform Spearman correlation on one locus
+compute_kendall <- function (locus_index,af,var){
+    test=cor.test(af[,locus_index],env[,var],method="kendall",use="complete.obs")
+    
+    data.frame(locus=colnames(af)[locus_index],
+               env=var,
+               thau=test$estimate,
+               pVal=test$p.value
+              )
+}
+
+#Compute kendall thau correlation in parallel
+num_cores=5
+cl=makeCluster(num_cores)
+clusterExport(cl,list("af","env","compute_kendall","vars"))
+
+cor_results=parLapply(cl,seq_len(ncol(af)),function(i){
+  compute_kendall(locus_index=i,af=af,var=vars)})
+
+stopCluster(cl)
+```
+
+#Output the results
+```{r output results}
+#Convert format to dataframe
+cor_results_df=as.data.frame(do.call(rbind,cor_results))
+
+#Replace NAs p.values caused by equal allele frequencies across sites by 1
+cor_results_df$pVal[is.na(cor_results_df$pVal)]=1
+
+qval=qvalue(cor_results_df$pVal)
+cor_results_df$q.values=qval$qvalues
+
+cor_results_df=cor_results_df %>% dplyr::select(pVal,q.values,locus)
+colnames(cor_results_df)=c("p.values","q.values","locus")
+
+#Separate results in individual csv file for each env variable and save
+write.table(cor_results_df,paste0(outpath,"Kendall_thau_correlation_",vars,"_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,".txt"),row.names=F,quote=F)
+```
+
