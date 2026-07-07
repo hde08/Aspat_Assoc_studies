@@ -1,0 +1,886 @@
+---
+title: "Figure_1_sampling_map"
+author: "Hugo DENIS"
+date: "2025-07-19"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(ggplot2)
+library(dplyr)
+library(cowplot)
+library(tidyr)
+library(ggpubr)
+library(ggpmisc)
+```
+
+#Import data to make the figure 
+```{r}
+path="C:/Users/Hugo/Documents/Data/3rd_manuscript_data/"
+figpath="C:/Users/Hugo/Documents/Figures/3rd_manuscript_figures/"
+
+#Coral sampling metadata
+metadata=read.table(paste0(path,"Colony_metadata_Aspat_GBR_NC.txt"),header=T,sep="\t")
+site_metadata=metadata %>% group_by(locationID) %>% dplyr::summarize(Lon=mean(as.numeric(Lon),na.rm=T),Lat=mean(as.numeric(Lat),na.rm=T),N=n(),MMM=mean(MMM_5km),Geographic_cluster=unique(Geographic_cluster))
+
+#Get chromosome sizes 
+SIZE=20000
+bed1=read.table(paste0(path,"Reference_genome/Amil_scaffolds_final_v3_windows_",SIZE,"bp.bed"),col.names=c("chr","start","end","windows_name"))
+chr_size=bed1  %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>% arrange(chr_num) %>% group_by(chr_num) %>% summarise(size=max(end)-min(start)) %>% mutate(cumsize=cumsum(size)) %>% mutate(mid_point=round(cumsize-size/2))
+chr_size$cumsize_prev=c(0,chr_size$cumsize[1:13])
+
+
+bed2=read.table(paste0(path,"Reference_genome/Amil_scaffolds_final_v3_windows_",SIZE,"bp_shifted10kb.bed"),col.names=c("chr","start","end","windows_name"))
+```
+
+#Make subplot distribution of ED50s
+```{r}
+site_labels=c("Bellona Ouest"="BELO","Bellona Sud"="BELS","Chesterfields NE"="CHNE","Chesterfields NO"="CHNO","Chesterfields SO"="CHSO",  "Chicken"="OCCH","Davies"="OCDA","Fitzroy Island"="FITI","Fitzroy Reef"="FITR","Heron"="CBHE","Hicks"="HICK","Ile Verte"="ILVE",         
+"Ilot Contrariete"="ILCO","Ilot Deverd"="ILDE","Ilot Loop"="ILLO","Kelso"="KELS","Lady Musgrave"="CBLM","Mackay"="MACK","Martin"="MART"   ,"Moore"="ONMO","No Name"="NONA","North Direction"="NDIR","Pelorus"="PAPE","Plateau de Koniene"="KONI","Pointe de Poum"="POUM","Recif Mara"="MARA","Recif Snark"="SNAR","Recif du Prony"="PRON","St Crispin"="STCR")
+
+ED50_standar=list.files(path=paste0(path,"Phenotype_data/"),pattern = "_quantile_normalized.txt",full.names = T) %>% lapply(function(x)read.table(x,header=T) %>% mutate(Group=sub(".*ED50_","",sub("_relat.*","",basename(x))))) %>% bind_rows() %>% subset(Group %in% c("Group1","Group2","Group3")) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% merge(metadata %>% dplyr::select(locationID,wgsID_short,MMM_5km,Lat),by="wgsID_short") %>% mutate(MMM_5km=as.numeric(MMM_5km)) %>% arrange(Group,MMM_5km) %>% subset(Phenotype!=-9)
+ED50_standar$locationID=factor(ED50_standar$locationID,levels=unique(ED50_standar$locationID))
+
+for(G in unique(ED50_standar$Group)){
+  #Plot the distribution of standardized ED50 
+ED50_plot = ED50_standar %>%
+  subset(Group==G) %>% 
+  ggplot(aes(x = locationID, y = Phenotype, color = Phenotype)) +
+  stat_boxplot(geom = 'errorbar', position = position_dodge(width = 0.75), width = 0.2,size=1.5) +
+  geom_boxplot(position = position_dodge(width = 0.75), outlier.shape = NA, color = "black", fill = "lightgrey",size=1.5) +
+  geom_jitter(size = 5, show.legend = FALSE, width = 0.1) +
+  theme_linedraw() +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 30, angle = 45, hjust = 0.95),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=2),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 2),
+    legend.position = "none",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  ) +
+  labs(
+    y = "RINT ED50",
+    x = "Reef site"
+  ) +
+  scale_color_gradient(low = "blue", high = "red") +
+  guides(fill = guide_colorbar(barwidth = 3, barheight = 10)) +
+  scale_x_discrete(labels = as_labeller(site_labels)) +
+  coord_flip()
+
+  ggsave(ED50_plot,filename=paste0(figpath,"RINT_ED50_distribution_",G,".png"),width=10,height=10,dpi=320)
+  
+  
+}
+
+```
+
+
+#Make GWAS Manhatan plots
+```{r}
+signif=list.files(paste0(path,"GWAS_results/Significance_thresholds/"),"minpvalues.txt",full.names=T) %>% lapply(function(x)data.table::fread(x,header=F,sep="\t",col.names=c("minpvalue")) %>% mutate(Group=sub("_GQ.*","",basename(x)),GQ=paste0("GQ", sub(".*GQ","",sub("_relat.*","",basename(x)))),r=sub(".*relat","",sub("_Chl.*","",basename(x))),pheno= sub(".*ED50_","",sub("_lm.*","",basename(x))),model= paste0("l",sub(".*_l","",sub("_shuffled.*","",basename(x)))))) %>% bind_rows()
+
+#Get the 5th percentile of the permuted values distribution
+signif=signif %>% group_by(Group,GQ,r,pheno,model) %>% dplyr::summarize(perc95=quantile(minpvalue,probs=c(0.05))) 
+
+chr_colors <- rep(c("grey60", "lightgrey"), length.out = length(unique(chr_size$chr_num)))
+chr_colors=c(chr_colors,"orange","red","darkred")
+names(chr_colors)=seq(1,17)
+
+SIZE=20000
+
+type="GEMMA"
+trait="Chl_ED50_quantile_normalized"
+trait_short="Chl_ED50"
+p="quantile_normalized"
+model="lmm_covar"
+GQ="15"
+
+target_p=0.05
+target_q=0.05
+target_Zq=0.01
+
+#Get the number of independent SNPs for bonferroni correction
+indep_snps=read.table(paste0(path,"GWAS_results/Significance_thresholds/Independent_SNPs_number_r0.2.txt"),header=T)
+
+
+trait="Chl_ED50_quantile_normalized"
+
+trait="In_situ_bleaching_untransformed"
+trait_short="In_situ_bleaching"
+p="untransformed"
+
+trait="In_situ_mortality_binary"
+trait_short="In_situ_mortality"
+p="binary"
+
+plot_list=list()
+for(Group in c("Group1","Group2","Group3")){
+    
+    if(file.exists(paste0(path,"GWAS_results/",Group,"_GQ",GQ,"_relat",r,"_",trait,"_",model,".assoc.txt"))){
+      gemma=data.table::fread(paste0(path,"GWAS_results/",Group,"_GQ",GQ,"_relat",r,"_",trait,"_",model,".assoc.txt"))
+      gemma=gemma %>% subset(!is.na(p_wald))
+    
+      #Convert relative position within chromosomes to absolute position along the genome 
+      gemma=gemma %>% mutate(pos=as.numeric(sub(".*:","",sub("\\[.*","",rs)))) %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>%
+        arrange(chr_num, pos) %>%
+        left_join(chr_size, by = "chr_num") %>%
+        mutate(
+          cumpos =pos+cumsize_prev) %>%
+        ungroup()
+      
+      #Alternative use the number of independent SNPs for correction
+      thres_bonff_indep = target_p/indep_snps$Number_indep_SNPs[indep_snps$GQ_threshold==GQ & indep_snps$Group==Group & indep_snps$LD_correlation_threshold=="0.1"]
+      
+      #Compute q-values
+      gemma$q_wald=p.adjust(gemma$p_wald,method="BH")
+      
+      permut_signif=signif$perc95[signif$Group==Group & signif$model==model & signif$pheno==p]
+      
+      #Get corresponding pvalue to a qvalue of 0.01 for plotting purpose 
+      if(sum(gemma$q_wald <target_q)>0){
+        p_corresponding=max(gemma_sub$p_wald[gemma_sub$q_wald < target_q])
+      }else{
+        p_corresponding=NA
+      }
+      
+      if(length(permut_signif)==0){
+        permut_signif=NA
+      }
+      
+      signif_df=data.frame(Correction=c(paste0("<",target_p," FWER"),paste0("<",target_q," FDR"),"Permutation-based"),Value=c(thres_bonff_indep,p_corresponding,permut_signif))
+      
+      #Color loci accordinf to their pvalue
+      gemma$chr_num=ifelse(gemma$q_wald < target_q, 15, gemma$chr_num)
+      
+      gemma$chr_num=ifelse(gemma$p_wald < 1e-5, 16, gemma$chr_num)
+      
+      gemma$chr_num=ifelse(gemma$p_wald < thres_bonff_indep, 17, gemma$chr_num)
+      
+      if(!is.na(permut_signif)){
+        gemma$chr_num=ifelse(gemma$p_wald <permut_signif, 17, gemma$chr_num)
+      }
+      
+      if(sum(gemma$q_wald < target_q)>0 | sum(gemma$p_wald < thres_bonff_indep)>0){
+        print(Group)
+        print(model)
+        print(trait)
+        print("Significant hits!")
+      }
+      
+      max_y <- max(-log10(gemma$p_wald), na.rm = TRUE) + 0.5
+      
+      #Make Manhatan plot and save
+      manhattan_plot=gemma %>%  ggplot(aes(y=-log10(p_wald),x=cumpos,color=factor(chr_num)))  + theme_classic()+
+      geom_hline(aes(yintercept = -log10(Value),color=Correction), linetype = "dashed",size=1.5,data=signif_df %>% subset(Correction=="<0.05 FWER"),color="black")  +  # Alternating grey & 
+    geom_hline(yintercept = -log10(1e-5), linetype = "dashed", color = "grey60",size=1.5) +
+    geom_point(alpha = 0.8, size = 4,show.legend = F)+
+    geom_point(size = 8,show.legend = F,shape=18,data=gemma %>% subset(p_wald<1e-5))+
+    scale_color_manual(values = chr_colors) +
+    scale_x_continuous(breaks=chr_size$mid_point,labels=chr_size$chr_num,expand=c(0.01,0)) +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 35),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=2),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 2),
+    legend.position = "none",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  ) + labs(x="Chromosome #",y = expression(-log[10](P)),title="") +theme(legend.position="none",plot.background = element_rect(fill="white",color="transparent")) + scale_y_continuous(expand=c(0,0),limits = c(0,max_y))+ 
+  theme(plot.margin = margin(t = 0, r = 5, b = 0, l = 5, unit = "pt"))
+      
+      #Make a Manhatan plot from WZA results 
+      wza1=read.csv(paste0(path,"WZA_results/GEMMA_",Group,"_GQ",GQ,"_relat",r,"_",trait,"_",model,"_WZA_",SIZE,"bp.csv"),header=T) %>% merge(bed1,by.x="gene",by.y="windows_name") %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>% subset(!is.na(Z_pVal) & Z_pVal!=0) %>% mutate(window_long=paste0(gene,"_",start,"_",end))
+
+      wza2=read.csv(paste0(path,"WZA_results/GEMMA_",Group,"_GQ",GQ,"_relat",r,"_",trait,"_",model,"_WZA_",SIZE,"bp_shifted10kb.csv"),header=T) %>% merge(bed2,by.x="gene",by.y="windows_name") %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>% subset(!is.na(Z_pVal) & Z_pVal!=0)%>% mutate(window_long=paste0(gene,"_",start,"_",end))
+      
+      wza=rbind(wza1,wza2)
+      wza = wza  %>% subset(!is.na(Z_pVal) & Z_pVal!=0)
+
+    # Step 1: Compute cumulative start and end positions for the window 
+    wza <- wza %>%
+      arrange(chr_num, end) %>%
+      left_join(chr_size, by = "chr_num") %>%
+      mutate(
+        cumpos_end =end+cumsize_prev,cumpos_start=cumpos_end-SIZE) %>%
+      ungroup()
+      
+    #Color loci according to their pvalue
+    pbonff=0.05/nrow(wza)
+    
+    target_Zq=0.005
+    wza$Z_qval=p.adjust(wza$Z_pVal,method="BH")
+    #wza$chr_num=ifelse(wza$Z_qval < target_Zq, 16, wza$chr_num)
+    
+    wza$chr_num=ifelse(wza$Z_pVal < pbonff, 16, wza$chr_num)
+    
+    #Get equivalent p-value threshold 
+    if(sum(wza$Z_qval < target_q)>0){
+    p_corresponding=max(wza$Z_pVal[wza$Z_qval< target_Zq])
+  }else{
+    p_corresponding=NA
+  }
+  
+  max_y <- max(-log10(wza$Z_pVal), na.rm = TRUE) + 0.75
+  
+#Size of windows artificially increased for visualization 
+  manhattan_plot_wza=wza %>%  ggplot(aes(y=-log10(Z_pVal),x=cumpos_end,color=factor(chr_num)))  + theme_classic()+
+    geom_hline(yintercept = -log10(pbonff), linetype = "dashed", color = "black",size=1.5)  +
+    geom_point(alpha = 0.8, size = 4,show.legend = F)+
+    geom_segment(size=2,aes(x=cumpos_end,xend=cumpos_end,y=0,yend=-log10(Z_pVal)),data=wza %>% subset(Z_pVal<pbonff),color="red")+
+    geom_point(size = 8,show.legend = F,data=wza %>% subset(Z_pVal<pbonff))+
+    scale_color_manual(values = chr_colors) +
+    scale_x_continuous(breaks=chr_size$mid_point,labels=chr_size$chr_num,expand=c(0.01,0),position="top") +
+  theme(
+    plot.background = element_rect(fill = "transparent", color = "transparent"),
+    panel.background = element_rect(fill = "transparent", size = 1),
+    axis.text.x = element_blank(),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_blank(),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=2),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 2),
+    legend.position = "none",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  ) + labs(x="",y = expression(-log[10](P)),title="") +theme(legend.position="none") + scale_y_reverse(expand=c(0,0),limits = c(max_y,0))+ 
+  theme(plot.margin = margin(t = 0, r = 5, b = 5, l = 5, unit = "pt"))
+      
+    ggsave(manhattan_plot_wza,filename=paste0(figpath,"GWAS_WZA_",Group,"_relat",r,"_",trait_short,"_",model,"_manhatan_plot.png"),width=20,height=10,dpi=320)
+    
+    #Combine the plots 
+    library(patchwork)
+    spacer <- plot_spacer() + 
+    theme_void() + 
+    theme(
+      panel.background = element_rect(fill = NA, colour = NA),  # panel area transparent
+      plot.background  = element_rect(fill = NA, colour = NA)   # whole plot transparent
+    )
+  
+  
+    manhattan_plot_combined=manhattan_plot / spacer / manhattan_plot_wza + 
+  plot_layout(heights = c(2,0, 1)) & 
+  theme(plot.background = element_rect(fill = "white", colour = NA))
+    ggsave(manhattan_plot_combined,filename=paste0(figpath,"GWAS_WZA_combined",Group,"_relat",r,"_",trait_short,"_",model,"_manhatan_plot.png"),width=20,height=10,dpi=320)
+      
+      plot_list[[i]]=manhattan_plot
+    }
+    
+}
+
+```
+
+#Plot the correlation between effect sizes across populations
+#With insets showing the number of repeated windows for each population pair 
+```{r}
+GQ="15"
+trait="Chl_ED50_quantile_normalized"
+trait_short="Chl_ED50"
+model="lmm_covar"
+r="0.2"
+
+Group_names=c("Central/Northern GBR","Southern GBR","New Caledonia")
+names(Group_names)=c("Group1","Group2","Group3")
+
+i=0
+beta_plot_list=list()
+text_size=25
+for(Group1 in c("Group1","Group2")){
+  for(Group2 in c("Group2","Group3")){
+    if(Group1!=Group2){
+      i=i+1
+      
+      gemma1=data.table::fread(paste0(path,"GWAS_results/",Group1,"_GQ",GQ,"_relat",r,"_",trait,"_",model,".assoc.txt"))
+      gemma2=data.table::fread(paste0(path,"GWAS_results/",Group2,"_GQ",GQ,"_relat",r,"_",trait,"_",model,".assoc.txt"))
+      common_snps=intersect(gemma1$rs,gemma2$rs)
+      gemma1=gemma1 %>% subset(rs %in% common_snps)
+      gemma2=gemma2 %>% subset(rs %in% common_snps)
+      
+      
+      xlabel <- bquote(beta ~ .(Group_names[Group1]))
+      ylabel <- bquote(beta ~ .(Group_names[Group2]))
+      
+      
+      cor_plot=data.frame(beta1=gemma1$beta,beta2=gemma2$beta) %>% ggplot(aes(x=beta1,y=beta2))+ geom_point(alpha=1,size=4,color="darkgrey")+ theme_classic()+labs(x=xlabel,y=ylabel)+
+  theme_linedraw() +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 30),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=2),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 2),
+    legend.position = "none",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  )  + stat_cor(method="pearson",label.x.npc="left",color="black",size=15,digits=3,aes(label = ..r.label..),label.y.npc="top")+ theme(title = element_text(size=25)) + 
+  geom_smooth(method='lm', formula= y~x,size=2.5,colour="#FF00FF")
+      
+      ggsave(cor_plot,filename=paste0(figpath,"GWAS_",Group1,"_",Group2,"betacor_relat",r,"_",trait_short,"_",model,".png"),width=7.5,height=10,dpi=320)
+      
+      beta_plot_list[[i]]=cor_plot
+      
+      
+    }
+  }
+}
+
+```
+
+#Save violin plots of repeated windows 
+#Make separate plots per comparisons 
+```{r}
+Group="Group123"
+r="0.2"
+GQ="15"
+nlineages=3
+SIZE=20000
+model="lmm_covar"
+trait="Chl_ED50_quantile_normalized"
+trait_short="Chl_ED50"
+
+#Genomic position of WZA 20kb windows
+bed1=read.table(paste0(path,"Reference_genome/Amil_scaffolds_final_v3_windows_",SIZE,"bp.bed"),col.names=c("chr","start","end","windows_name"))
+chr_size=bed1  %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>% arrange(chr_num) %>% group_by(chr_num) %>% summarise(size=max(end)-min(start)) %>% mutate(cumsize=cumsum(size)) %>% mutate(mid_point=round(cumsize-size/2))
+chr_size$cumsize_prev=c(0,chr_size$cumsize[1:13])
+
+bed2=read.table(paste0(path,"Reference_genome/Amil_scaffolds_final_v3_windows_",SIZE,"bp_shifted10kb.bed"),col.names=c("chr","start","end","windows_name"))
+
+#Genomic position of WZA 20kb windows shifted by 10kb 
+wza1=intersect(list.files(paste0(path,"WZA_results/"),"GEMMA",full.names=T),list.files(paste0(path,"WZA_results/"),paste0(model,"_WZA_",as.character(SIZE),"bp.csv"),full.names=T)) %>% lapply(function(x)read.csv(x,header=T) %>% mutate(Group=paste0("Group",sub(".*Group","",sub("_GQ.*","",basename(x)))),GQ=paste0("GQ",sub(".*GQ","",sub("_relat.*","",basename(x)))),r=sub("_.*","",sub(".*relat","",basename(x))),model=model,trait=sub(".*0.2_","",sub("_lm.*","",basename(x))),window_size=sub("bp.*","",sub(".*WZA_","",basename(x))))) %>% bind_rows() %>% merge(bed1,by.x="gene",by.y="windows_name") %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>% subset(!is.na(Z_pVal) & Z_pVal!=0) %>% mutate(window_long=paste0(gene,"_",start,"_",end))
+
+wza2=intersect(list.files(paste0(path,"WZA_results/"),"GEMMA",full.names=T),list.files(paste0(path,"WZA_results/"),paste0(model,"_WZA_",as.character(SIZE),"bp_shifted10kb.csv"),full.names=T)) %>% lapply(function(x)read.csv(x,header=T) %>% mutate(Group=paste0("Group",sub(".*Group","",sub("_GQ.*","",basename(x)))),GQ=paste0("GQ",sub(".*GQ","",sub("_relat.*","",basename(x)))),r=sub("_.*","",sub(".*relat","",basename(x))),model=model,trait=sub(".*0.2_","",sub("_lm.*","",basename(x))),window_size=sub("bp.*","",sub(".*WZA_","",basename(x))))) %>% bind_rows() %>% merge(bed2,by.x="gene",by.y="windows_name") %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>% subset(!is.na(Z_pVal) & Z_pVal!=0)%>% mutate(window_long=paste0(gene,"_",start,"_",end))
+
+wza=rbind(wza1,wza2)
+
+Group1=wza %>% subset(Group=="Group1"  & model=="lmm_covar" & GQ==GQ & trait=="Chl_ED50_quantile_normalized")
+Group2=wza %>% subset(Group=="Group2"  & model=="lmm_covar" & GQ==GQ & trait=="Chl_ED50_quantile_normalized")
+Group3=wza %>% subset(Group=="Group3"  & model=="lmm_covar" & GQ==GQ & trait=="Chl_ED50_quantile_normalized")
+Group1$Z_qval=p.adjust(Group1$Z_pVal,method="BH")
+Group2$Z_qval=p.adjust(Group2$Z_pVal,method="BH")
+Group3$Z_qval=p.adjust(Group3$Z_pVal,method="BH")
+
+t1=0.05/nrow(Group1)
+t2=0.05/nrow(Group2)
+t3=0.05/nrow(Group3)
+
+repeated_windows=data.frame()
+q_LIST=c(0.1,0.05,0.01)
+for(q in q_LIST){
+    outlier_Group1=Group1$window_long[Group1$Z_qval<q]
+    outlier_Group2=Group2$window_long[Group2$Z_qval<q]
+    outlier_Group3=Group3$window_long[Group3$Z_qval<q]
+    
+    all_windows12 <- c(outlier_Group1, outlier_Group2)
+    all_windows13 <- c(outlier_Group1, outlier_Group3)
+    all_windows23 <- c(outlier_Group2, outlier_Group3)
+    windows_counts12 <- table(all_windows12)
+    windows_counts13 <- table(all_windows13)
+    windows_counts23 <- table(all_windows23)
+        
+    N_repeated12=sum(windows_counts12==2)
+    N_repeated13=sum(windows_counts13==2)
+    N_repeated23=sum(windows_counts23==2)
+  
+    repeated_windows=rbind(repeated_windows,data.frame(Window_size=SIZE,GQ=GQ,q=q,Group_pair=c("Group1-Group2","Group1-Group3","Group2-Group3"),Nrepeated_windows=c(N_repeated12,N_repeated13,N_repeated23)))
+}
+
+#Get number of repeated signals using permuted datasets 
+bootstrap_env_summary=read.table(paste0(path,"WZA_results/Permuted_datasets/GEMMA_GQ",GQ,"_relat",r,"_shuffled_repeated_WZA_summary_wshifted.txt"),header=T)
+
+#Combine datasets together 
+repeated_windows=rbind(repeated_windows %>% mutate(Type="real data"),bootstrap_env_summary %>% dplyr::select(c(Window_size,GQ,q,Group_pair,Nrepeated_windows)) %>% mutate(Type="env permutations" ))
+
+
+repeated_windows$Type=factor(repeated_windows$Type,levels=c("real data","env permutations"))
+repeated_windows$q <- as.factor(repeated_windows$q)
+repeated_windows$q=paste0("q<",repeated_windows$q)
+repeated_windows$Group_pair=sub("\\_","-",repeated_windows$Group_pair)
+
+type_colors=c("blue","grey60")
+names(type_colors)=c("real data","env permutations")
+
+pair_labels=c("Group1-Group2"="C/N-S GBR","Group2-Group3"="S GBR-NC","Group1-Group3"="C/N GBR-NC")
+
+for(p in unique(repeated_windows$Group_pair)){
+  repeated_plot2=repeated_windows %>% subset(Group_pair==p & q=="q<0.1") %>%  ggplot()+
+  geom_violin(aes(y=Nrepeated_windows,x=p),fill="grey",alpha=0.8,color="black",data=repeated_windows %>% subset(Type=="env permutations" & Group_pair==p & q=="q<0.1"),size=1.5)+
+  stat_summary(
+    data = subset(repeated_windows, Type == "env permutations"& Group_pair == p & q == "q<0.1"),
+    aes(y = Nrepeated_windows, x = p),
+    fun = mean,
+    fun.min = function(x) mean(x) - sd(x),
+    fun.max = function(x) mean(x) + sd(x),
+    geom = "pointrange",
+    color = "black",
+    position = position_dodge(width = 0.3),
+    size = 2
+  ) +
+  geom_point(aes(y=Nrepeated_windows,x=p,color=Type),alpha = 1, size = 15,data=repeated_windows %>% subset(Type=="real data" & Group_pair==p & q=="q<0.1"))  + theme_classic() +  # Scatter plot
+  scale_color_manual(values = type_colors,name="")+  # Scatter plot
+  scale_fill_manual(values = type_colors,name="")+
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 30),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=2),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 2),
+    legend.position = "none",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  ) + labs(x=" ",y ="# Repeated windows",shape="N populations") +theme(legend.position="none",plot.background = element_rect(fill="white",color="transparent"))+ 
+       theme(strip.text.x = element_text(size = 20,color="black"),strip.text.y = element_text(size = 20),strip.background = element_rect(fill = "white", color = NA)) + scale_x_discrete(labels=as_labeller(pair_labels))
+  
+  ggsave(repeated_plot2,filename=paste0(figpath,"GWAS_",p,"repeated_windows",r,"_",trait_short,"_",model,".png"),width=4,height=10,dpi=320)
+  
+}
+
+
+
+
+repeated_plot_allpairs=repeated_windows %>% subset(q=="q<0.1") %>%  ggplot()+
+  geom_violin(aes(y=Nrepeated_windows,x=Group_pair),fill="grey",alpha=0.8,color="black",data=repeated_windows %>% subset(Type=="env permutations" & q=="q<0.1"),size=1.5)+
+  stat_summary(
+    data = subset(repeated_windows, Type == "env permutations"& q == "q<0.1"),
+    aes(y = Nrepeated_windows, x = Group_pair),
+    fun = mean,
+    fun.min = function(x) mean(x) - sd(x),
+    fun.max = function(x) mean(x) + sd(x),
+    geom = "pointrange",
+    color = "black",
+    position = position_dodge(width = 0.3),
+    size = 2
+  ) +
+  geom_point(aes(y=Nrepeated_windows,x=Group_pair,color=Type),alpha = 1, size = 15,data=repeated_windows %>% subset(Type=="real data" & q=="q<0.1"))  + theme_classic() +  # Scatter plot
+  scale_color_manual(values = type_colors,name="")+  # Scatter plot
+  scale_fill_manual(values = type_colors,name="")+
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 30),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=2),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 2),
+    legend.position = "none",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  ) + labs(x=" ",y ="# Repeated windows",shape="N populations") +theme(legend.position="none",plot.background = element_rect(fill="white",color="transparent"))+ 
+       theme(strip.text.x = element_text(size = 20,color="black"),strip.text.y = element_text(size = 20),strip.background = element_rect(fill = "white", color = NA)) + scale_x_discrete(labels=as_labeller(pair_labels))
+  
+ggsave(repeated_plot_allpairs,filename=paste0(figpath,"GWAS_all_pairs_repeated_windows",r,"_",trait_short,"_",model,".png"),width=10,height=10,dpi=320)
+
+
+
+#Compute empirical p.values 
+perm12=repeated_windows$Nrepeated_windows[repeated_windows$Group_pair=="Group1-Group2" & repeated_windows$q=="q<0.1" & repeated_windows$Type=="env permutations"]
+obs12=repeated_windows$Nrepeated_windows[repeated_windows$Group_pair=="Group1-Group2" & repeated_windows$q=="q<0.1" & repeated_windows$Type=="real data"]
+perm23=repeated_windows$Nrepeated_windows[repeated_windows$Group_pair=="Group2-Group3" & repeated_windows$q=="q<0.1" & repeated_windows$Type=="env permutations"]
+obs23=repeated_windows$Nrepeated_windows[repeated_windows$Group_pair=="Group2-Group3" & repeated_windows$q=="q<0.1" & repeated_windows$Type=="real data"]
+perm13=repeated_windows$Nrepeated_windows[repeated_windows$Group_pair=="Group1-Group3" & repeated_windows$q=="q<0.1" & repeated_windows$Type=="env permutations"]
+obs13=repeated_windows$Nrepeated_windows[repeated_windows$Group_pair=="Group1-Group3" & repeated_windows$q=="q<0.1" & repeated_windows$Type=="real data"]
+
+ep23=(sum(perm23 >= obs23) + 1) / (length(perm23) + 1)
+ep13=(sum(perm13 >= obs13) + 1) / (length(perm13) + 1)
+ep12=(sum(perm12 >= obs12) + 1) / (length(perm12) + 1)
+
+
+
+
+```
+
+
+
+#Assemble everything together
+```{r}
+#Create dummy plot for adjusting
+plot_list2=list()
+for(i in 1:3){
+  manhattan_plot=rda %>%  ggplot(aes(y=-log10(p.values),x=cumpos,color=factor(chr_num)))  + theme_classic()+# Scatter plot
+    scale_color_manual(values = chr_colors)+
+  geom_rect(data = wza %>% subset(wza$Z_qval<target_Zq),
+            aes(xmin = cumpos_start-200000, xmax = cumpos_end+200000, ymin = 0, ymax = max_y),
+            alpha = 1, inherit.aes = FALSE) +  # Alternating grey & light blue
+    geom_hline(yintercept = -log10(p_corresponding), linetype = "dashed", color = "black") +  # Alternating grey & light blue
+    geom_hline(yintercept = -log10(thres_bonff), linetype = "dashed", color = "black") +
+    scale_x_continuous(breaks=chr_size$mid_point,labels=chr_size$chr_num,expand=c(0.01,0)) + theme(title=element_text(size=25,colour="black"),axis.text.x = element_text(size=30,colour="black"),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(8,"mm"),legend.key.height=unit(8,"mm")) + labs(x="Chromosome #",y = expression(-log[10](P)),title="") +theme(legend.position="none",plot.background = element_rect(fill="white",color="transparent"))+scale_fill_manual(values="tomato",name="") + scale_y_continuous(expand=c(0,0))
+  
+  plot_list2[[i]] <- manhattan_plot
+  
+  
+  
+  
+}
+
+
+#Aggregate plots 
+total_plot=cowplot::ggdraw()+
+  draw_plot(plot_list[[1]] + theme(axis.title.y = element_text(size=25,color="black"),axis.ticks.x = element_blank(),axis.text.x = element_blank(),axis.title.x = element_blank(),plot.margin = margin(b=0,r=0,l=0,t=0),plot.background =element_rect(color="transparent",fill="transparent") ),x=0.01,y=0.695,width=0.59,height=0.32)+
+  draw_plot(plot_list[[2]] + theme(axis.title.y = element_text(size=25,color="black"),axis.ticks.x = element_blank(),axis.text.x = element_blank(),axis.title.x = element_blank(),plot.margin = margin(b=0,r=0,l=0,t=0),plot.background =element_rect(color="transparent",fill="transparent")),x=0.01,y=0.394,width=0.59,height=0.32)+
+  draw_plot(plot_list[[3]]+ theme(axis.text.x = element_text(size=20,color="black"),axis.title.x = element_text(size=25,color="black",margin = unit(c(0.3,0,0,0),"cm")),axis.title.y = element_text(size=25,color="black"),plot.background =element_rect(color="transparent",fill="transparent"),plot.margin = margin(b=0,r=0,l=0,t=0)),x=0.01,y=0,width=0.59,height=0.414)+
+  draw_plot(repeated_plot2,x=0.665,y=0.5,width=0.33,height=0.48) +
+  draw_plot(maf_ridge_plot + theme(panel.background = element_rect(color="transparent",fill="transparent"),plot.background =element_rect(color="transparent",fill="transparent") ),x=0.62,y=0,width=0.375,height=0.59) + 
+  theme(plot.background = element_rect("white",color="transparent"))+draw_plot_label(label=c("a","b","c","d","e"),x=c(0,0,0,0.62,0.62),y=c(1,0.69,0.39,1,0.53),size=35)
+
+ggsave(total_plot,filename=paste0(figpath,"Figure_2_GEA_summary_plot.png"),width=22,height=10,dpi=500)
+```
+
+
+#Rather than the approach by window, try an approach by gene to take into potential signals in paralogs 
+```{r}
+#1. Get the list of all genes found within 10kb of thermal predictors associated SNPs
+GQ="15"
+trait="Chl_ED50_quantile_normalized"
+trait_short="Chl_ED50"
+model="lmm_covar"
+
+Group_names=c("Central/Northern GBR","Southern GBR","New Caledonia")
+names(Group_names)=c("Group1","Group2","Group3")
+
+target_p=1e-4
+      
+
+library(IRanges)
+
+#Try again limiting to intragenic SNPs 
+size=10000
+for(Group in c("1","2","3")){
+  gemma1=data.table::fread(paste0(path,"GWAS_results/Group",Group,"_GQ",GQ,"_relat",r,"_",trait,"_",model,".assoc.txt")) %>% mutate(Group=Group,GQ=GQ,type=type,relat=r)
+  gemma1=gemma1 %>% mutate(locus_short=sub("\\:","_",sub("\\[Aspat.*","",rs)))
+  outlier_snps=gemma1 %>% subset(p_wald<target_p) %>% mutate(pos=as.numeric(sub(".*_", "", locus_short)),chr=sub("\\:.*","",rs))
+  
+  list_genes=data.frame()
+  for(i in 1:nrow(outlier_snps)){
+    close_genes=amil_v3 %>% filter(seqid==outlier_snps$chr[i],end>outlier_snps$pos[i]-size,start<outlier_snps$pos[i]+size) %>% mutate(size=end-start)
+  
+  #If a gene is known in this region 
+  if(nrow(close_genes)>0){
+    #If there are overlaps : multiple annotations of the same gene only keep the longest 
+    ir <- IRanges(start = close_genes$start, end = close_genes$end)
+    red <- reduce(ir, with.revmap = TRUE)
+    grp <- mcols(red)$revmap
+    
+    #Prioritize cds that were annotated in the v2 if there is an overlap
+    priority <- ifelse(!is.na(close_genes$ID_V2), 1, 0)
+    
+    keep <- sapply(grp, function(idx) {
+  idx[which.max(priority[idx] * 1e6 + width(ir[idx]))] 
+  # multiplying priority ensures it outweighs width
+})
+    #keep <- sapply(grp, function(idx) idx[which.max(width(ir[idx]))])
+    collapsed_genes <- close_genes[keep, ]
+    
+    #Save the GeneID grom the amil_v2 or otherwise
+    #If they are not all missing
+    if(nrow(collapsed_genes)>0){
+       #1.Get the corresponding NCBI GeneID for genes in the v2
+      
+      #Associate the genes with known gene names
+      annotation_genes=collapsed_genes%>%   
+      mutate(
+        UniKB = coalesce(mogsa_UniKB, helix_UniKB)
+      ) %>% filter(!is.na(UniKB)) %>% mutate(Gene_name=sub("_.*","",UniKB))
+      
+      #3. Merge everything together, with the information necessary for SetRank
+      if(nrow(annotation_genes)>0){
+        gene_info=data.frame(Group=Group,type=type,GQ=GQ,locus=outlier_snps$locus[i],Gene_name=annotation_genes$Gene_name,Gene_start=annotation_genes$start,Gene_end=annotation_genes$end)
+        #Add to the rest of the data
+        list_genes=rbind(list_genes,gene_info)
+      }
+  }
+  }
+  }
+  #Remove redundant information from the same Gene in same position but different snps 
+  
+  print(nrow(list_genes))
+  
+  saveRDS(list_genes,paste0(path,"GWAS_results/Group",Group,"_significant_genes_p",target_p,"_",model,"_",trait,".rds"))
+    
+}
+  
+
+Gene_list1=readRDS(paste0(path,"GWAS_results/Group1_significant_genes_p",target_p,"_",model,"_",trait,".rds"))
+Gene_list3=readRDS(paste0(path,"GWAS_results/Group3_significant_genes_p",target_p,"_",model,"_",trait,".rds"))
+Gene_list2=readRDS(paste0(path,"GWAS_results/Group2_significant_genes_p",target_p,"_",model,"_",trait,".rds"))
+
+
+
+
+
+#Given the annotation of multiple cds, perform additional filtration to remove the same genes that have beeen indentified by multiple SNPs
+library(dplyr)
+summarize_genes<-function(x){
+  summary_df <- x %>%
+  group_by(Gene_name) %>%
+  arrange(Gene_start, Gene_end, .by_group = TRUE) %>%
+  mutate(cluster_id = cumsum(c(1, diff(Gene_start) > 20000))) %>%  # define clusters separated by >10kb
+  group_by(Gene_name, cluster_id) %>%
+  summarise(
+    Group = dplyr::first(Group),
+    type = dplyr::first(type),
+    GQ = dplyr::first(GQ),
+    Gene_start = min(Gene_start),
+    Gene_end = max(Gene_end),
+    n_SNPs = n(),                       # count SNPs per cluster
+    locus = paste(locus, collapse = ";") # optional: keep loci info
+  ) %>%
+  ungroup() %>%
+  group_by(Gene_name) %>%
+  slice_max(order_by = n_SNPs, n = 1) %>%   # keep cluster with most SNPs per gene
+  ungroup()
+
+  return(summary_df)
+}
+
+Gene_list1=summarize_genes(Gene_list1)
+Gene_list3=summarize_genes(Gene_list3)
+Gene_list2=summarize_genes(Gene_list2)
+
+#Find gene names redundant across populations
+repeated_genes=rbind(Gene_list1,Gene_list3,Gene_list2) %>% group_by(Gene_name) %>% mutate(nGroups=n_distinct(Group)) %>% filter(nGroups>1)
+
+#Test whether this number is greater than expected by chance by generating a null distribution
+for(Group in c("1","3","2")){
+  gemma1=data.table::fread(paste0(path,"GWAS_results/Group",Group,"_GQ",GQ,"_relat",r,"_",trait,"_",model,".assoc.txt")) %>% mutate(Group=Group,GQ=GQ,type=type,relat=r)
+  gemma1=gemma1 %>% mutate(locus_short=sub("\\:","_",sub("\\[Aspat.*","",rs)))
+  
+  for(b in 1:100){
+    #Shuffle q.values
+  gemma1$p_wald=sample(gemma1$p_wald)
+  
+  outlier_snps=gemma1 %>% subset(p_wald<target_p) %>% mutate(pos=as.numeric(sub(".*_", "", locus_short)),chr=sub("\\:.*","",rs))
+  
+  list_genes=data.frame()
+  for(i in 1:nrow(outlier_snps)){
+    close_genes=amil_v3 %>% filter(seqid==outlier_snps$chr[i],end>outlier_snps$pos[i]-size,start<outlier_snps$pos[i]+size) %>% mutate(size=end-start)
+  
+  #If a gene is known in this region 
+  if(nrow(close_genes)>0){
+    #If there are overlaps : multiple annotations of the same gene only keep the longest 
+    ir <- IRanges(start = close_genes$start, end = close_genes$end)
+    red <- reduce(ir, with.revmap = TRUE)
+    grp <- mcols(red)$revmap
+    
+    #Prioritize cds that were annotated in the v2 if there is an overlap
+    priority <- ifelse(!is.na(close_genes$ID_V2), 1, 0)
+    
+    keep <- sapply(grp, function(idx) {
+  idx[which.max(priority[idx] * 1e6 + width(ir[idx]))] 
+  # multiplying priority ensures it outweighs width
+})
+    #keep <- sapply(grp, function(idx) idx[which.max(width(ir[idx]))])
+    collapsed_genes <- close_genes[keep, ]
+    
+    #Save the GeneID grom the amil_v2 or otherwise
+    #If they are not all missing
+    if(nrow(collapsed_genes)>0){
+       #1.Get the corresponding NCBI GeneID for genes in the v2
+      
+      #Associate the genes with known gene names
+      annotation_genes=collapsed_genes%>%   
+      mutate(
+        UniKB = coalesce(mogsa_UniKB, helix_UniKB)
+      ) %>% filter(!is.na(UniKB)) %>% mutate(Gene_name=sub("_.*","",UniKB))
+      
+      #3. Merge everything together, with the information necessary for SetRank
+      if(nrow(annotation_genes)>0){
+        gene_info=data.frame(Group=Group,type=type,GQ=GQ,locus=outlier_snps$locus[i],Gene_name=annotation_genes$Gene_name,Gene_start=annotation_genes$start,Gene_end=annotation_genes$end)
+        #Add to the rest of the data
+        list_genes=rbind(list_genes,gene_info)
+      }
+  }
+  }
+  }
+  #Remove redundant information from the same Gene in same position but different snps 
+  
+  print(nrow(list_genes))
+  
+  saveRDS(list_genes,paste0(path,"GWAS_results/Group",Group,"_random_genes_p",target_p,"_",model,"_",trait,"_boot",b,".rds"))
+  }
+}
+
+#Get the list of genes identified in the random permutations 
+bootstrap=list.files(paste0(path,"GWAS_results"),"random_genes",full.names=T) %>% lapply(function(x)readRDS(x) %>% mutate(Group=sub("_.*","",basename(x)),boot=sub(".*boot","",sub(".rds","",basename(x))))) %>% bind_rows()
+
+
+summarize_genes_bootstrap=bootstrap %>%
+  group_by(Group,boot,Gene_name) %>%
+  arrange(Gene_start, Gene_end, .by_group = TRUE) %>%
+  mutate(cluster_id = cumsum(c(1, diff(Gene_start) > 20000))) %>%  # define clusters separated by >10kb
+  group_by(Group,boot,Gene_name, cluster_id) %>%
+  summarise(
+    Gene_start = min(Gene_start),
+    Gene_end = max(Gene_end),
+    n_SNPs = n(),                       # count SNPs per cluster
+    locus = paste(locus, collapse = ";") # optional: keep loci info
+  ) %>%
+  ungroup() %>%
+  group_by(Gene_name) %>%
+  slice_max(order_by = n_SNPs, n = 1) %>%   # keep cluster with most SNPs per gene
+  ungroup()
+
+null_distrib=data.frame()
+for(i in 1:100){
+  sample1=summarize_genes_bootstrap$Gene_name[summarize_genes_bootstrap$Group=="Group1" & summarize_genes_bootstrap$boot==as.character(i)]
+  sample2=summarize_genes_bootstrap$Gene_name[summarize_genes_bootstrap$Group=="Group2" & summarize_genes_bootstrap$boot==as.character(i)]
+  sample3=summarize_genes_bootstrap$Gene_name[summarize_genes_bootstrap$Group=="Group3" & summarize_genes_bootstrap$boot==as.character(i)]
+  
+  samples <- list(sample1, sample2, sample3)
+  gene_counts <- table(unlist(lapply(samples, unique)))  
+  
+  rep2=sum(gene_counts == 2)  # in exactly 2 vectors
+  rep3=sum(gene_counts == 3)  # in exactly 3 vectors
+  
+  null_distrib=rbind(null_distrib,data.frame(boot=i,Ncommon2=rep2,Ncommon3=rep3))
+  
+}
+
+summary_null <- null_distrib %>%
+  summarise(
+    across(c(Ncommon2, Ncommon3), 
+           list(
+             mean = ~mean(.),
+             CI_lower = ~quantile(., 0.025),
+             CI_upper = ~quantile(., 0.975)
+           ))
+  )%>%
+  pivot_longer(
+    everything(),
+    names_to = c("NCommon", "stat"),
+    names_pattern = "(Ncommon\\d+)_(.*)",
+    values_to = "value"
+  ) %>%
+  pivot_wider(
+    names_from = stat,
+    values_from = value
+  )
+summary_null
+```
+
+#Plot the precentage of shared genes, percentage of shared polymorphisms, percentage of shared GO terms 
+```{r}
+size=10000
+for(Group in c("1","2","3")){
+  gemma1=data.table::fread(paste0(path,"GWAS_results/Group",Group,"_GQ",GQ,"_relat",r,"_",trait,"_",model,".assoc.txt")) %>% mutate(Group=Group,GQ=GQ,type=type,relat=r)
+  gemma1=gemma1 %>% mutate(locus_short=sub("\\:","_",sub("\\[Aspat.*","",rs)))
+  outlier_snps=gemma1 %>% subset(p_wald<target_p) %>% mutate(pos=as.numeric(sub(".*_", "", locus_short)),chr=sub("\\:.*","",rs))
+  
+}
+```
+
+#Find the MAF of the top candidate SNPs 
+```{r}
+type="GEMMA"
+trait="Chl_ED50_quantile_normalized"
+trait_short="Chl_ED50"
+p="quantile_normalized"
+model="lmm_covar"
+GQ="15"
+r="0.2"
+
+for(Group in c("Group1","Group2","Group3")){
+  gemma=data.table::fread(paste0(path,"GWAS_results/",Group,"_GQ",GQ,"_relat",r,"_",trait,"_",model,".assoc.txt"))
+  
+  gemma_sub=gemma %>% subset(p_wald<1e-4)
+  
+  gemma$af
+  
+  gemma_sub$af
+  
+  hist= df_null %>% ggplot(aes(x=OR)) + geom_histogram(binwidth = 0.01, fill = "grey70", color = "black") + geom_vline(color="red",xintercept=observed_OR,size=2) + theme_classic() + theme(axis.text.x = element_text(size=20,angle=45,hjust=0.95,color="black"),axis.text.y = element_text(size=20,color="black"),axis.title.y = element_text(size=23,color="black"),axis.title.y.right=element_text(margin=margin(t=0,r=0,b=0,l=10),size=23,color="black"),axis.title.x = element_text(size=23,color="black"),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),legend.position="none",strip.text = element_text(size = 25)) + labs(y="#",x=expression(Pearson~italic(R)))
+  
+  
+}
+
+library(data.table)
+library(dplyr)
+library(ggplot2)
+
+all_gemma <- list()
+all_gemma_sub <- list()
+
+for(Group in c("Group1","Group2","Group3")){
+
+  # Load data
+  gemma <- data.table::fread(
+    paste0(path, "GWAS_results/", Group, "_GQ", GQ, "_relat", r, "_", trait, "_", model, ".assoc.txt")
+  ) %>% 
+    mutate(Group = Group)
+
+  # Subset significant variants
+  gemma_sub <- gemma %>% 
+    filter(p_wald < 1e-4)
+
+  # Store
+  all_gemma[[Group]] <- gemma
+  all_gemma_sub[[Group]] <- gemma_sub
+}
+
+# Combine all groups
+df_all      <- bind_rows(all_gemma)
+df_sig      <- bind_rows(all_gemma_sub)
+
+# Build faceted plot
+p <- ggplot() +
+  geom_histogram(data = df_all, aes(x = af), 
+                 fill = "grey80", color = "black", alpha = 0.7,
+                 binwidth = 0.025) +
+  geom_histogram(data = df_sig, aes(x = af), 
+                 fill = "red", color = "black", alpha = 0.6,
+                 binwidth = 0.025) +
+  facet_wrap(~ Group, scales = "free_y") +
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(size = 14, angle = 45, hjust = 1),
+    axis.text.y = element_text(size = 14),
+    axis.title  = element_text(size = 16),
+    strip.text  = element_text(size = 18),
+    panel.border = element_rect(colour = "black", fill = NA, size = 0.7)
+  ) +
+  labs(
+    x = "Allele frequency (AF)",
+    y = "#"
+  )
+
+# Save
+ggsave(paste0(figpath,"AF_distribution_all_groups.png"),
+       plot = p, width = 10, height = 6, dpi = 300)
+    
+```
+

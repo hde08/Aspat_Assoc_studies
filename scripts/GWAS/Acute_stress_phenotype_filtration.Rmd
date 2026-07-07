@@ -479,6 +479,136 @@ total_plot=total_hist_plot/total_box_plot
 ggsave(total_plot,filename=paste0(figpath,"Chl_ED_filtration_standardization_steps.png"),width=30,height=20,dpi=320)
 ```
 
+#Same figure restricted to ED25 and not quantile transformation of phenotypes 
+```{r}
+palette=c("#1ba3c6" ,"#2cb5c0","#FFF880","#FFE135","#C60012") 
+
+facet_text_size=20
+axis_text_size=20
+title_text_size=25
+
+location_labels=c("OCCH"="OCCH","OCDA"="OCDA","FITI"="FITI","FITR"="FITR","CBHE"="CBHE","HICK"="HICK","NC4"="ILVE",         
+"NC5"="ILCO","NC6"="ILDE","KELS"="KELS","CBLM"="CBLM","MACK"="MACK","MART"="MART"   ,"ONMO"="ONMO","NONA"="NONA","NDIR"="NDIR","PAPE"="PAPE","NC7"="KONI","NC8"="POUM","NC2"="MARA","NC3"="SNARK","NC1"="PRON","STCR"="STCR")
+
+#Print distribution before filtration
+original_hist=ED_Chl %>% 
+  subset(Metric=="ED25") %>%
+  merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID")  %>%
+  ggplot(aes(x=Estimate,fill=MMM_5km,group=MMM_5km))+
+  geom_histogram(binwidth = 0.2)+
+  facet_wrap(~Group,nrow=1,scales="free",labeller = labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  scale_fill_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black"),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=facet_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "none")+
+  labs(x="ED25 (°C)",y="Count")
+
+original_boxplot=ED_Chl %>% 
+  subset(Metric=="ED25") %>%
+  merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID") %>%
+  ggplot(aes(x=locationID,y=Estimate,fill=MMM_5km,group=locationID))+
+  stat_boxplot(geom = 'errorbar', position = position_dodge(width = 0.75), width = 0.2,color="black")+
+  geom_boxplot(position = position_dodge(width = 0.75), outlier.shape = NA,color="black")+
+  geom_point(aes(color=MMM_5km,size=2))+
+  facet_wrap(~Group,nrow=1,scales="free",labeller = labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  scale_fill_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  scale_color_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black",angle=90),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=facet_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "none")+
+  labs(x="Reef site",y="ED25 (°C)")+
+  scale_x_discrete(labels=as_labeller(location_labels))
+
+filtered_hist=ED_Chl %>% 
+  subset(qc==0 & Metric=="ED25") %>%
+  merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID")  %>%
+  ggplot(aes(x=Estimate,fill=MMM_5km,group=MMM_5km))+
+  geom_histogram(binwidth = 0.2)+
+  facet_wrap(~Group,nrow=1,scales="free",labeller = labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  scale_fill_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black"),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=facet_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        legend.key.height = unit(30,"pt"), 
+        legend.key.width =  unit(10,"pt"), 
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "right")+
+  labs(x="ED25 (°C)",y="Count",fill="Reef MMM (°C)")
+
+filtered_boxplot=ED_Chl %>% 
+  subset(qc==0 & Metric=="ED25") %>%
+  merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID") %>%
+  ggplot(aes(x=locationID,y=Estimate,fill=MMM_5km,group=locationID))+
+  stat_boxplot(geom = 'errorbar', position = position_dodge(width = 0.75), width = 0.2,color="black")+
+  geom_boxplot(position = position_dodge(width = 0.75), outlier.shape = NA,color="black")+
+  geom_point(aes(color=MMM_5km,size=2),show.legend = F)+
+  facet_wrap(~Group,nrow=1,scales="free",labeller = labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  scale_fill_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  scale_color_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black",angle=90),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=facet_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        legend.key.height = unit(30,"pt"), 
+        legend.key.width =  unit(10,"pt"), 
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "right")+
+  labs(x="Reef site",y="ED25 (°C)",fill="Reef MMM (°C)")+
+  scale_x_discrete(labels=as_labeller(location_labels))
+
+total_hist_plot=original_hist + ggtitle("Original ED25 Estimates") + filtered_hist + ggtitle("Filtered ED25 Estimates") + plot_layout(ncol=2)
+
+total_box_plot=original_boxplot + ggtitle("Original ED25Estimates") + filtered_boxplot + ggtitle("Filtered ED25 Estimates") + plot_layout(ncol=2)
+
+total_plot=total_hist_plot/total_box_plot
+
+ggsave(total_plot,filename=paste0(figpath,"Chl_ED25_filtration_steps.png"),width=32,height=18,dpi=320)
+```
+
+
 #2.1.2 Global standardization for all populations 
 ```{r}
 ED_all=read.csv(paste0(path,"Phenotypic_data/ECT1_RECOVER_ED.csv"),header=T)

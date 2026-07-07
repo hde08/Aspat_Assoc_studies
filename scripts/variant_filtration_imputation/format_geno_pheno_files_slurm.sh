@@ -84,9 +84,9 @@ G=${SLURM_ARRAY_TASK_ID}
 
 BASE="aspat_clean"
 
-GQ=15
+GQ=20
 MISS=30
-FILT="_allrelated"
+FILT="_DP3_allrelated"
 
 TRAIT="Chlorophyll"
 METRIC="ED25_raw"
@@ -101,8 +101,8 @@ METRIC="ED25_raw"
 TRAIT="In_situ_MIG"
 METRIC="raw"
 ##
-TRAIT="In_situ_mortality"
-METRIC="binary"
+#TRAIT="In_situ_mortality"
+#METRIC="binary"
 
 
 #File for GWAS

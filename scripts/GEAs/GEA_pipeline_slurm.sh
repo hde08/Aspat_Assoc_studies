@@ -14,7 +14,7 @@
 #SBATCH -t 3-00:00:00
 
 #MEMORY
-#SBATCH --mem=2G # RAM per job given in megabytes (M), gigabytes (G), or terabytes (T)
+#SBATCH --mem=5G # RAM per job given in megabytes (M), gigabytes (G), or terabytes (T)
 
 
 #Output and error directory
@@ -23,9 +23,9 @@
 
 #SBATCH --nodes=1               # use 1 node
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
-#SBATCH --cpus-per-task=1		# number of cores per job
+#SBATCH --cpus-per-task=5		# number of cores per job
 
-#SBATCH --array=1-100%2  	# job array 1-6%2      
+#SBATCH --array=1-100%1  	# job array 1-6%2      
 
 ### Ressources
 
@@ -64,11 +64,11 @@ rm $PBS_NODEFILE
 #1.1 Perform genome scans based on RDA 
 
 G=${SLURM_ARRAY_TASK_ID} #Group ID : to select appropriate genotype file
-GQ=15 #Genotype quality filter
+GQ=20 #Genotype quality filter
 MISS=30 #Missingness filter before imputation
 analysis="multivariate" #Type of RDA (multivariate/univariate)
 vars="DHW_max" #Predictors considered in the RDA model, only relevant if type=="univariate"
-#vars="SST_mean"
+vars="SST_mean"
 axes=2 #Number of RDA axes retained to detect outlier loci 
 filt="sp_bg_imputed_maf0.05_gf95" #Post-imputation filter information
 
@@ -84,9 +84,9 @@ filt="sp_bg_imputed_maf0.05_gf95" #Post-imputation filter information
 #Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/kendall_thau.Rmd', params = list(Group = '${G}', GQ = '${GQ}', MISS = '${MISS}', vars = '${vars}',filt='${filt}'))"
 
 #Perform permutations with the Kendall thau method
-#G=3
-#permut=${SLURM_ARRAY_TASK_ID}
-#Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/kendall_thau_permutation.Rmd', params = list(Group = '${G}', GQ = '${GQ}', MISS = '${MISS}', vars = '${vars}',filt='${filt}',permutation='${permut}'))"
+G=4
+permut=${SLURM_ARRAY_TASK_ID}
+Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/kendall_thau_permutation.Rmd', params = list(Group = '${G}', GQ = '${GQ}', MISS = '${MISS}', vars = '${vars}',filt='${filt}',permutation='${permut}'))"
 
 ###############################################################################################
 ########### 2. Aggregate SNP scores using the WZA method                     ##################
@@ -158,7 +158,7 @@ filt="sp_bg_imputed_maf0.05_gf95" #Post-imputation filter information
 
 #2.3 Apply the WZA method to the output of Kendall thau correlation
 #G=${SLURM_ARRAY_TASK_ID} #Group ID : to select appropriate genotype file
-#GQ=15 #Genotype quality filter
+#GQ=20 #Genotype quality filter
 #MISS=30 #Missingness filter before imputation
 #filt="sp_bg_imputed_maf0.05_gf95" #Post-imputation filter information
 #method="kendall"
@@ -191,7 +191,7 @@ filt="sp_bg_imputed_maf0.05_gf95" #Post-imputation filter information
 G=4
 permut=${SLURM_ARRAY_TASK_ID}
 
-GQ=15 #Genotype quality filter
+GQ=20 #Genotype quality filter
 MISS=30 #Missingness filter before imputation
 filt="sp_bg_imputed_maf0.05_gf95" #Post-imputation filter information
 method="kendall"

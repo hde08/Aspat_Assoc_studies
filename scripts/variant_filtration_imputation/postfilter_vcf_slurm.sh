@@ -25,7 +25,7 @@
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
 #SBATCH --cpus-per-task=1		# number of cores per job
 
-#SBATCH --array=1-4%4       	# job array
+#SBATCH --array=2-4%3       	# job array
 
 ### Ressources
 
@@ -75,9 +75,9 @@ G=${SLURM_ARRAY_TASK_ID}
 
 BASE="aspat_clean"
 
-GQ=15
+GQ=20
 MISS=30
-FILT="_allrelated"
+FILT="_DP3_allrelated"
 
 IMPUTED_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_imputed.vcf.gz"
 
@@ -97,14 +97,14 @@ FILTERED_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${NEW_FILT}_G
 FILTERED_MAF_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${NEW_FILT}_Group${G}_sp_bg_imputed_maf0.05"
 
 ##Remove related individuals
-#plink --vcf "${IMPUTED_VCF}" --allow-extra-chr --keep "${KEEP_SAMPLES/filelist/plinkformat.filelist}" --out "${FILTERED_VCF}" --const-fid --keep-allele-order --recode vcf-iid bgz --set-missing-var-ids @:#[Aspat] 
+plink --vcf "${IMPUTED_VCF}" --allow-extra-chr --keep "${KEEP_SAMPLES/filelist/plinkformat.filelist}" --out "${FILTERED_VCF}" --const-fid --keep-allele-order --recode vcf-iid bgz --set-missing-var-ids @:#[Aspat] 
 
 #Safe alternative to preserve phasing
-bcftools view \
-    -S "${KEEP_SAMPLES}" \
-    -i 'MAF>0.05' \
-    -Oz -o "${FILTERED_MAF_VCF}.vcf.gz" \
-    "$IMPUTED_VCF"
+#bcftools view \
+#    -S "${KEEP_SAMPLES}" \
+#    -i 'MAF>0.05' \
+#    -Oz -o "${FILTERED_MAF_VCF}.vcf.gz" \
+#    "$IMPUTED_VCF"
 
 #
 #rm "${FILTERED_VCF}.log"
@@ -114,12 +114,12 @@ bcftools view \
 plink --vcf "${FILTERED_VCF}.vcf.gz" --allow-extra-chr --out "${FILTERED_VCF}" \
  --hardy --const-fid --keep-allele-order --set-missing-var-ids @:#[Aspat] 
 
-#
-##Remove sites with MAF<0.05
-# plink --vcf "${FILTERED_VCF}.vcf.gz" --allow-extra-chr --maf 0.05 --out "${FILTERED_MAF_VCF}" --const-fid --keep-allele-order --recode vcf-iid bgz --set-missing-var-ids @:#[Aspat] 
-#
-#rm "${FILTERED_MAF_VCF}.log"
-#rm "${FILTERED_MAF_VCF}.nosex"
+
+#Remove sites with MAF<0.05
+ plink --vcf "${FILTERED_VCF}.vcf.gz" --allow-extra-chr --maf 0.05 --out "${FILTERED_MAF_VCF}" --const-fid --keep-allele-order --recode vcf-iid bgz --set-missing-var-ids @:#[Aspat] 
+
+rm "${FILTERED_MAF_VCF}.log"
+rm "${FILTERED_MAF_VCF}.nosex"
 
 #1.2 Filtration of sites with max genotype frequency >0.95
 FILTERED_MAF_GF_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${NEW_FILT}_Group${G}_imputed_maf0.05_gf95"
@@ -159,9 +159,9 @@ rm "${FILTERED_MAF_VCF}_exclude_variants.bed"
 rm "${FILTERED_MAF_VCF}.frqx"
     
 #Final notes on number of retained individuals and SNPs across datasets after applying MAF and genotype frequency filters 
-#Group1 : 624 samples / GQ20, 30mis : X SNPs / GQ15, 30mis : 2,053,079 SNPs
-#Group2 : 133 samples / GQ20, 30mis : X SNPs / GQ15, 30mis : 2,148,642 SNPs
-#Group3 : 157 samples / GQ20, 30mis : X SNPs / GQ15, 30mis : 3,767,803 SNPs
-#Group4 : 67 samples  / GQ20, 30mis : X SNPs / GQ15, 30mis : 3,444,646 SNPs
+#Group1 : 624 samples / GQ20, 30mis : 301,039 SNPs / GQ15, 30mis : 2,070,076 SNPs
+#Group2 : 133 samples / GQ20, 30mis : 349,451 SNPs / GQ15, 30mis : 2,164,409 SNPs
+#Group3 : 157 samples / GQ20, 30mis : 1,514,506 SNPs / GQ15, 30mis : 3,784,696 SNPs
+#Group4 : 67 samples  / GQ20, 30mis : 1,289,340 SNPs / GQ15, 30mis : 3,460,858 SNPs
 
 #Put here new sample sizes 

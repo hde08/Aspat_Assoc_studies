@@ -385,3 +385,90 @@ for(g in unique(blue_df$Group)){
 
 ```
 
+
+
+#Plot BLUE+6C distribution across populations
+```{r}
+BLUE_Chl=list.files(paste0(path,"Phenotypic_data/"),pattern="BLUE",full.names=T) %>% 
+  lapply(function(x)read.table(x,header=T) %>% 
+           mutate(Group=sub(".*BLUE_","",sub(".txt","",basename(x))))) %>% 
+  bind_rows() %>% 
+  filter(Phenotype!=-9) %>%
+  mutate(locationID=sub("_.*","",sub(".*2023_","",sub(".*Aspat_","",IID))))
+
+location_labels=c("OCCH"="OCCH","OCDA"="OCDA","FITI"="FITI","FITR"="FITR","CBHE"="CBHE","HICK"="HICK","NC4"="ILVE",         
+"NC5"="ILCO","NC6"="ILDE","KELS"="KELS","CBLM"="CBLM","MACK"="MACK","MART"="MART"   ,"ONMO"="ONMO","NONA"="NONA","NDIR"="NDIR","PAPE"="PAPE","NC7"="KONI","NC8"="POUM","NC2"="MARA","NC3"="SNARK","NC1"="PRON","STCR"="STCR")
+
+palette=c("#1ba3c6" ,"#2cb5c0","#FFF880","#FFE135","#C60012") 
+
+facet_text_size=20
+axis_text_size=20
+title_text_size=25
+
+#Transform NC BLUE values to 0-1 scale for plotting purposes
+min=min(BLUE_Chl$Phenotype[BLUE_Chl$Group=="Group3"])
+max=max(BLUE_Chl$Phenotype[BLUE_Chl$Group=="Group3"])
+
+BLUE_Chl=BLUE_Chl %>%
+  mutate(Phenotype_scaled=if_else(Group=="Group3",(Phenotype-min)/(max-min),Phenotype))
+
+#Print distribution before filtration
+original_hist=BLUE_Chl %>%
+    merge(env_data %>% dplyr::select(locationID, MMM_5km), by="locationID") %>%
+  ggplot(aes(x=Phenotype_scaled,fill=MMM_5km,group=MMM_5km))+
+  geom_histogram(binwidth = 0.05)+
+  facet_wrap(~Group,nrow=1,scales="free",labeller = labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  scale_fill_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black"),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        legend.key.height = unit(30,"pt"), 
+        legend.key.width =  unit(10,"pt"), 
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=facet_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "right")+
+  labs(x=expression(BLUE["+6C"]),y="Count",fill="Reef MMM (°C)")
+
+original_boxplot=BLUE_Chl %>% 
+  merge(env_data %>% dplyr::select(locationID,MMM_5km),by="locationID") %>%
+  ggplot(aes(x=locationID,y=Phenotype_scaled,fill=MMM_5km,group=locationID))+
+  stat_boxplot(geom = 'errorbar', position = position_dodge(width = 0.75), width = 0.2,color="black")+
+  geom_boxplot(position = position_dodge(width = 0.75), outlier.shape = NA,color="black")+
+  geom_point(aes(color=MMM_5km,size=2),show.legend = F)+
+  facet_wrap(~Group,nrow=1,scales="free",labeller = labeller(Group=c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  scale_fill_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  scale_color_gradientn(colours = palette,limits=c(min(env_data$MMM_5km),max(env_data$MMM_5km)))+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black",angle=90),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        legend.key.height = unit(30,"pt"), 
+        legend.key.width =  unit(10,"pt"), 
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=facet_text_size,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "right")+
+  labs(x="Reef site",y=expression(BLUE["+6C"]),fill="Reef MMM (°C)")+
+  scale_x_discrete(labels=as_labeller(location_labels))
+
+total_plot=original_hist/original_boxplot
+
+ggsave(total_plot,filename=paste0(figpath,"Chl_BLUE6C_distribution.png"),width=20,height=18,dpi=320)
+```
+

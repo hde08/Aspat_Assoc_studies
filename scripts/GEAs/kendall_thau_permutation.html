@@ -205,7 +205,7 @@ GQ=as.character(params$GQ)
 MISS=as.character(params$MISS)
 vars=as.character(strsplit(params$vars, &quot;,&quot;)[[1]])
 filt=as.character(params$filt)
-permut=as.character(params$permut)</code></pre>
+permut=as.character(params$permutation)</code></pre>
 <p>#Load data</p>
 <pre class="r"><code>path=&quot;/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Postfilter_data/&quot;
 env_path=&quot;/home/hdenis/Github/Aspat_Assoc_studies/data/GEAs/&quot;
@@ -243,7 +243,9 @@ env=env %&gt;% distinct(locationID,.keep_all = T)
 rownames(env)=env$locationID
 env=env[rownames(af),]</code></pre>
 <p>#Permute environmental conditions across reefs</p>
-<pre class="r"><code>env=env[sample(nrow(env)),]</code></pre>
+<pre class="r"><code>set.seed(permut)
+
+env=env[sample(nrow(env)),]</code></pre>
 <p>#Perform Kendall’s thau correlation between environmental predictors and loci</p>
 <pre class="r"><code>#Create function to perform Spearman correlation on one locus
 compute_kendall &lt;- function (locus_index,af,var){

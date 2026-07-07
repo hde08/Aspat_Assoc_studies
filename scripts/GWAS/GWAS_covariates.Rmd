@@ -1644,10 +1644,12 @@ for(Group in c(1:3)){
   colnames(fam)=c("FID" ,"IID" ,"PID" ,"MID" ,"SEX" ,"PHENO")
   
   #Load categorical covariate file (Reef site)
-  cat_covariate=read.table(paste0(outpath,trait_metric,"_Group",Group,"_","locationID",".txt"),header=T)
+  cat_covariate=read.table(paste0(outpath,trait_metric,"_Group",Group,"_","locationID",".txt"),header=T) 
+  cat_covariate[is.na(cat_covariate)]=-9
   
    #Load continuous covariate file (Symbionts and others)
   cont_covariate=read.table(paste0(outpath,trait_metric,"_Group",Group,"_","Symb_PCo2_Symb_PCo3",".txt"),header=T)
+  cont_covariate[is.na(cont_covariate)]=-9
   
   #Append continuous covariates
   gemma_covariate=fam %>% dplyr::select(IID) %>% mutate(Intercept=1) %>% merge(cont_covariate %>% dplyr::select(-c(FID)),by="IID")
@@ -1658,19 +1660,29 @@ for(Group in c(1:3)){
   write.table(gemma_covariate %>% dplyr::select(-IID),paste0(outpath,trait_metric,"_Group",Group,"_","Symb_PCo2_Symb_PCo3","_GEMMA.txt"),row.names = F,quote=F,col.names=F,sep="\t")
   
   #Re-encode categorical covariates as dummy variables 
-  cat_covariate$locationID=as.factor(cat_covariate$locationID)
-  dummy=model.matrix(~locationID,data=cat_covariate)[,-1]
+  sites=unique(cat_covariate$locationID[!cat_covariate$locationID %in% c("HICK","STCR")])
   
-  gemma_covariate=fam %>% dplyr::select(IID) %>% mutate(Intercept=1) %>% merge(cbind(IID=cat_covariate$IID,dummy),by="IID")
+  dummy <- cat_covariate %>%
+    dplyr::filter(locationID %in% sites) %>%
+    mutate(locationID = factor(locationID, levels = sites)) %>%
+    cbind(model.matrix(~ locationID, .)[, -1, drop = FALSE]) %>%
+    dplyr::select(IID, starts_with("locationID")) %>%
+    dplyr::select(-locationID)
+
+  gemma_covariate <- fam %>%
+      dplyr::select(IID) %>%
+      mutate(Intercept=1) %>% 
+      left_join(dummy, by = "IID")
+  
+  gemma_covariate[is.na(gemma_covariate)] <- -9
   rownames(gemma_covariate)=gemma_covariate$IID
   gemma_covariate=gemma_covariate[fam$IID,]
   
   write.table(gemma_covariate %>% dplyr::select(-IID),paste0(outpath,trait_metric,"_Group",Group,"_","locationID","_GEMMA.txt"),row.names = F,quote=F,col.names=F,sep="\t")
   
   #Combine the two 
-  gemma_covariate=fam %>% dplyr::select(IID) %>% mutate(Intercept=1) %>% 
-    merge(cont_covariate %>% dplyr::select(-c(FID)),by="IID") %>%
-    merge(cbind(IID=cat_covariate$IID,dummy),by="IID")
+  gemma_covariate=gemma_covariate %>% 
+  merge(cont_covariate %>% dplyr::select(-c(FID)),by="IID")
   rownames(gemma_covariate)=gemma_covariate$IID
   gemma_covariate=gemma_covariate[fam$IID,]
   
@@ -1678,9 +1690,63 @@ for(Group in c(1:3)){
 }
 
 #Covariates for in-situ traits 
-trait_metric="In_situ_mortality_binary"
+
 trait_metric="In_situ_MIG_raw"
 Group="1"
+sites=c("NONA", "HICK" ,"KELS" ,"OCCH" ,"MART" ,"NDIR" ,"OCDA" ,"ONMO", "PAPE", "STCR")
+
+#Load ped file
+fam=data.frame(fread(paste0(geno_path,"aspat_clean_all_chr_SNP_GQ",GQ,"_",MISS,"mis_imiss_relat0.2_Group",Group,"_sp_bg_imputed_maf0.05_gf95_",trait_metric,".fam"),select=1:6))
+colnames(fam)=c("FID" ,"IID" ,"PID" ,"MID" ,"SEX" ,"PHENO")
+
+#Load categorical covariate file (Reef site)
+cat_covariate=read.table(paste0(outpath,trait_metric,"_Group",Group,"_","locationID",".txt"),header=T) 
+cat_covariate[is.na(cat_covariate)]=-9
+#Load continuous covariate file (Symbionts and others)
+cont_covariate=read.table(paste0(outpath,trait_metric,"_Group",Group,"_","Symb_PCo2_Symb_PCo3",".txt"),header=T)
+cont_covariate[is.na(cont_covariate)]=-9
+#Append continuous covariates
+gemma_covariate=fam %>% dplyr::select(IID) %>% mutate(Intercept=1) %>% merge(cont_covariate %>% dplyr::select(-c(FID)),by="IID")
+rownames(gemma_covariate)=gemma_covariate$IID
+gemma_covariate=gemma_covariate[fam$IID,]
+
+#Save
+write.table(gemma_covariate %>% dplyr::select(-IID),paste0(outpath,trait_metric,"_Group",Group,"_","Symb_PCo2_Symb_PCo3","_GEMMA.txt"),row.names = F,quote=F,col.names=F,sep="\t")
+
+#Re-encode categorical covariates as dummy variables 
+cat_covariate$locationID=as.factor(cat_covariate$locationID)
+
+dummy <- cat_covariate %>%
+    dplyr::filter(locationID %in% sites) %>%
+    mutate(locationID = factor(locationID, levels = sites)) %>%
+    cbind(model.matrix(~ locationID, .)[, -1, drop = FALSE]) %>%
+    dplyr::select(IID, starts_with("locationID")) %>%
+    dplyr::select(-locationID)
+
+gemma_covariate <- fam %>%
+    dplyr::select(IID) %>%
+    mutate(Intercept=1) %>% 
+    left_join(dummy, by = "IID")
+
+gemma_covariate[is.na(gemma_covariate)] <- -9
+
+rownames(gemma_covariate)=gemma_covariate$IID
+gemma_covariate=gemma_covariate[fam$IID,]
+
+write.table(gemma_covariate %>% dplyr::select(-IID),paste0(outpath,trait_metric,"_Group",Group,"_","locationID","_GEMMA.txt"),row.names = F,quote=F,col.names=F,sep="\t")
+
+#Combine the two 
+gemma_covariate=gemma_covariate %>% 
+  merge(cont_covariate %>% dplyr::select(-c(FID)),by="IID")
+rownames(gemma_covariate)=gemma_covariate$IID
+gemma_covariate=gemma_covariate[fam$IID,]
+
+write.table(gemma_covariate %>% dplyr::select(-IID),paste0(outpath,trait_metric,"_Group",Group,"_","Symb_PCo2_Symb_PCo3_locationID","_GEMMA.txt"),row.names = F,quote=F,col.names=F,sep="\t")
+
+
+trait_metric="In_situ_mortality_binary"
+sites=c("NONA" ,"HICK" ,"KELS" ,"OCCH", "MART" ,"NDIR" ,"ONMO" ,"PAPE", "STCR")
+
 
 #Load ped file
 fam=data.frame(fread(paste0(geno_path,"aspat_clean_all_chr_SNP_GQ",GQ,"_",MISS,"mis_imiss_relat0.2_Group",Group,"_sp_bg_imputed_maf0.05_gf95_",trait_metric,".fam"),select=1:6))
@@ -1688,37 +1754,48 @@ colnames(fam)=c("FID" ,"IID" ,"PID" ,"MID" ,"SEX" ,"PHENO")
 
 #Load categorical covariate file (Reef site)
 cat_covariate=read.table(paste0(outpath,trait_metric,"_Group",Group,"_","locationID",".txt"),header=T)
+cat_covariate[is.na(cat_covariate)]=-9
 
 #Load continuous covariate file (Symbionts and others)
-cont_covariate=read.table(paste0(outpath,trait_metric,"_Group",Group,"_","Symb_PCo2_Symb_PCo3",".txt"),header=T)
-
+cont_covariate=read.table(paste0(outpath,trait_metric,"_Group",Group,"_","SST_peak_Symb_PCo2_Symb_PCo3",".txt"),header=T)
+cont_covariate[is.na(cont_covariate)]=-9
 #Append continuous covariates
 gemma_covariate=fam %>% dplyr::select(IID) %>% mutate(Intercept=1) %>% merge(cont_covariate %>% dplyr::select(-c(FID)),by="IID")
 rownames(gemma_covariate)=gemma_covariate$IID
 gemma_covariate=gemma_covariate[fam$IID,]
 
 #Save
-write.table(gemma_covariate,paste0(outpath,trait_metric,"_Group",Group,"_","Symb_PCo2_Symb_PCo3","_GEMMA.txt"),row.names = F,quote=F)
+write.table(gemma_covariate %>% dplyr::select(-IID),paste0(outpath,trait_metric,"_Group",Group,"_","SST_peak_Symb_PCo2_Symb_PCo3","_GEMMA.txt"),row.names = F,quote=F,col.names=F,sep="\t")
 
 #Re-encode categorical covariates as dummy variables 
 cat_covariate$locationID=as.factor(cat_covariate$locationID)
-dummy=model.matrix(~locationID,data=cat_covariate)[,-1]
 
-gemma_covariate=fam %>% dplyr::select(IID) %>% mutate(Intercept=1) %>% merge(cbind(IID=cat_covariate$IID,dummy),by="IID")
+dummy <- cat_covariate %>%
+    dplyr::filter(locationID %in% sites) %>%
+    mutate(locationID = factor(locationID, levels = sites)) %>%
+    cbind(model.matrix(~ locationID, .)[, -1, drop = FALSE]) %>%
+    dplyr::select(IID, starts_with("locationID")) %>%
+    dplyr::select(-locationID)
+
+gemma_covariate <- fam %>%
+    dplyr::select(IID) %>%
+    mutate(Intercept=1) %>% 
+    left_join(dummy, by = "IID")
+
+gemma_covariate[is.na(gemma_covariate)] <- -9
+
 rownames(gemma_covariate)=gemma_covariate$IID
 gemma_covariate=gemma_covariate[fam$IID,]
 
-write.table(gemma_covariate,paste0(outpath,trait_metric,"_Group",Group,"_","locationID","_GEMMA.txt"),row.names = F,quote=F)
+write.table(gemma_covariate %>% dplyr::select(-IID),paste0(outpath,trait_metric,"_Group",Group,"_","locationID","_GEMMA.txt"),row.names = F,quote=F,col.names=F,sep="\t")
 
 #Combine the two 
-gemma_covariate=fam %>% dplyr::select(IID) %>% mutate(Intercept=1) %>% 
-  merge(cont_covariate %>% dplyr::select(-c(FID)),by="IID") %>%
-  merge(cbind(IID=cat_covariate$IID,dummy),by="IID")
+gemma_covariate=gemma_covariate %>% 
+  merge(cont_covariate %>% dplyr::select(-c(FID)),by="IID")
 rownames(gemma_covariate)=gemma_covariate$IID
 gemma_covariate=gemma_covariate[fam$IID,]
 
-write.table(gemma_covariate,paste0(outpath,trait_metric,"_Group",Group,"_","Symb_PCo2_Symb_PCo3_locationID","_GEMMA.txt"),row.names = F,quote=F)
-
+write.table(gemma_covariate %>% dplyr::select(-IID),paste0(outpath,trait_metric,"_Group",Group,"_","SST_peak_Symb_PCo2_Symb_PCo3_locationID","_GEMMA.txt"),row.names = F,quote=F,col.names=F,sep="\t")
 ```
 
 

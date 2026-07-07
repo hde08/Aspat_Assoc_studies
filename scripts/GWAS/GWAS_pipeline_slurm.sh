@@ -80,65 +80,91 @@ METRIC="ED25_raw"
 #METRIC="6C_BLUE"
 
 
-#TRAIT="In_situ_MIG"
-#METRIC="raw"
+TRAIT="In_situ_MIG"
+METRIC="raw"
 
-#TRAIT="In_situ_mortality"
-#METRIC="binary"
+TRAIT="In_situ_mortality"
+METRIC="binary"
 
-#1. Run a GWAS in GEMMA on the specified population and trait 
 INPUT_FILE="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_${TRAIT}_${METRIC}"
+INPUT_FILE_HWE="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_hwe1e10_${TRAIT}_${METRIC}"
 
-#1.1 Run a simple linear model with no structure correction
+#1. Filter out SNPs with Hardy Weinberg p-values below 1e-10
+plink \
+  --bfile "${INDIR}${INPUT_FILE}" \
+  --allow-extra-chr \
+  --hwe 1e-10 \
+  --make-bed \
+  --const-fid \
+  --out "${INDIR}${INPUT_FILE_HWE}"
+  
+rm "${INDIR}${INPUT_FILE_HWE}.nosex"
+rm "${INDIR}${INPUT_FILE_HWE}.log"
+  
+#2. Run a GWAS in GEMMA on the specified population and trait 
+
+
+#2.1 Run a simple linear model with no structure correction
 MODEL="lm"
 COVAR_FILE=""
 
 bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/GEMMA.sh \
-  $TRAIT \
-  $METRIC \
-  $INPUT_FILE \
-  $COVAR_FILE \
-  $MODEL
+  "$TRAIT" \
+  "$METRIC" \
+  "$INPUT_FILE_HWE" \
+  "$COVAR_FILE" \
+  "$MODEL"
 
-#1.2 Run a linear mixed models including structure correction through a genomic relationship matrix
+#2.2 Run a linear mixed models including structure correction through a genomic relationship matrix
 MODEL="lmm"
 COVAR_FILE=""
 
 bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/GEMMA.sh \
-  $TRAIT \
-  $METRIC \
-  $INPUT_FILE \
-  $COVAR_FILE \
-  $MODEL
+  "$TRAIT" \
+  "$METRIC" \
+  "$INPUT_FILE_HWE" \
+  "$COVAR_FILE" \
+  "$MODEL"
 
-#1.3 Run a linear mixed models including structure correction through a genomic relationship matrix & covariates
+#2.3 Run a linear mixed models including structure correction through a genomic relationship matrix & covariates
 MODEL="lmm_covar"
 COVAR_FILE="${COVAR_DIR}${TRAIT}_${METRIC}_Group${G}_locationID_GEMMA.txt"
 
 bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/GEMMA.sh \
-  $TRAIT \
-  $METRIC \
-  $INPUT_FILE \
-  $COVAR_FILE \
-  $MODEL
+  "$TRAIT" \
+  "$METRIC" \
+  "$INPUT_FILE_HWE" \
+  "$COVAR_FILE" \
+  "$MODEL"
+  
+if [ "$TRAIT" == "In_situ_mortality" ]; then
+  COVAR_FILE="${COVAR_DIR}${TRAIT}_${METRIC}_Group${G}_SST_peak_Symb_PCo2_Symb_PCo3_GEMMA.txt"
+else
+  COVAR_FILE="${COVAR_DIR}${TRAIT}_${METRIC}_Group${G}_Symb_PCo2_Symb_PCo3_GEMMA.txt"
+fi
 
-COVAR_FILE="${COVAR_DIR}${TRAIT}_${METRIC}_Group${G}_Symb_PCo2_Symb_PCo3_GEMMA.txt"
 
-bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/GEMMA.sh \
-  $TRAIT \
-  $METRIC \
-  $INPUT_FILE \
-  $COVAR_FILE \
-  $MODEL
-
-COVAR_FILE="${COVAR_DIR}${TRAIT}_${METRIC}_Group${G}_Symb_PCo2_Symb_PCo3_locationID_GEMMA.txt"
 
 bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/GEMMA.sh \
-  $TRAIT \
-  $METRIC \
-  $INPUT_FILE \
-  $COVAR_FILE \
-  $MODEL
+  "$TRAIT" \
+  "$METRIC" \
+  "$INPUT_FILE_HWE" \
+  "$COVAR_FILE" \
+  "$MODEL"
+
+
+if [ "$TRAIT" == "In_situ_mortality" ]; then
+  COVAR_FILE="${COVAR_DIR}${TRAIT}_${METRIC}_Group${G}_SST_peak_Symb_PCo2_Symb_PCo3_locationID_GEMMA.txt"
+else
+  COVAR_FILE="${COVAR_DIR}${TRAIT}_${METRIC}_Group${G}_Symb_PCo2_Symb_PCo3_locationID_GEMMA.txt"
+fi
+
+bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/GEMMA.sh \
+  "$TRAIT" \
+  "$METRIC" \
+  "$INPUT_FILE_HWE" \
+  "$COVAR_FILE" \
+  "$MODEL"
   
   
 
@@ -165,13 +191,13 @@ bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/GEMMA.sh \
 #TRAIT="Chlorophyll_ED50"
 
 #GWAS on natural bleaching and mortality traits
-GQ="15"
-G="1"
-r="0.2"
-m="lmm_covar"
-p="binary"
-g=$GQ
-TRAIT="In_situ_mortality"
+#GQ="15"
+#G="1"
+#r="0.2"
+#m="lmm_covar"
+#p="binary"
+#g=$GQ
+#TRAIT="In_situ_mortality"
 
 #GQ="15"
 #G="1"

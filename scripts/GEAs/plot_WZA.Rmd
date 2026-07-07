@@ -31,7 +31,8 @@ figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/GEAs/"
 metadata=openxlsx::read.xlsx(paste0(meta_path,"RECOVER_ECT1_Aspat_GEOME.xlsx"),sheet = "Samples")
 
 #Add the chr size thing 
-chr_size=bed  %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>% arrange(chr_num) %>% group_by(chr_num) %>% summarise(size=max(end)-min(start)) %>% mutate(cumsize=cumsum(size)) %>% mutate(mid_point=round(cumsize-size/2))
+chr_size=read.table(paste0(meta_path,"Ref_genomes/Amil_scaffolds_final_v3_chr_sizes.txt"),col.names=c("scaffold","size"))
+chr_size=chr_size %>% subset(scaffold %in% paste0("scaffold_",seq(1,14)))  %>% mutate(chr_num=as.numeric(sub("scaffold_","",scaffold))) %>% arrange(chr_num) %>% mutate(cumsize=cumsum(size)) %>% mutate(mid_point=round(cumsize-size/2))
 chr_size$cumsize_prev=c(0,chr_size$cumsize[1:13])
 ```
 
@@ -138,7 +139,6 @@ wza_all$Type=factor(wza_all$Type,levels=c("Observed","Permuted"))
 
 #Plot densities 
 density_plot=wza_all  %>%
-  subset(Type=="Permuted") %>%
     ggplot(aes(x=Z,fill=Group,alpha=Type))+
     geom_density(colour="black") +
   facet_wrap(~Group,labeller = as_labeller(c("Group1"="Central/Northern GBR","Group2"="Southern GBR","Group3"="New Caledonia","Group4"="Chesterfields-Bellona")))+
@@ -233,7 +233,7 @@ meta_path="/home/hdenis/Github/Aspat_Assoc_studies/data/"
 path="/home/hdenis/Github/Aspat_Assoc_studies/results/geas/WZA/kendall_thau/"
 figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/GEAs/"
 vars="DHW_max"
-vars="SST_mean"
+#vars="SST_mean"
 ```
 
 
@@ -242,7 +242,7 @@ vars="SST_mean"
 host_colors=c("#724b5e","#ed6b5e","#bfbff1","#feaf88")
 names(host_colors)=c("Group1","Group2","Group3","Group4")
 
-SIZE="5000"
+SIZE="20000"
 
 wza=intersect(list.files(path,paste0("WZA_",SIZE,"bp"),full.names=T),
               list.files(path,pattern=vars,full.names=T)) %>% 
@@ -295,7 +295,7 @@ ggsave(cor_plot ,filename=paste0(figpath,paste0("Kendall_thau_",vars,"_WZA_SNP_d
 
 #2. Plot distribution of Z-score with the real data vs null distribution generated from environmental permutations
 ```{r}
-SIZE="10000"
+SIZE="20000"
 
 wza=intersect(list.files(path,paste0("WZA_",SIZE,"bp"),full.names=T),
               list.files(path,pattern=vars,full.names=T)) %>% 
@@ -340,26 +340,15 @@ density_plot=wza_all  %>%
     labs(color="") + 
     scale_fill_manual(values=host_colors)+
     guides(fill="none")+
-    scale_alpha_manual(values = c("Observed" = 1, "Permuted" = 0.5),
+    scale_alpha_manual(values = c("Observed" = 1, "Permuted" = 0.2),
                        guide=guide_legend(override.aes = list(fill="grey50",title="Dataset")))
   
 
-ggsave(density_plot ,filename=paste0(figpath,paste0("Kendall_thau_",vars,"WZA_Zscore_Observed_vs_Null_distribution_allpops_",SIZE,"bp.png")),height=12,width=25,dpi=500)
+ggsave(density_plot ,filename=paste0(figpath,paste0("Kendall_thau_",vars,"_WZA_Zscore_Observed_vs_Null_distribution_allpops_",SIZE,"bp.png")),height=12,width=25,dpi=500)
 ```
 
 #3. Compute empirical p-value 
 ```{r}
-wza2=data.frame()
-for(g in unique(wza$Group)){
-  wza_group=wza %>% subset(Group==g)
-  for(i in 1:nrow(wza_group)){
-    permutations=wza_permuted %>% subset(Group==g & gene==wza_group$gene[i])
-    epval=sum(abs(wza_permuted$Z)>=abs(wza_group$Z[i]))/nrow(permutations)
-    wza_group$eZ_pVal[i]=epval
-  }
-  wza2=rbind(wza2,wza_group)
-}
-
 perm_list <- wza_permuted %>%
     mutate(absZ = abs(Z)) %>%
     group_by(Group, gene) %>%
@@ -381,7 +370,7 @@ wza2 <- wza %>%
 ```{r}
 epval_plot=wza2  %>%
     ggplot(aes(x=eZ_pVal,fill=Group))+
-    geom_histogram(colour="black",position="identity",show.legend = F,binwidth = 0.05) +
+    geom_histogram(colour="black",position="identity",show.legend = F,binwidth = 0.02) +
   facet_wrap(~Group,labeller = as_labeller(c("Group1"="Central/Northern GBR","Group2"="Southern GBR","Group3"="New Caledonia","Group4"="Chesterfields-Bellona")))+
     theme_linedraw()+
     labs(x="empirical WZA p-value",y="#")+
@@ -402,12 +391,48 @@ epval_plot=wza2  %>%
     labs(color="") + 
     scale_fill_manual(values=host_colors)
 
-ggsave(epval_plot,filename=paste0(figpath,paste0("Kendall_thau_",vars,"WZA_eZpval_distribution_allpops_",SIZE,"bp.png")),height=12,width=28,dpi=500)
+ggsave(epval_plot,filename=paste0(figpath,paste0("Kendall_thau_",vars,"_WZA_eZpval_distribution_allpops_",SIZE,"bp.png")),height=12,width=28,dpi=500)
 ```
 
 
 #### OLD SCRIPT #####
 
+```{r}
+real=read.table("/home/hdenis/Github/Aspat_Assoc_studies/results/geas/kendall_thau/Kendall_thau_correlation_SST_mean_Group1_GQ15_30miss_sp_bg_imputed_maf0.05_gf95.txt",header=T)
+
+permut=read.table("/home/hdenis/Github/Aspat_Assoc_studies/results/geas/kendall_thau/permutations/Kendall_thau_correlation_SST_mean_Group1_GQ15_30miss_sp_bg_imputed_maf0.05_gf95_permut1.txt",header=T)
+
+kendall_all=rbind(real %>% mutate(Type="Observed"),permut %>% mutate(Type="Permuted") )%>% mutate(Group="Group1")
+
+density_plot=kendall_all  %>%
+    ggplot(aes(x=p.values,fill=Group,alpha=Type))+
+    geom_density(colour="black") +
+  facet_wrap(~Group,labeller = as_labeller(c("Group1"="Central/Northern GBR","Group2"="Southern GBR","Group3"="New Caledonia","Group4"="Chesterfields-Bellona")))+
+    theme_classic()+
+    labs(x="-log10(p.values)",y="Density")+
+    theme(axis.text.x=element_text(size=30,color="black"),
+          axis.text.y=element_text(size=30,color="black"),
+          axis.title.x = element_text(size=30,color="black"),
+          axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+          legend.text=element_text(size=25,color="black"),
+          legend.title=element_text(size=30,color="black"),
+          legend.position ="right",
+          legend.background = element_rect(fill = "transparent"),
+          panel.background = element_rect(colour = "transparent", size=1.5),
+          strip.text=element_text(size=30,color="black"),
+          strip.background = element_rect(fill="white",color="black"),
+          axis.ticks.length = unit(0.3, "cm"),
+          axis.ticks = element_line(size = 1),
+          legend.key.width =  unit(1,"cm"))+
+    labs(color="") + 
+    scale_fill_manual(values=host_colors)+
+    guides(fill="none")+
+    scale_alpha_manual(values = c("Observed" = 1, "Permuted" = 0.2),
+                       guide=guide_legend(override.aes = list(fill="grey50",title="Dataset")))
+  
+
+ggsave(density_plot ,filename=paste0(figpath,paste0("Kendall_thau_",vars,"_Kendall_pvalues_Observed_vs_Null_distribution_allpops.bp.png")),height=12,width=25,dpi=500)
+```
 
 #1. Plot WZA results based on RDA genome scans 
 

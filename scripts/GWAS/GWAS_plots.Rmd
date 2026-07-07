@@ -1,0 +1,1140 @@
+---
+title: "GWAS plots"
+author: "Hugo DENIS"
+date: "2025-03-12"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(qvalue)
+library(vegan)
+library(cowplot)
+library(data.table)
+library(ggpubr)
+library(ggpmisc)
+library(tidyr)
+```
+
+#This script serves to plot the results of Genome Wide Association studies on acute heat tolerance traits of
+#the hard coral A.spathulata from the GBR and New Caledonia
+#Different statistical and modeling approaches were considered 
+
+#GWAS models were built to associate individual genotypes with phenotypic response measured under acute heat stress (<24h)
+#The phenotypic trait considered was the retention of chlorophyll within coral fragments using image-based proxies (NDVI and Intensity of Red Channel)
+#Individual tolerance was computed using effective dose 25 (ED25) of chlorophyll content and best linear unbiased estimates (BLUEs) in the MMM+6°C Treatment 
+
+#In addition, colonies sampled included related individuals to some extent (half siblings or full siblings). Using a conservative relatedness threshold would discard a large fraction of these individuals at some site, reducing sample size and statistical power. We therefore explore the impact of retaining those related individuals by using to relatedness threshold r>0.2 and r>0.4. 
+
+#1. Plot the results of GWAS performed in GEMMA.
+#Different models of increasing complexity were tested
+#1.1 Simple linear model
+#1.2 Linear mixed model including individual relatedness as a random factor using a kinship matrix
+#1.3 Same as above + controling for covariate possibly affecting 
+
+#Load the data (p-values for each logi, genomic cluster and model)
+```{r}
+meta_path="/home/hdenis/Github/Aspat_Assoc_studies/data/"
+path="/home/hdenis/Github/Aspat_Assoc_studies/results/gwas/"
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/GWAS/"
+
+metadata=openxlsx::read.xlsx(paste0(meta_path,"RECOVER_ECT1_Aspat_GEOME.xlsx"),sheet = "Samples")
+
+#Chromosome sizes to convert relative positions 
+chr_size=read.table(paste0(meta_path,"Ref_genomes/Amil_scaffolds_final_v3_chr_sizes.txt"),col.names=c("scaffold","size"))
+chr_size=chr_size %>% subset(scaffold %in% paste0("scaffold_",seq(1,14)))  %>% mutate(chr_num=as.numeric(sub("scaffold_","",scaffold))) %>% arrange(chr_num) %>% mutate(cumsize=cumsum(size)) %>% mutate(mid_point=round(cumsize-size/2))
+chr_size$cumsize_prev=c(0,chr_size$cumsize[1:13])
+```
+
+#1. Make qqplot and control inflation factor for each model, population and trait 
+
+#NOTE : When including reef site as a covariate, some SNPs reurn NA value, this means there isn't any variation within sites among these SNPs after accounting for this effect. This SNP might for instance be involved in local adaptation. 
+```{r}
+model_outputs=list.files(path,pattern="assoc.txt",full.names=T)
+
+for(Group in c("Group1","Group2","Group3")){
+  group_outputs=model_outputs[grepl(Group,model_outputs)]
+  traits=unique(sub(".*gf95_","",sub("_lm.*","",basename(group_outputs))))
+  
+  for(t in traits){
+    trait_outputs=group_outputs[grepl(t,group_outputs)]
+    
+    gemma=trait_outputs %>% 
+      lapply(function(x)data.table::fread(x,header=T) %>% mutate(model=sub(".assoc.txt","",paste0("lm",sub(".*_lm","",basename(x)))))) %>% 
+      bind_rows()
+    
+    #Edit model names
+    gemma$model[gemma$model=="lmm_covar_locationID"]="lmm+Reef site"
+    gemma$model[gemma$model=="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"]="lmm+Reef site+Symbionts"
+    gemma$model[gemma$model=="lmm_covar_Symb_PCo2_Symb_PCo3"]="lmm+Symbionts"
+    gemma$model[gemma$model=="lmm_covar_SST_peak_Symb_PCo2_Symb_PCo3_locationID"]="lmm+Reef site+Symbionts "
+    gemma$model[gemma$model=="lmm_covar_SST_peak_Symb_PCo2_Symb_PCo3"]="lmm+Peak SST+Symbionts "
+
+    #Compute expected pvalue distribution
+    qq_df= gemma %>%
+      filter(!is.na(p_wald)) %>%
+      group_by(model) %>%
+      arrange(p_wald,.by_group = T) %>%
+      mutate(p_exp=(row_number())/(n()+1),
+             p_obs=p_wald) %>%
+      ungroup()
+    
+    #Compute genomic inflation factors 
+    lambda_df <- gemma %>%
+    filter(!is.na(p_wald)) %>%
+    group_by(model) %>%
+    summarise(
+        lambda = round(
+            median(qchisq(1 - p_wald, df = 1), na.rm = TRUE) /
+                qchisq(0.5, df = 1),
+            3
+        ),
+        .groups = "drop"
+    )
+    
+    qq_df <- qq_df %>%
+    left_join(lambda_df, by = "model")
+    
+    #Make qq plots 
+    qq_plot <- ggplot(qq_df, aes(x = -log10(p_exp), y = -log10(p_obs))) +
+    geom_abline(slope = 1, intercept = 0, linetype = "solid", size = 0.8) +
+    geom_point(alpha = 0.8, size = 2) +
+    facet_wrap(~model, scales = "free",nrow=1) +
+    geom_text(
+        data = lambda_df,
+        aes(x = 0.5, y = Inf, label = paste0("λ=", lambda)),
+        inherit.aes = FALSE,
+        hjust = 0,
+        vjust = 1.5,
+        size = 9
+    ) +
+    theme_linedraw() + 
+      theme(title=element_text(size=25,colour="black"),
+            axis.text.x = element_text(size=25,colour="black"),
+            axis.text.y = element_text(size=25,colour="black"),
+            axis.title.x = element_text(size=30,color="black",margin = margin(t = 15, r = 0, b = 0, l = 0)),
+            axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+            legend.text=element_text(size=20),
+            legend.title=element_text(size=20),
+            panel.background =element_rect(fill="white"),
+            plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),
+            plot.background=element_rect(colour="transparent",fill="white"),
+            strip.text=element_text(size=20,color="black"),
+            strip.background = element_rect(fill="white",color="black"),
+            panel.border=element_rect(colour="black",fill=NA,size=0.5),
+            legend.key.width = unit(5,"mm"),
+            legend.key.height=unit(15,"mm")) +
+    labs(x = expression(-log[10](P)~"Expected"),
+        y = expression(-log[10](P)~"Observed"))
+                                                                                                                                                                                                                                                                            
+    ggsave(qq_plot,filename=paste0(figpath,"GWAS_",Group,"_",t,"_all_models_qqplot.png"),width=22,height=8,dpi=320)
+    
+  }
+}
+```
+
+#1. Plot correlation among models for each population and trait 
+#1.1 Pearson correlation among SNPs effect sizes (beta)
+#1.2 Spearman's correlation among SNPs ranks
+#1.3 Overalp in 1% top hits 
+```{r}
+cor_df=data.frame()
+
+model_outputs=list.files(path,pattern="assoc.txt",full.names=T)
+
+#Compute correlations among models 
+for(Group in c("Group1","Group2","Group3")){
+  group_outputs=model_outputs[grepl(Group,model_outputs)]
+  traits=unique(sub(".*gf95_","",sub("_lm.*","",basename(group_outputs))))
+  
+  for(t in traits){
+    trait_outputs=group_outputs[grepl(t,group_outputs)]
+    
+    gemma=trait_outputs %>% 
+      lapply(function(x)data.table::fread(x,header=T) %>% mutate(model=sub(".assoc.txt","",paste0("lm",sub(".*_lm","",basename(x)))))) %>% 
+      bind_rows()
+    
+    #Edit model names
+    gemma$model[gemma$model=="lmm_covar_locationID"]="lmm+Reef site"
+    gemma$model[gemma$model=="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"]="lmm+Reef site+Symbionts"
+    gemma$model[gemma$model=="lmm_covar_Symb_PCo2_Symb_PCo3"]="lmm+Symbionts"
+    gemma$model[gemma$model=="lmm_covar_SST_peak_Symb_PCo2_Symb_PCo3_locationID"]="lmm+Reef site+Symbionts "
+    gemma$model[gemma$model=="lmm_covar_SST_peak_Symb_PCo2_Symb_PCo3"]="lmm+Peak SST+Symbionts"
+    
+    gemma_cor=gemma %>%
+      select(rs,model,beta,p_wald) %>%
+      filter(!is.na(p_wald))
+    
+    pval_wide= gemma_cor %>%
+      select(rs,model,p_wald) %>%
+      pivot_wider(names_from=model,values_from=p_wald)
+    
+    beta_wide= gemma_cor %>%
+      select(rs,model,beta) %>%
+      pivot_wider(names_from=model,values_from=beta)
+    
+    spearman_cor <- pval_wide %>%
+    select(-rs) %>%
+    cor(method = "spearman", use = "pairwise.complete.obs") %>%
+    as.data.frame() %>%
+    mutate(model = rownames(.)) %>%
+    relocate(model)
+    
+    pearson_cor <- beta_wide %>%
+    select(-rs) %>%
+    cor(method = "pearson", use = "pairwise.complete.obs") %>%
+    as.data.frame() %>%
+    mutate(model = rownames(.)) %>%
+    relocate(model)
+    
+    #Convert to long format 
+    spearman_long=spearman_cor %>%
+      rename(model1=model) %>%
+      pivot_longer(cols=-model1,
+                   names_to="model2",
+                   values_to="cor") %>%
+      mutate(Trait=t,Group=Group,Method="Spearman")
+    
+    pearson_long=pearson_cor %>%
+      rename(model1=model) %>%
+      pivot_longer(cols=-model1,
+                   names_to="model2",
+                   values_to="cor") %>%
+      mutate(Trait=t,Group=Group,Method="Pearson")
+    
+     # Keep valid SNPs
+        gemma_cor=gemma %>%
+            select(rs,model,p_wald) %>%
+            filter(!is.na(p_wald))
+        
+        # Select top 1% SNPs per model
+        top_snps <- gemma_cor %>%
+            group_by(model) %>%
+            arrange(p_wald, .by_group=TRUE) %>%
+            slice_head(prop=0.01) %>%
+            ungroup()
+        
+        
+        # Create SNP lists for each model
+        snp_lists <- split(top_snps$rs, top_snps$model)
+        
+        
+        # Pairwise shared top 1% SNPs
+        overlap_long <- expand.grid(
+    model1 = names(snp_lists),
+    model2 = names(snp_lists),
+    stringsAsFactors = FALSE
+) %>%
+    rowwise() %>%
+    mutate(
+        shared = length(intersect(snp_lists[[model1]], snp_lists[[model2]])),
+        
+        prop_shared_mean = shared / mean(c(length(snp_lists[[model1]]),
+                                           length(snp_lists[[model2]]))),
+        
+        Trait = t,
+        Group = Group,
+        Method = "Top 1% overlap"
+    ) %>%
+    ungroup() %>%
+    select(model1, model2, cor = prop_shared_mean, Trait, Group, Method)
+    
+    cor_df=rbind(cor_df,rbind(spearman_long,pearson_long,overlap_long))
+      
+  }
+}
+
+#Plot heatmap with correlation results 
+model_order <- c("lm","lmm","lmm+Symbionts","lmm+Peak SST+Symbionts","lmm+Reef site","lmm+Reef site+Symbionts")
+cor_df$model1 <- factor(cor_df$model1, levels = model_order)
+cor_df$model2 <- factor(cor_df$model2, levels = model_order)
+cor_df$Group=factor(cor_df$Group,levels=c("Group1","Group2","Group3"))
+
+#Plot correlations among groups and models using heatmap
+for(t in unique(cor_df$Trait)){
+  pearson_cor_plot=ggplot(cor_df %>% subset(Method=="Pearson" & Trait==t), aes(x = model1, y = model2, fill = cor)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = sprintf("%.2f", cor)), size = 7) +
+  facet_wrap(~ Group,
+             nrow=1,
+             labeller=labeller(Group=c("Group1"="Central/Northern GBR",
+                                       "Group2"="Southern GBR",
+                                       "Group3"="New Caledonia"),
+                               Trait=c("Chlorophyll_ED25_raw"="Chlorophyll ED25",
+                                       "In_situ_mortality_binary"="In situ Mortality",
+                                       "In_situ_MIG_raw"="In situ MIG")))  +
+  theme_minimal(base_size = 14) +
+  labs(fill = "Pearson cor",x="",y="")+
+  scale_fill_viridis_c(option = "magma", name = "Pearson cor", limits = c(0.5, 1)) +
+  theme(axis.text.x = element_blank(),
+    axis.text.y = element_text(size = 20,color="black"),
+    legend.text=element_text(color = "black", size = 20),
+    legend.title=element_text(color = "black", size = 25,margin=margin(b=15,unit="pt")),
+    axis.title.x = element_text(color = "black", size = 25),
+    axis.title.y = element_text(color = "black", size = 25),
+    legend.position = "right",
+    strip.text = element_text(color = "black", size = 25),  
+    strip.background = element_rect(fill="white",color="black"),
+    plot.background = element_rect(fill="white",color="transparent"))
+
+  spearman_cor_plot=ggplot(cor_df %>% subset(Method=="Spearman" & Trait==t), aes(x = model1, y = model2, fill = cor)) +
+    geom_tile(color = "white") +
+    geom_text(aes(label = sprintf("%.2f", cor)), size = 7) +
+    facet_wrap(~ Group,
+               nrow=1,
+               labeller=labeller(Group=c("Group1"="Central/Northern GBR",
+                                         "Group2"="Southern GBR",
+                                         "Group3"="New Caledonia"),
+                                 Trait=c("Chlorophyll_ED25_raw"="Chlorophyll ED25",
+                                         "In_situ_mortality_binary"="In situ Mortality",
+                                         "In_situ_MIG_raw"="In situ MIG")))  +
+    labs(fill = "Spearman cor",x="",y="")+
+    scale_fill_viridis_c(option = "magma", name = "Spearman cor", limits = c(0.5, 1)) +
+    theme_minimal(base_size = 14)+
+  theme(axis.text.x = element_blank(),
+    axis.text.y = element_text(size = 20,color="black"),
+    legend.text=element_text(color = "black", size = 20),
+    legend.title=element_text(color = "black", size = 25,margin=margin(b=15,unit="pt")),
+    axis.title.x = element_text(color = "black", size = 25),
+    axis.title.y = element_text(color = "black", size = 25),
+    legend.position = "right",
+    strip.text = element_text(color = "black", size = 25),  
+    strip.background = element_rect(fill="white",color="black"),
+    plot.background = element_rect(fill="white",color="transparent"))
+  
+  top_overlap_plot=ggplot(cor_df %>% subset(Method=="Top 1% overlap" & Trait==t), aes(x = model1, y = model2, fill = cor)) +
+    geom_tile(color = "white") +
+    geom_text(aes(label = sprintf("%.2f", cor)), size = 7) +
+    facet_wrap(~ Group,
+               nrow=1,
+               labeller=labeller(Group=c("Group1"="Central/Northern GBR",
+                                         "Group2"="Southern GBR",
+                                         "Group3"="New Caledonia"),
+                                 Trait=c("Chlorophyll_ED25_raw"="Chlorophyll ED25",
+                                         "In_situ_mortality_binary"="In situ Mortality",
+                                         "In_situ_MIG_raw"="In situ MIG")))  +
+    labs(fill = " Shared top hits\nProportion",x="",y="")+
+    scale_fill_viridis_c(option = "magma", name = "Shared top hits\nProportion", limits = c(0, 1)) +
+    theme_minimal(base_size = 14)+
+  theme(axis.text.x = element_blank(),
+    axis.text.y = element_text(size = 20,color="black"),
+    legend.text=element_text(color = "black", size = 20),
+    legend.title=element_text(color = "black", size = 25,margin=margin(b=15,unit="pt")),
+    axis.title.x = element_text(color = "black", size = 25),
+    axis.title.y = element_text(color = "black", size = 25),
+    legend.position = "right",
+    strip.text = element_text(color = "black", size = 25),  
+    strip.background = element_rect(fill="white",color="black"),
+    plot.background = element_rect(fill="white",color="transparent"))
+    
+  
+  both_plots=ggdraw()+
+    draw_plot(pearson_cor_plot,x=0,y=0.66,width=1,height=0.33)+
+    draw_plot(spearman_cor_plot,x=0,y=0.33,width=1,height=0.33)+
+    draw_plot(top_overlap_plot,x=0,y=0,width=1,height=0.33)+
+    draw_plot_label(label=c("A","B","C"),x=c(0,0,0),y=c(1,0.66,0.33),size=30)+
+    theme(plot.background = element_rect(fill="white"),plot.margin=margin(r=20,l=30,b=20,unit="pt"))
+  
+  ggsave(both_plots,filename=paste0(figpath,"GWAS_models_",t,"_correlations.png"),width=25,height=15,dpi=320)
+  
+}
+```
+
+#1.3 Compare PVE across models
+```{r}
+
+```
+
+
+
+
+#2. Individual Manhatan plot for different populations and models 
+#Diagnostic QQ plots are also produced to check any issue in the model or data 
+
+#Need to add the correct significance computation 
+```{r}
+#Get significance thresholds for different populations and models using a permutation-based approach 
+signif=list.files(paste0(path,"GWAS_results/Significance_thresholds/"),"minpvalues.txt",full.names=T) %>% lapply(function(x)data.table::fread(x,header=F,sep="\t",col.names=c("minpvalue")) %>% mutate(Group=sub("_GQ.*","",basename(x)),GQ=paste0("GQ", sub(".*GQ","",sub("_relat.*","",basename(x)))),r=sub(".*relat","",sub("_Chl.*","",basename(x))),pheno= sub(".*ED50_","",sub("_lm.*","",basename(x))),model= paste0("l",sub(".*_l","",sub("_shuffled.*","",basename(x)))))) %>% bind_rows()
+
+#Get the 5th percentile of the permuted values distribution
+signif=signif %>% group_by(Group,GQ,r,pheno,model) %>% dplyr::summarize(perc95=quantile(minpvalue,probs=c(0.05))) 
+
+#Acute stress assays results
+trait="Chl_ED50_quantile_normalized"
+
+#Natural bleaching and mortality results 
+# trait="In_situ_bleaching_untransformed"
+# trait="In_situ_mortality_binary"
+trait_short=sub("_(?!.*_).*", "", trait, perl = TRUE)
+p=sub(".*_(?!.*_)", "", trait, perl = TRUE)
+p="quantile_normalized"
+
+model="lmm_covar"
+# model="lmm"
+
+#Significant threshold for FWER correction
+target_p=0.05
+#Significance threshold for FDR correction
+target_q=0.05
+
+chr_colors <- rep(c("grey60", "lightblue"), length.out = 14)
+chr_colors=c(chr_colors,"red","orange","darkred")
+names(chr_colors)=seq(1,17)
+
+for(Group in c("Group1","Group2","Group3","Group123","Group12")){
+  gemma=data.table::fread(paste0(path,"GWAS_results/",Group,"_GQ",GQ,"_relat",r,"_",trait,"_",model,".assoc.txt"))
+  gemma=gemma %>% subset(!is.na(p_wald))
+  
+  #Convert relative position within chromosomes to absolute position along the genome 
+  gemma=gemma %>% mutate(pos=as.numeric(sub(".*:","",sub("\\[.*","",rs)))) %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>%
+    arrange(chr_num, pos) %>%
+    left_join(chr_size, by = "chr_num") %>%
+    mutate(
+      cumpos =pos+cumsize_prev) %>%
+    ungroup()
+  
+  #Get signficicance threshold
+  thres_bonff <- target_p/length(gemma$p_wald)
+  
+  #Compute q-values
+  gemma$q_wald=p.adjust(gemma$p_wald,method="BH")
+  
+  permut_signif=signif$perc95[signif$Group==Group & signif$model==model & signif$pheno==p]
+  
+  #Get corresponding pvalue to a qvalue of 0.01 for plotting purpose 
+  if(sum(gemma$q_wald <target_q)>0){
+    p_corresponding=max(gemma_sub$p_wald[gemma_sub$q_wald < target_q])
+  }else{
+    p_corresponding=NA
+  }
+  
+  if(length(permut_signif)==0){
+    permut_signif=NA
+  }
+  
+  signif_df=data.frame(Correction=c(paste0("<",target_p," FWER"),paste0("<",target_q," FDR"),"Permutation-based"),Value=c(thres_bonff,p_corresponding,permut_signif))
+  
+  #Color loci accordinf to their pvalue
+  gemma$chr_num=ifelse(gemma$q_wald < target_q, 16, gemma$chr_num)
+  gemma$chr_num=ifelse(gemma$p_wald < thres_bonff, 15, gemma$chr_num)
+  
+  if(!is.na(permut_signif)){
+    gemma$chr_num=ifelse(gemma$p_wald <permut_signif, 17, gemma$chr_num)
+  }
+  
+  signif_colors=c("red","orange","darkred")
+  names(signif_colors)=signif_df$Correction
+  
+  #Make Manhatan plot and save
+  manhattan_plot=gemma %>%  ggplot(aes(y=-log10(p_wald),x=cumpos,color=factor(chr_num)))+
+  geom_point(alpha = 0.8, size = 2,show.legend = F)  + theme_minimal() +  # Scatter plot
+  scale_color_manual(values = chr_colors) +
+  ggnewscale::new_scale_color()+
+  geom_hline(aes(yintercept = -log10(Value),color=Correction), linetype = "dashed",size=0.8,data=signif_df) +
+  scale_color_manual(values = signif_colors)+
+  scale_x_continuous(breaks=chr_size$mid_point,labels=chr_size$chr_num) + theme(title=element_text(size=25,colour="black"),axis.text.x = element_text(size=30,colour="black"),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm")) + labs(x="Chromosome #",y = expression(-log[10](P))) +theme(legend.position="right",plot.background = element_rect(fill="white",color="transparent"))+guides(color = guide_legend(override.aes = list(size = 15)))
+
+  #Save the plot 
+  ggsave(manhattan_plot,filename=paste0(figpath,"GWAS_",Group,"_relat",r,"_",trait_short,"_",model,"_manhatan_plot.png"),width=16,height=10,dpi=320)
+  
+  #Make qqplot
+  #Compute expected pvalue distribution
+  qq_df <- data.frame(
+    p_obs = sort(gemma$p_wald),
+    p_exp = sort(1:nrow(gemma) / (nrow(gemma) + 1)))
+  
+  z=qnorm(gemma$p_wald/2)
+  lambda=round(median(z^2,na.rm=T)/qchisq(0.5,df=1),3)
+  
+  qq_plot=qq_df %>%  ggplot(aes(y=-log10(p_obs),x=-log10(p_exp),color=model))+
+    geom_abline(slope = 1, intercept = 0, linetype = "solid",size=0.8) +
+    geom_point(alpha = 0.8, size = 4)  + 
+    theme_minimal() + 
+    theme(title=element_text(size=25,colour="black"),axis.text.x = element_text(size=30,colour="black"),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm")) + labs(x=expression(-log[10](P)~"Expected"),y = expression(-log[10](P)~"Observed")) +theme(legend.position="right",plot.background = element_rect(fill="white",color="transparent")) + geom_text(aes(x = 0.5, y = 6, label = paste0("λ=",lambda)),hjust = -0.1, vjust = 1.1, size = 7,color="black", fontface = "plain")
+                                                                                                                                                                                                                                                                                  
+  ggsave(qq_plot,filename=paste0(figpath,"GWAS_",Group,"_relat",r,"_",trait_short,"_",model,"_qqplot.png"),width=16,height=10,dpi=320)
+  
+  
+  
+  
+}
+```
+
+
+#Save most significant SNPs from GWAS for genomic prediction models 
+```{r}
+model="lmm_covar"
+#1. Save top 10,000 SNPs identified in each population 
+GQ="15"
+r="0.2"
+
+for(Group in c("Group1","Group2","Group3")){
+  gemma=data.table::fread(paste0(path,"GWAS_results/",Group,"_GQ",GQ,"_relat",r,"_Chl_ED50_quantile_normalized_",model,".assoc.txt"))
+  gemma=gemma %>% mutate(pos=as.numeric(sub(".*:","",sub("\\[.*","",rs)))) %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>%
+    arrange(chr_num, pos) %>%
+    left_join(chr_size, by = "chr_num") %>%
+    mutate(
+      cumpos =pos+cumsize_prev) %>%
+    ungroup()
+  
+  top_snps=gemma %>% arrange(p_wald) %>% slice_head(n=10000)
+  write.table(top_snps,paste0(path,"GWAS_results/GWAS_top10k_SNPs_",Group,"_GQ",GQ,"_relat",r,".txt"),row.names=F,quote=F)
+}
+
+#Most significant SNPs from natural bleaching and mortality GWAS 
+for(trait in c("In_situ_bleaching_untransformed","In_situ_mortality_binary")){
+  trait_short=sub("_(?!.*_).*", "", trait, perl = TRUE)
+  gemma=data.table::fread(paste0(path,"GWAS_results/","Group1","_GQ",GQ,"_relat",r,"_",trait,"_",model,".assoc.txt"))
+  gemma=gemma %>% mutate(pos=as.numeric(sub(".*:","",sub("\\[.*","",rs)))) %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>%
+    arrange(chr_num, pos) %>%
+    left_join(chr_size, by = "chr_num") %>%
+    mutate(
+      cumpos =pos+cumsize_prev) %>%
+    ungroup()
+  
+  top_snps=gemma %>% arrange(p_wald) %>% slice_head(n=10000)
+  write.table(top_snps,paste0(path,"GWAS_results/GWAS_",trait_short,"_top10k_SNPs_","Group1","_GQ",GQ,"_relat",r,".txt"),row.names=F,quote=F)
+}
+
+```
+
+
+
+
+
+
+############## TRASH ################"
+
+
+
+
+
+
+
+#Load the data (p-values for each logi, genomic cluster and model)
+```{r}
+path="C:/Users/Hugo/Documents/Data/3rd_manuscript_data/"
+figpath="C:/Users/Hugo/Documents/Figures/3rd_manuscript_figures/"
+
+#Load metadata 
+metadata=read.table(paste0(path,"Colony_metadata_Aspat_GBR_NC.txt"),header=T,sep="\t")
+
+
+
+bed=read.table(paste0("C:/Users/Hugo/Documents/Data/Genomics/Assoc_studies/Reference_genome/","Amil_scaffolds_final_v3_windows_10000bp.bed"),col.names=c("chr","start","end","windows_name"))
+chr_size=bed  %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>% arrange(chr_num) %>% group_by(chr_num) %>% summarise(size=max(end)-min(start)) %>% mutate(cumsize=cumsum(size)) %>% mutate(mid_point=round(cumsize-size/2))
+chr_size$cumsize_prev=c(0,chr_size$cumsize[1:13])
+
+saveRDS(gemma,paste0(path,G,"_GEMMA_results_allmodels.rds"))
+
+gemma=readRDS(paste0(path,G,"_GEMMA_results_allmodels.rds"))
+
+#Significance thresholds. 
+#Following the method described in Fuller we also computed empirical p-values thresholds based on permutation of the phenotype data
+signif=list.files(paste0(path,"Significance/"),"minpvalues.txt",full.names=T)[grepl(paste0(G,"_"),list.files(paste0(path,"Significance/"),"minpvalues.txt",full.names=T))] %>% lapply(function(x)data.table::fread(x,header=F,sep="\t",col.names=c("minpvalue")) %>% mutate(Group=sub("_GQ.*","",basename(x)),GQ=paste0("GQ", sub(".*GQ","",sub("_relat.*","",basename(x)))),r=sub(".*relat","",sub("_Chl.*","",basename(x))),pheno= sub(".*ED50_","",sub("_lm.*","",basename(x))),model= paste0("l",sub(".*_l","",sub("_shuffled.*","",basename(x)))))) %>% bind_rows()
+
+#Exclude occurence of 0
+signif=signif %>% group_by(GQ,r,pheno,model) %>% dplyr::summarize(perc95=quantile(minpvalue,probs=c(0.05)))                                                                                                       
+```
+
+
+#1. Visualize manhatan plot for each GWAS
+#Also plot a qq-plot for each GWAS to investigate its validity 
+```{r}
+relat=c("0.2")
+model=c("lm","lmm","lmm_covar")
+# model=c("lmm","lmm_covar")
+# pheno=c("standard","quantile_normalized")
+pheno=c("quantile_normalized")
+gq=c("GQ15","GQ20")
+
+target_p=0.05
+target_q=0.01
+
+chr_colors <- rep(c("grey60", "lightblue"), length.out = 14)
+chr_colors=c(chr_colors,"red","orange","darkred")
+names(chr_colors)=seq(1,17)
+
+#Compute GWAS significance threshold
+for(r1 in relat){
+  for(m in model){
+    for(p in pheno){
+      for(g in gq){
+        #Get the subset of the data corresponding to the given model 
+        gemma_sub=gemma %>% subset(r==r1 & model==m & pheno==p & GQ==g) %>% subset(!is.na(p_wald))
+        
+        #If we have ran this model 
+        if(nrow(gemma_sub)>0){
+            #Compute cumultive nucleotide position
+          gemma_sub=gemma_sub %>% mutate(pos=as.numeric(sub(".*:","",sub("\\[.*","",rs)))) %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>%
+      arrange(chr_num, pos) %>%
+      left_join(chr_size, by = "chr_num") %>%
+      mutate(
+        cumpos =pos+cumsize_prev) %>%
+      ungroup()
+    
+          #Get signficicance threshold
+          thres_bonff <- target_p/length(gemma_sub$p_wald)
+          
+          #Compute q-values
+          gemma_sub$q_wald=p.adjust(gemma_sub$p_wald,method="BH")
+          
+          permut_signif=signif$perc95[signif$GQ==g & signif$model==m & signif$pheno==p & signif$r==r1]
+          
+          #Get corresponding pvalue to a qvalue of 0.01 for plotting purpose 
+          
+          if(sum(gemma_sub$q_wald <target_q)>0){
+            p_corresponding=max(gemma_sub$p_wald[gemma_sub$q_wald < target_q])
+          }else{
+            p_corresponding=NA
+          }
+          
+          if(length(permut_signif)==0){
+            permut_signif=NA
+          }
+          
+          signif_df=data.frame(Correction=c(paste0("<",target_p," Bonfferoni correction"),paste0("<",target_q," FDR"),"Permutation-based"),Value=c(thres_bonff,p_corresponding,permut_signif))
+          
+          #Color loci accordinf to their pvalue
+          gemma_sub$chr_num=ifelse(gemma_sub$q_wald < 0.01, 16, gemma_sub$chr_num)
+          gemma_sub$chr_num=ifelse(gemma_sub$p_wald < thres_bonff, 15, gemma_sub$chr_num)
+          
+          if(!is.na(permut_signif)){
+            gemma_sub$chr_num=ifelse(gemma_sub$p_wald <permut_signif, 17, gemma_sub$chr_num)
+          }
+          
+          signif_colors=c("red","orange","darkred")
+          names(signif_colors)=signif_df$Correction
+      
+          #Make Manhatan plot and save
+      #     manhattan_plot=gemma_sub %>%  ggplot(aes(y=-log10(p_wald),x=cumpos,color=factor(chr_num)))+
+      # geom_point(alpha = 0.8, size = 2,show.legend = F)  + theme_minimal() +  # Scatter plot
+      # scale_color_manual(values = chr_colors) +
+      # ggnewscale::new_scale_color()+
+      # geom_hline(aes(yintercept = -log10(Value),color=Correction), linetype = "dashed",size=0.8,data=signif_df) +
+      # scale_color_manual(values = signif_colors)+      
+      # scale_x_continuous(breaks=chr_size$mid_point,labels=chr_size$chr_num) + theme(title=element_text(size=25,colour="black"),axis.text.x = element_text(size=30,colour="black"),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm")) + labs(x="Chromosome #",y = expression(-log[10](P)),title=paste0(G," Chl ED50:",p,", r<",r1,", ",m," model",", ",g)) +theme(legend.position="right",plot.background = element_rect(fill="white",color="transparent"))+guides(color = guide_legend(override.aes = list(size = 15)))
+      #     
+      #     ggsave(manhattan_plot,filename=paste0(figpath,"Manhatan_plots/","Last_versions","/GEMMA_",G,"_",g,"_relat",r1,"_Chl_ED50_",p,"_",m,".png"),width=16,height=10,dpi=320)
+          
+          #Make ggplot
+          
+          
+          #gemma_sub$p_wald_H0=sort(runif(length(gemma_sub$p_wald),0,1))
+          
+        
+          
+          qq_df <- data.frame(
+    p_obs = sort(gemma_sub$p_wald),
+    p_exp = sort(1:nrow(gemma_sub) / (nrow(gemma_sub) + 1)),
+    model=unique(gemma_sub$model))
+          
+          z=qnorm(gemma_sub$p_wald/2)
+          lambda=round(median(z^2,na.rm=T)/qchisq(0.5,df=1),3)
+          
+          qq_plot=qq_df %>%  ggplot(aes(y=-log10(p_obs),x=-log10(p_exp),color=model))+
+      geom_abline(slope = 1, intercept = 0, linetype = "solid",size=0.8) +
+      geom_point(alpha = 0.8, size = 4)  + 
+      theme_minimal() + 
+      theme(title=element_text(size=25,colour="black"),axis.text.x = element_text(size=30,colour="black"),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm")) + labs(x=expression(-log[10](P)~"Expected"),y = expression(-log[10](P)~"Observed"),title=paste0(G," Chl ED50:",p,", r<",r1,", ",m," model",", ",g)) +theme(legend.position="right",plot.background = element_rect(fill="white",color="transparent")) + geom_text(aes(x = 0.5, y = 6, label = paste0("λ=",lambda)),
+              hjust = -0.1, vjust = 1.1, size = 7,color="black", fontface = "plain")
+          
+          ggsave(qq_plot,filename=paste0(figpath,"QQ_plots/GEMMA_",G,"_",g,"_relat",r1,"_Chl_ED50_",p,"_",m,".png"),width=16,height=10,dpi=320)
+          
+          
+          
+        }
+        
+        
+      }
+    }
+  }
+}
+
+```
+
+
+#Export list of top candidate SNPs + random SNPs for each population 
+```{r}
+N_LIST=c(100,1000,10000) #Number of loci to export
+
+top_SNPs_allmodels=data.frame()
+random_SNPs_allmodels=data.frame()
+
+for(N in N_LIST){
+  for(r1 in unique(gemma$r)){
+    for(m in unique(gemma$model)){
+      for(p in unique(gemma$pheno)){
+          for(g in unique(gemma$GQ)){
+          #Get the subset of the data corresponding to the given model 
+          gemma_sub=gemma %>% subset(r==r1 & model==m & pheno==p & GQ==g)
+          
+          top_SNPs=gemma_sub %>% arrange(p_wald) %>% slice_head(n=N) %>% dplyr::select(-c(n_miss,logl_H1,l_remle))
+          
+          random_SNPs=gemma_sub %>% subset(!rs %in% top_SNPs$rs) %>% dplyr::slice_sample(n = N)
+          
+          top_SNPs_allmodels=rbind(top_SNPs_allmodels,top_SNPs)
+          random_SNPs_allmodels=rbind(random_SNPs_allmodels,random_SNPs)
+          
+          }
+      }
+    }
+  }
+  
+  write.table(top_SNPs_allmodels,paste0(path,"GEMMA_Top_SNPs_",G,"_N",as.character(N),".txt"),row.names=F,quote=F)
+  write.table(random_SNPs_allmodels,paste0(path,"GEMMA_Random_SNPs_",G,"_N",as.character(N),".txt"),row.names=F,quote=F)
+}
+```
+
+
+#Sensitivity analyses
+#Here we are notably interested in understanding the effect of type of model, including related individuals or not in the model, type of phenotype standardization, etc... 
+
+#1. Assess the effect of model choice (using the GQ>15 dataset)
+#Three types of models were investigated 
+#Simple linear model : lm
+#Linear mixed model including kinship matrix as random effects : lmm
+#Lmm + controlling for covariates expected to influence phenotypes : DHW at time of sampling and associated symbiont community 
+```{r}
+#For the GQ>15, r<0.2 we load each type of model for each group and compare the correlation across models
+#We only show the modeled slopes in order to fasten the plotting 
+relat=c("0.2")
+alternative_models=c("lmm","lmm_covar")
+pheno=c("quantile_normalized")
+gq=c("GQ15")
+g="GQ15"
+
+#Compute GWAS significance threshold
+pvalue_df=data.frame()
+for(r1 in relat){
+  for(m in alternative_models){
+    for(p in pheno){
+      for(g in gq){
+        #Base model pvalues
+        lm_pval=gemma %>% subset(r==r1 & model=="lm" & pheno==p & GQ==g) %>% subset(!is.na(p_wald))
+        
+        #Alternate model pvalues 
+        alternate_pval=gemma %>% subset(r==r1 & model==m & pheno==p & GQ==g) %>% subset(!is.na(p_wald))
+        
+        #Common SNPs
+        common_snps=intersect(lm_pval$rs,alternate_pval$rs)
+        
+        pvalue_df=rbind(pvalue_df,data.frame(Base_model="lm",Alternate_model=m,pvalue_x=lm_pval$p_wald[lm_pval$rs %in% common_snps],pvalue_y=alternate_pval$p_wald[alternate_pval$rs %in% common_snps]))
+        
+      }
+    }
+  }
+}
+
+
+#Plot the correlation between the different model pvalues
+text_size=25
+model_cor_plot=pvalue_df %>% ggplot(aes(x=-log10(pvalue_x),y=-log10(pvalue_y),color=Alternate_model))+
+    geom_abline(slope = 1, intercept = 0, linetype = "solid",size=1.5,color="black") + theme_classic()+labs(x=expression(-log[10](P)~"lm"),y=expression(-log[10](P)~"alternative model"),color="Alternative model")+ theme(axis.text.x=element_text(size=text_size,color="black",angle=45,hjust=0.95),axis.text.y=element_text(size=text_size,color="black"),axis.title.x = element_text(size=text_size,color="black"),axis.title.y = element_text(size=text_size,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),legend.title = element_text(size=text_size,color="black"),legend.text = element_text(size=text_size,color="black"),legend.position ="right",legend.background = element_rect(fill = "transparent"),panel.background = element_rect(colour = "black", size=1.5)) + 
+       theme(strip.text.x = element_text(size = text_size)) + stat_cor(method="spearman",label.x.npc="left",size=9,digits=3,aes(label = paste("Spearman",..r.label.., ..p.label.., sep = "~`,`~"),color=Alternate_model),label.y.npc="top",show.legend = F)+ labs(title=paste0(G," ",g))+ theme(title = element_text(size=25)) + 
+  geom_smooth(method='lm', formula= y~x,size=1.5,aes(colour=Alternate_model))+
+  guides(color = guide_legend(override.aes = list(size = 3,shape = NA),
+      keywidth = 3,
+      keyheight = 0.8
+      # no label.position = "none" because you want labels here
+    ))+ theme(legend.key = element_rect(fill = NA, colour = NA),legend.background = element_rect(fill = "transparent")) 
+
+ggsave(model_cor_plot,filename=paste0(figpath,"Sensitivity_analyses/GEMMA_",G,g,"_model_comparisons.png"),width=16,height=10,dpi=320)
+```
+
+
+
+```{r}
+base_model=gemma %>% subset(r=="0.2" & model=="lm" & pheno=="standard" & GQ==g)
+
+cor_df=data.frame()
+for(r1 in relat){
+  for(m in model){
+    for(p in pheno){
+      alternate_model=gemma %>% subset(r==r1 & model==m & pheno==p & GQ==g)
+      
+      #Sometimes different models might have slightly different number of loci, thus we restrain the sensitivity analysis to loci present in both the base and the alternate model
+      subset_loci=intersect(base_model$rs[!is.na(base_model$p_wald)],alternate_model$rs[!is.na(alternate_model$p_wald)])
+      base_model_sub=base_model %>% subset(rs %in% subset_loci)
+      alternate_model=alternate_model %>% subset(rs %in% subset_loci)
+      
+      scor=cor(alternate_model$p_wald,base_model_sub$p_wald,method="spearman")
+      pcor=cor(alternate_model$p_wald,base_model_sub$p_wald,method="pearson")
+      
+      #Rather than just looking at correlation between overall loci, we want to see how much loci are found in common 
+      top100_base=(base_model_sub %>% arrange(p_wald) %>% slice_head(n=10))$rs
+      top100_alternate=(alternate_model %>% arrange(p_wald) %>% slice_head(n=10))$rs
+      prop_common=length(intersect(top100_base,top100_alternate))/10
+      
+      cor_df=rbind(cor_df,data.frame(Group=G,model=m,r=r1,pheno=p,pearson=pcor,spearman=scor))
+      
+    }
+  }
+}
+
+#Plot changes in correlation across parameters
+sensitivity_plot=cor_df %>% mutate(model_r=paste0("r<",r," ",model)) %>%  ggplot(aes(y=spearman,x=model_r,color=pheno))+
+  geom_point(alpha = 0.8, size = 6)  + theme_minimal() + theme(title=element_text(size=25,colour="black"),axis.text.x = element_text(size=25,colour="black",angle=45,hjust=1,vjust=1),axis.text.y = element_text(size=25,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm")) + labs(x="Model",y = "Ranked p-values Correlation",title=paste0(G," -All loci- Comparison to lm, standard ED50 and r<0.2")) +theme(legend.position="right",plot.background = element_rect(fill="white")) + ylim(c(0,1))
+
+ggsave(sensitivity_plot,filename=paste0(figpath,"Sensitivity_analyses/GEMMA_",G,"_GQ15","_sensitivity_analysis.png"),width=16,height=10,dpi=320)
+
+#We want to do the same analysis but test for different sets of top loci 
+
+cor_df_top=data.frame()
+for(r1 in relat){
+  for(m in model){
+    for(p in pheno){
+      alternate_model=gemma %>% subset(r==r1 & model==m & pheno==p & GQ==g)
+      
+      #Sometimes different models might have slightly different number of loci, thus we restrain the sensitivity analysis to loci present in both the base and the alternate model
+      subset_loci=intersect(base_model$rs[!is.na(base_model$p_wald)],alternate_model$rs[!is.na(alternate_model$p_wald)])
+      base_model_sub=base_model %>% subset(rs %in% subset_loci)
+      alternate_model=alternate_model %>% subset(rs %in% subset_loci)
+      
+      for(n in seq(0,100,10)){
+        #Rather than just looking at correlation between overall loci, we want to see how much loci are found in common 
+        top100_base=(base_model_sub %>% arrange(p_wald) %>% slice_head(n=n))$rs
+        top100_alternate=(alternate_model %>% arrange(p_wald) %>% slice_head(n=n))$rs
+        prop_common=length(intersect(top100_base,top100_alternate))/n
+        
+        cor_df_top=rbind(cor_df_top,data.frame(Group=G,model=m,r=r1,pheno=p,prop=prop_common,n=n))
+        
+      }
+    }
+  }
+}
+
+sensitivity__tophit_plot=cor_df_top %>% mutate(model_r=paste0("r<",r," ",model)) %>% ggplot(aes(x = n, y = prop,color=pheno, group = pheno)) +
+  geom_point(size=6) + geom_line(size=1.5) + facet_wrap(~model_r) +
+  theme_minimal() + theme(title=element_text(size=25,colour="black"),axis.text.x = element_text(size=25,colour="black",angle=45,hjust=1,vjust=1),axis.text.y = element_text(size=25,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),strip.text = element_text(size = 30)) + labs(x="N top SNPs",y = "Proportion of common SNPs",title=paste0(G," -Top loci- Comparison to lm, standard ED50 and r<0.2")) +theme(legend.position="right",plot.background = element_rect(fill="white")) + ylim(c(0,1))
+
+ggsave(sensitivity__tophit_plot,filename=paste0(figpath,"Sensitivity_analyses/GEMMA_",G,"_GQ15","_tophit_sensitivity_analysis.png"),width=16,height=10,dpi=320)
+```
+
+#Can we identify significant windows when using the WZA method 
+```{r}
+target_p=0.01
+target_q=0.01
+G="Group3"
+SIZE="10000"
+
+gemma_wza=list.files(paste0(path,"WZA/"),"WZA",full.names=T) %>% lapply(function(x)read.csv(x,header=T) %>% mutate(Group=paste0("Group",sub(".*Group","",sub("_GQ.*","",basename(x)))),GQ=paste0("GQ",sub(".*GQ","",sub("_relat.*","",basename(x)))),r=sub("_.*","",sub(".*relat","",basename(x))),model=sub(".*_","",sub("_WZA.*","",basename(x))),pheno= sub(".*2_","",sub("_l.*","",basename(x))),window_size=sub("bp.*","",sub(".*WZA_","",basename(x))) )) %>% bind_rows()
+
+bed=read.table(paste0("C:/Users/Hugo/Documents/Data/Genomics/Assoc_studies/","Reference_genome/Amil_scaffolds_final_v3_windows_",SIZE,"bp.bed"),col.names=c("chr","start","end","windows_name"))
+  chr_size=bed  %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>% arrange(chr_num) %>% group_by(chr_num) %>% summarise(size=max(end)-min(start)) %>% mutate(cumsize=cumsum(size)) %>% mutate(mid_point=round(cumsize-size/2))
+  chr_size$cumsize_prev=c(0,chr_size$cumsize[1:13])
+                                                                                                                   
+
+gemma_wza = gemma_wza %>% subset(Group==G & window_size==SIZE) %>% merge(bed,by.x="gene",by.y="windows_name") %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr)))
+gemma_wza$end=as.numeric(gemma_wza$end)
+
+# Step 1: Compute cumulative positions for SNPs
+gemma_wza <- gemma_wza %>%
+  arrange(chr_num, end) %>%
+  left_join(chr_size, by = "chr_num") %>%
+  mutate(
+    cumpos =end+cumsize_prev) %>%
+  ungroup()
+
+#Some p values have NA thus we remove them 
+gemma_wza = gemma_wza  %>% subset(!is.na(Z_pVal) & Z_pVal!=0)
+
+chr_colors <- rep(c("grey60", "lightblue"), length.out = 14)
+chr_colors=c(chr_colors,"red","orange")
+
+for(G in unique(gemma_wza$Group)){
+  for(r1 in unique(gemma_wza$r)){
+    for(m in unique(gemma_wza$model)){
+      for(p in unique(gemma_wza$pheno)){
+          for(g in unique(gemma_wza$GQ)){
+          #Get the subset of the data corresponding to the given model 
+          gemma_wza_sub=gemma_wza %>% subset(r==r1 & model==m & pheno==p & GQ==g & Group==G)
+          
+          if(nrow(gemma_wza_sub)>0){
+      
+            #Color points significant with FDR correciton
+            gemma_wza_sub$Z_qval=p.adjust(gemma_wza_sub$Z_pVal,method="BH")
+            gemma_wza_sub$chr_num=ifelse(gemma_wza_sub$Z_qval < 0.01, 16, gemma_wza_sub$chr_num)
+            
+            #Convert back the qvalue to the pvalue
+            target_q <- 0.01
+            
+            if(sum(gemma_wza_sub$Z_qval <target_q)>0){
+              p_corresponding=max(gemma_wza_sub$Z_pVal[gemma_wza_sub$Z_qval < 0.01])
+            }else{
+              p_corresponding=NA
+            }
+            
+            #Color points significant with Bonferoni correction
+            thres_bonff <- target_p/length(gemma_wza_sub$Z_pVal)
+            gemma_wza_sub$chr_num=ifelse(gemma_wza_sub$Z_pVal < thres_bonff, 15, gemma_wza_sub$chr_num)
+            
+             #Create a dataframe to show the different significance thresholds
+            signif_df=data.frame(Correction=c(paste0(target_p,"< Bonfferoni"),paste0(target_q,"< FDR")),Value=c(thres_bonff,p_corresponding))
+            
+            signif_colors=c("red","orange")
+            names(signif_colors)=signif_df$Correction
+            
+            manhattan_plot=gemma_wza_sub %>%  ggplot(aes(y=-log10(Z_pVal),x=cumpos,color=factor(chr_num)))+
+            geom_point(alpha = 0.8, size = 2,show.legend = F)  + theme_minimal() +  # Scatter plot
+            scale_color_manual(values = chr_colors) +
+        ggnewscale::new_scale_color()+
+        geom_hline(aes(yintercept = -log10(Value),color=Correction),data=signif_df, linetype = "dashed",size=0.8)+# Alternating grey & light blue
+        scale_color_manual(values = signif_colors) +
+            scale_x_continuous(breaks=chr_size$mid_point,labels=chr_size$chr_num) + theme(title=element_text(size=30,colour="black"),axis.text.x = element_text(size=30,colour="black"),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=ggplot2::margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm")) + labs(x="Chromosome #",y = expression(-log[10](Z_P)),title=paste0(G," Chl ED50:",p,", r<",r1,", ",m," model",", ",g," WZA")) +theme(legend.position="right",plot.background = element_rect(fill="white")) +guides(color = guide_legend(override.aes = list(size = 15)))
+            
+            ggsave(manhattan_plot,filename=paste0(figpath,"WZA/GEMMA_",G,"_",g,"_relat",r1,"_Chl_ED50_",p,"_",m,"_windowsize_",SIZE,".png"),width=16,height=10,dpi=320)
+          }
+          }
+      }
+    }
+  }
+} 
+```
+
+#What is the effect of genotype quality filtering on raw SNPs and windows p-values
+```{r}
+text_size=20
+
+raw1=gemma %>% subset(r=="0.2" & model=="lm" & pheno=="standard" & GQ=="GQ15")
+raw2=gemma %>% subset(r=="0.2" & model=="lm" & pheno=="standard" & GQ=="GQ20")
+
+subset_loci=intersect(raw1$rs[!is.na(raw1$p_wald)],raw2$rs[!is.na(raw2$p_wald)])
+raw1=raw1 %>% subset(rs %in% subset_loci)
+raw2=raw2%>% subset(rs %in% subset_loci)
+
+cor(raw1$p_wald,raw2$p_wald,method="spearman")
+
+plot1=data.frame(p1=raw1$p_wald,p2=raw2$p_wald)%>% ggplot(aes(x=-log10(p1),y=-log10(p2)))+ geom_point(alpha=1,size=4)+ theme_classic()+labs(x="-log10(SNP p-value) GQ>15",y="-log10(SNP p-value) GQ>20")+ theme(axis.text.x=element_text(size=text_size,color="black",angle=45,hjust=0.95),axis.text.y=element_text(size=text_size,color="black"),axis.title.x = element_text(size=text_size,color="black"),axis.title.y = element_text(size=text_size,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),legend.title = element_text(size=text_size,color="black"),legend.text = element_text(size=text_size,color="black"),legend.position ="none",legend.background = element_rect(fill = "transparent"),panel.background = element_rect(colour = "black", size=1.5)) + 
+       theme(strip.text.x = element_text(size = text_size)) + stat_cor(method="spearman",label.x.npc="left",color="black",size=7,digits=3,aes(label = paste("Spearman",..r.label.., ..p.label.., sep = "~`,`~")),label.y.npc="top")+ labs(title="SNPs p-values -  All SNPs") + theme(title = element_text(size=25))
+
+wz1=gemma_wza %>% subset(r=="0.2" & model=="lm" & pheno=="standard" & GQ=="GQ15")
+wz2=gemma_wza %>% subset(r=="0.2" & model=="lm" & pheno=="standard" & GQ=="GQ20")
+
+subset_window=intersect(wz1$gene[!is.na(wz1$gene)],wz2$gene[!is.na(wz2$gene)])
+wz1=wz1 %>% subset(gene %in% subset_window)
+wz2=wz2%>% subset(gene %in% subset_window)
+
+cor(wz1$Z_pVal,wz2$Z_pVal)
+
+plot3=data.frame(p1=wz1$Z_pVal,p2=wz2$Z_pVal)%>% ggplot(aes(x=-log10(p1),y=-log10(p2)))+ geom_point(alpha=1,size=4)+ theme_classic()+labs(x="-log10(window Z p-value) GQ>15",y="-log10(window Z p-value) GQ>20")+ theme(axis.text.x=element_text(size=text_size,color="black",angle=45,hjust=0.95),axis.text.y=element_text(size=text_size,color="black"),axis.title.x = element_text(size=text_size,color="black"),axis.title.y = element_text(size=text_size,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),legend.title = element_text(size=text_size,color="black"),legend.text = element_text(size=text_size,color="black"),legend.position ="none",legend.background = element_rect(fill = "transparent"),panel.background = element_rect(colour = "black", size=1.5)) + 
+       theme(strip.text.x = element_text(size = text_size)) + stat_cor(method="spearman",label.x.npc="left",color="black",size=7,digits=3,aes(label = paste("Spearman",..r.label.., ..p.label.., sep = "~`,`~")),label.y.npc="top")+ labs(title="Window p-values -  All windows")+ theme(title = element_text(size=25))
+
+#Check correlation between top 10 identified 
+raw2=gemma %>% subset(r=="0.2" & model=="lm" & pheno=="standard" & GQ=="GQ20") %>% arrange(p_wald) %>% slice_head(n=100)
+subset_loci_100=intersect(raw1$rs[!is.na(raw1$p_wald)],raw2$rs[!is.na(raw2$p_wald)])
+raw1=gemma %>% subset(r=="0.2" & model=="lm" & pheno=="standard" & GQ=="GQ15") %>% arrange(p_wald) %>% subset(rs %in% raw2$rs) %>% slice_head(n=100)
+subset_loci_100=intersect(raw1$rs[!is.na(raw1$p_wald)],raw2$rs[!is.na(raw2$p_wald)])
+
+raw1=raw1 %>% subset(rs %in% subset_loci_100)
+raw2=raw2%>% subset(rs %in% subset_loci_100)
+
+cor(raw1$p_wald,raw2$p_wald,method="spearman")
+
+plot2=data.frame(p1=raw1$p_wald,p2=raw2$p_wald)%>% ggplot(aes(x=-log10(p1),y=-log10(p2)))+ geom_point(alpha=1,size=4)+ theme_classic()+labs(x="-log10(SNP p-value) GQ>15",y="-log10(SNP p-value) GQ>20")+ theme(axis.text.x=element_text(size=text_size,color="black",angle=45,hjust=0.95),axis.text.y=element_text(size=text_size,color="black"),axis.title.x = element_text(size=text_size,color="black"),axis.title.y = element_text(size=text_size,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),legend.title = element_text(size=text_size,color="black"),legend.text = element_text(size=text_size,color="black"),legend.position ="none",legend.background = element_rect(fill = "transparent"),panel.background = element_rect(colour = "black", size=1.5)) + 
+       theme(strip.text.x = element_text(size = text_size)) + stat_cor(method="spearman",label.x.npc="left",color="black",size=7,digits=3,aes(label = paste("Spearman",..r.label.., ..p.label.., sep = "~`,`~")),label.y.npc="top") + labs(title="SNPs p-values -  Top 100 SNPs")+ theme(title = element_text(size=25))
+
+#Correlation for top 100 windows 
+wz2=gemma_wza %>% subset(r=="0.2" & model=="lm" & pheno=="standard" & GQ=="GQ20") %>% slice_head(n=100)
+wz1=gemma_wza %>% subset(r=="0.2" & model=="lm" & pheno=="standard" & GQ=="GQ15") %>% subset(gene %in% wz2$gene) %>% slice_head(n=100)
+
+subset_window=intersect(wz1$gene[!is.na(wz1$gene)],wz2$gene[!is.na(wz2$gene)])
+wz1=wz1 %>% subset(gene %in% subset_window)
+wz2=wz2%>% subset(gene %in% subset_window)
+
+cor(wz1$Z_pVal,wz2$Z_pVal)
+
+plot4=data.frame(p1=wz1$Z_pVal,p2=wz2$Z_pVal)%>% ggplot(aes(x=-log10(p1),y=-log10(p2)))+ geom_point(alpha=1,size=4)+ theme_classic()+labs(x="-log10(window Z p-value) GQ>15",y="-log10(window Z p-value) GQ>20")+ theme(axis.text.x=element_text(size=text_size,color="black",angle=45,hjust=0.95),axis.text.y=element_text(size=text_size,color="black"),axis.title.x = element_text(size=text_size,color="black"),axis.title.y = element_text(size=text_size,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),legend.title = element_text(size=text_size,color="black"),legend.text = element_text(size=text_size,color="black"),legend.position ="none",legend.background = element_rect(fill = "transparent"),panel.background = element_rect(colour = "black", size=1.5)) + 
+       theme(strip.text.x = element_text(size = text_size)) + stat_cor(method="spearman",label.x.npc="left",color="black",size=7,digits=3,aes(label = paste("Spearman",..r.label.., ..p.label.., sep = "~`,`~")),label.y.npc="top") + labs(title="Windows p-values -  Top 100 windows")+ theme(title = element_text(size=25))
+
+#Plot these results 
+GQ_global_plot=ggdraw() +draw_plot(plot1,x=0,y=0.5,width=0.5,height=0.5)+  draw_plot(plot2,x=0.5,y=0.5,width=0.5,height=0.5) + draw_plot_label(label=c("a", "b","c","d"),x=c(0.0,0.5,0,0.5),c(1,1,0.5,0.5),size = 25) +draw_plot(plot3,x=0,y=0,width=0.5,height=0.5) +  draw_plot(plot4,x=0.5,y=0,width=0.5,height=0.5)+ theme(plot.background = element_rect(fill = 'white',color="transparent"))
+        
+ggsave(GQ_global_plot,filename=paste0(figpath,"Sensitivity_analyses/GEMMA_Group",G,"_GQ_sensitivity_analysis.png"),width=16,height=14,dpi=320)
+```
+
+#Export list of top candidate SNPs + random SNPs for each population 
+```{r}
+N=10000 #Number of loci to export
+
+top_SNPs_allmodels=data.frame()
+random_SNPs_allmodels=data.frame()
+
+for(r1 in unique(gemma$r)){
+  for(m in unique(gemma$model)){
+    for(p in unique(gemma$pheno)){
+        for(g in unique(gemma$GQ)){
+        #Get the subset of the data corresponding to the given model 
+        gemma_sub=gemma %>% subset(r==r1 & model==m & pheno==p & GQ==g)
+        
+        top_SNPs=gemma_sub %>% arrange(p_wald) %>% slice_head(n=N) %>% dplyr::select(-c(n_miss,logl_H1,l_remle))
+        
+        random_SNPs=gemma_sub %>% subset(!rs %in% top_SNPs$rs) %>% dplyr::slice_sample(n = N)
+        
+        top_SNPs_allmodels=rbind(top_SNPs_allmodels,top_SNPs)
+        random_SNPs_allmodels=rbind(random_SNPs_allmodels,random_SNPs)
+        
+        }
+    }
+  }
+}
+
+write.table(top_SNPs_allmodels,paste0(path,"GEMMA_Top_SNPs_",G,"_N",as.character(N),".txt"))
+write.table(random_SNPs_allmodels,paste0(path,"GEMMA_Random_SNPs_",G,"_N",as.character(N),".txt"))
+```
+
+#Are there regions found in common between GWAS
+#For this preliminary test we use the result from lm, r<0.2, GQ15, standard phenotype for each group
+```{r}
+library(PicMin)
+library(poolr)
+library(tidyverse)
+library(cowplot)
+
+#Function
+min_lin <- function( lineage_df , lineage_name){
+  tmp <- data.frame( emp_p = lineage_df$emp_p,
+                     window = lineage_df$name)
+  names(tmp) <- c(lineage_name,
+                  "window")
+  return( tmp )
+}
+
+#1. Prepare dataset 
+GQ="15"
+r="0.2"
+p="standard"
+m="lm"
+df_list=list()
+for(Group in c("1","2","3")){
+  
+  rda_window=read.csv(paste0(path,"WZA/GEMMA_Group",Group,"_GQ",GQ,"_relat",r,"_",p,"_",m,"_WZA.csv"),sep=",")
+  
+  #Check distribution of pvalues
+  print(hist(rda_window$Z_pVal))
+  title(paste0("Group",Group,", ZpVal"))
+  
+  #Convert WZA Zscore into empirical pvalues
+  rda_window$emp_p <- PicMin:::EmpiricalPs(rda_window$Z_pVal, large_i_small_p=FALSE)
+  rda_window$name=rda_window$gene
+  
+  #Check distribution after transformation of pvalues 
+  hist(rda_window$emp_p)
+  title(paste0("Group",Group,", Empirical pvalues"))
+  
+  #Create a datagrame with the required structure for PicMin
+  lin_1_m=min_lin(rda_window,paste0("Group",Group))
+  
+  df_list=append(df_list,list(lin_1_m))
+}
+
+#Merge all dataframes in a single list 
+all_lins <- df_list %>% reduce(full_join, by='window')
+rownames(all_lins)=all_lins$window
+# remove the column named "window"
+all_lins_p <- all_lins[ , !(names(all_lins) %in% c("window"))]
+
+head(all_lins_p,n=50)
+
+
+#2. Run the PicMin analysis 
+#2.1 Construct correlation matrix 
+
+nLins = 3
+n = 3 # corresponds to the number of lineages present (i.e. no missing data)
+
+# Run 10,000 replicate simulations of this situation and build the correlation matrix for the order statistics from them
+emp_p_null_dat <- t(replicate(40000, PicMin:::GenerateNullData(1.0, n, 0.5, 3, 30000)))
+
+# Calculate the order statistics' p-values for each simulation
+emp_p_null_dat_unscaled <- t(apply(emp_p_null_dat ,1, PicMin:::orderStatsPValues))
+
+# Take a look at the p-values - aren't they nice?
+head(emp_p_null_dat_unscaled)
+
+# Use those p-values to construct the correlation matrix
+null_pMax_cor_unscaled <- cor( emp_p_null_dat_unscaled )
+null_pMax_cor_unscaled
+
+#2.2 Analyze windows that are present in the 3 lineages
+lins_p_3 <-  as.matrix(all_lins_p[rowSums(is.na(all_lins_p)) == nLins-n,])
+
+# Make some containers for the PicMin results
+resulting_p <- rep(-1,
+             nrow(lins_p_3))
+resulting_n <- rep(-1,
+             nrow(lins_p_3))
+
+numReps = 100000 # This is an important parameter - the larger the better, but larger values mean longer run times.
+
+# For each of the lines in the dataframe, perform PicMin
+for (i in seq(nrow(lins_p_3)) ){
+    test_result <- PicMin:::PicMin(na.omit(lins_p_3[i,]),
+                                   null_pMax_cor_unscaled, 
+                                   numReps = numReps)
+    # Store the p-value
+    resulting_p[i] <- test_result$p
+    resulting_n[i] <- test_result$config_est
+}
+
+
+lins_p_3_result = data.frame(numLin = n ,
+                                p = resulting_p,
+                                q = p.adjust(resulting_p, method = "BH"),
+                                n_est = resulting_n,
+                                locus = row.names(lins_p_3) )
+
+#Add details of windows positions on the genome 
+picMin_results= lins_p_3_result%>% merge(bed,by.x="locus",by.y="windows_name") %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr)))
+picMin_results$end=as.numeric(picMin_results$end)
+
+# Step 1: Compute cumulative positions for SNPs
+picMin_results <- picMin_results %>%
+  arrange(chr_num, end) %>%
+  left_join(chr_size, by = "chr_num") %>%
+  mutate(
+    cumpos =end+cumsize_prev) %>%
+  ungroup()
+
+
+
+#Make Manhattan plot for PicMin results 
+
+col_pal <- c("#CC791E","#016765","#079CEF")
+
+picMin_results$chr=sub("scaffold_","chromosome ",picMin_results$chr)
+picMin_results$chr=factor(picMin_results$chr,levels=unique(picMin_results$chr))
+picmin_plot=ggplot(data = picMin_results,
+       aes(x = cumpos/1e6,
+           y = -log10(q),
+           fill = factor(n_est)))+
+  geom_point(shape = 21,
+             size = 4)+
+  geom_hline(aes(yintercept = -log10(0.05)),
+             lty=2)+
+  facet_wrap(~chr,
+             ncol = 4,
+             scales = "free_x")+
+  scale_fill_manual("Number of\nLineages\n",values = col_pal)+
+  scale_y_continuous(expression(-log[10]*"(q-value)"))+
+  scale_x_continuous("Position in Scaffold (Mbp)")+
+  theme_minimal() +
+  theme(strip.background = element_blank())+
+  background_grid()+ theme(title=element_text(size=30,colour="black"),axis.text.x = element_text(size=20,colour="black"),axis.text.y = element_text(size=20,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),plot.background = element_rect(fill="white"),strip.text.x = element_text(size=20,colour="black"))
+  
+ggsave(picmin_plot,filename=paste0(figpath,"PicMin/PicMin_GEMMA_Group123","_GQ",GQ,"_relat",r,"_Chl_ED50_",p,"_",m,".png"),width=16,height=10,dpi=320)
+```
+
+
+
+#Are there regions found in common between a GEA and a GWAS 
+#Check the PicMin method for two populations 
+```{r}
+
+```
+

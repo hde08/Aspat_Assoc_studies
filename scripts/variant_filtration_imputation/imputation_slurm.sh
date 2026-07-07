@@ -14,7 +14,7 @@
 #SBATCH -t 3-00:00:00
 
 #MEMORY
-#SBATCH --mem=2G # RAM per job given in megabytes (M), gigabytes (G), or terabytes (T)
+#SBATCH --mem=150G # RAM per job given in megabytes (M), gigabytes (G), or terabytes (T)
 
 
 #Output and error directory
@@ -23,9 +23,9 @@
 
 #SBATCH --nodes=1               # use 1 node
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
-#SBATCH --cpus-per-task=1		# number of cores per job
+#SBATCH --cpus-per-task=12		# number of cores per job
 
-#SBATCH --array=1-10%1   	# job array
+#SBATCH --array=1-4%1   	# job array
 
 ### Ressources
 
@@ -67,6 +67,8 @@ rm $PBS_NODEFILE
 ################################################################################
 ########### 1. Assessment of imputation accuracy using Beagle ##################
 ################################################################################
+
+########### SEPARATE IMPUTATION ACCURACY AND IMPUTATIONS SCRIPTS 
 
 #Here we asses the accuracy of the phasing+imputation approach implemented in Beagle v5.5 for our 4 Acropora cf. spathulata populations for different filtering schemes. 
 
@@ -865,44 +867,44 @@ FILT="_DP5_allrelated"
 #done < "${SAMPLE_LIST}"
 #
 #Alternative to run quicker using arrays 
-INDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
-OUTDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Imputation_accuracy_data/"
-BASE="aspat_clean"
-
-GQ=20
-MISS=30
-FILT="_DP5_allrelated"
-
-G=4
-
-SAMPLE_LIST="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_downsample.filelist.txt"
-
-mapfile -t SAMPLES < "$SAMPLE_LIST"
-
-SAMPLE="${SAMPLES[$((SLURM_ARRAY_TASK_ID-1))]}"
-
-BED_FILE="${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_masked.bed"
-OUTPUT_FILE="${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis${FILT}_shapeit5_phased_imputed_genotypes.txt"
-VCF_DOWNSAMPLED="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_beagle_imputed.vcf.gz"
-VCF_ORIGINAL="${INDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.vcf.gz"
-
-tabix "$VCF_ORIGINAL"
-  
-#Extract the downsampled individual and original genotypes at the masked sites
-bcftools view -s "${SAMPLE}" -R "$BED_FILE" -Ou "$VCF_ORIGINAL" | \
-bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t[%GT\t]\n' > "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_original_tmp.txt"
-  
-#Extract the downsampled individual and imputed genotypes at the masked sites
-bcftools view -s "${SAMPLE}_downsampled" -R "$BED_FILE" -Ou "$VCF_DOWNSAMPLED" | \
-bcftools query -f '[%GT]\n' > "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imputed_tmp.txt"
-
-#Concatenate in single file 
-paste "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_original_tmp.txt" "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imputed_tmp.txt" > "$OUTPUT_FILE"
-  
-#Clean up 
-rm "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_original_tmp.txt"
-rm "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imputed_tmp.txt"
-rm "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_masked.bed"
+#INDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
+#OUTDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Imputation_accuracy_data/"
+#BASE="aspat_clean"
+#
+#GQ=20
+#MISS=30
+#FILT="_DP5_allrelated"
+#
+#G=4
+#
+#SAMPLE_LIST="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_downsample.filelist.txt"
+#
+#mapfile -t SAMPLES < "$SAMPLE_LIST"
+#
+#SAMPLE="${SAMPLES[$((SLURM_ARRAY_TASK_ID-1))]}"
+#
+#BED_FILE="${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_masked.bed"
+#OUTPUT_FILE="${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis${FILT}_shapeit5_phased_imputed_genotypes.txt"
+#VCF_DOWNSAMPLED="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_beagle_imputed.vcf.gz"
+#VCF_ORIGINAL="${INDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.vcf.gz"
+#
+#tabix "$VCF_ORIGINAL"
+#  
+##Extract the downsampled individual and original genotypes at the masked sites
+#bcftools view -s "${SAMPLE}" -R "$BED_FILE" -Ou "$VCF_ORIGINAL" | \
+#bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t[%GT\t]\n' > "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_original_tmp.txt"
+#  
+##Extract the downsampled individual and imputed genotypes at the masked sites
+#bcftools view -s "${SAMPLE}_downsampled" -R "$BED_FILE" -Ou "$VCF_DOWNSAMPLED" | \
+#bcftools query -f '[%GT]\n' > "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imputed_tmp.txt"
+#
+##Concatenate in single file 
+#paste "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_original_tmp.txt" "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imputed_tmp.txt" > "$OUTPUT_FILE"
+#  
+##Clean up 
+#rm "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_original_tmp.txt"
+#rm "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imputed_tmp.txt"
+#rm "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_masked.bed"
 
 #################################################################################
 #Same approach but downsampling across SNPs this time 
@@ -1091,77 +1093,77 @@ rm "${OUTDIR}${SAMPLE}_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_masked.bed"
 ########### 2. Imputation on the final dataset without downsampling ############
 ################################################################################
 
-##Based on preliminary imputation accuracy tests, imputation accuracy is maximized for sites with GQ>15, 30% missingness and keeping all related individuals 
-#
-#INDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
-#OUTDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Postfilter_data/"
-#
-#G=${SLURM_ARRAY_TASK_ID}
-#
-#BASE="aspat_clean"
-#
-#GQ=15
-#MISS=30
-#FILT="_allrelated"
-#
-#INPUT_VCF="${INDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.vcf.gz"
-#IMPUTED_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_beagle_imputed"
-#REFORMATED_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_reformated.vcf.gz"
-#
-##2.1 Reformat for Beagle 
-##Beagle produces errors when some genotypes have missing data represented as "." rather than "./." which is the case for some phased genotypes 
-##Thus we will replace them using the script below 
+#Based on preliminary imputation accuracy tests, imputation accuracy is maximized for sites with GQ>15, 30% missingness and keeping all related individuals 
 
-#bcftools view "$INPUT_VCF" | \
-#awk -F'\t' 'BEGIN {OFS="\t"} 
-#/^#/ {print; next} 
-#{
-#    for (i=10; i<=NF; i++) { 
-#        split($i, a, ":"); 
-#        
-#        if (a[1] == ".") {
-#            a[1] = "./."
-#        }
-#
-#        reconstructed = a[1]
-#        for (j = 2; j <= length(a); j++) {
-#            reconstructed = reconstructed ":" a[j]
-#        }
-#
-#        $i = reconstructed
-#    } 
-#    print 
-#}' | bgzip -c > "$REFORMATED_VCF"
-#
-#
-##Re-index
-#tabix "$REFORMATED_VCF"
+INDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
+OUTDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Postfilter_data/"
 
-##2.2 Perform phasing using shapeit5 
-#PHASED_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased.vcf.gz"
+G=${SLURM_ARRAY_TASK_ID}
 
-#for chr in scaffold_{1..14}; do
-#  echo "Phasing $chr"
-#  PHASED_VCF_CHR="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_${chr}.bcf"
-#  
-#  /home/hdenis/Programs/shapeit5_compiled/phase_common_static --input "$REFORMATED_VCF" --output "$PHASED_VCF_CHR" --log "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_${chr}.log"  --region "$chr" --thread 10 --output-format bcf 
-#  
-#done
+BASE="aspat_clean"
+
+GQ=20
+MISS=30
+FILT="_DP3_allrelated"
+
+INPUT_VCF="${INDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}.vcf.gz"
+IMPUTED_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_beagle_imputed"
+REFORMATED_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_reformated.vcf.gz"
+
+#2.1 Reformat for Beagle 
+#Beagle produces errors when some genotypes have missing data represented as "." rather than "./." which is the case for some phased genotypes 
+#Thus we will replace them using the script below 
+
+bcftools view "$INPUT_VCF" | \
+awk -F'\t' 'BEGIN {OFS="\t"} 
+/^#/ {print; next} 
+{
+    for (i=10; i<=NF; i++) { 
+        split($i, a, ":"); 
+        
+        if (a[1] == ".") {
+            a[1] = "./."
+        }
+
+        reconstructed = a[1]
+        for (j = 2; j <= length(a); j++) {
+            reconstructed = reconstructed ":" a[j]
+        }
+
+        $i = reconstructed
+    } 
+    print 
+}' | bgzip -c > "$REFORMATED_VCF"
 
 
-##Aggregate vcf files together 
-#bcftools concat \
-#  ${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_scaffold_*.bcf \
-#  -Oz -o "$PHASED_VCF"
-#
-#bcftools index "$PHASED_VCF"
-#
-#rm "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_scaffold_*.vcf.gz"
-#
-##2.3 Perform imputation with Beagle 
-#java -Xmx150g -jar //home/hdenis/Programs/beagle/beagle.27Feb25.75f.jar  gt="$PHASED_VCF" out="$IMPUTED_VCF" gp=true ap=true ne=10000 iterations=12 nthreads=12  
-#
-#tabix "${IMPUTED_VCF}.vcf.gz"
+#Re-index
+tabix "$REFORMATED_VCF"
+
+#2.2 Perform phasing using shapeit5 
+PHASED_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased.vcf.gz"
+
+for chr in scaffold_{1..14}; do
+  echo "Phasing $chr"
+  PHASED_VCF_CHR="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_${chr}.bcf"
+  
+  /home/hdenis/Programs/shapeit5_compiled/phase_common_static --input "$REFORMATED_VCF" --output "$PHASED_VCF_CHR" --log "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_${chr}.log"  --region "$chr" --thread 10 --output-format bcf 
+  
+done
+
+
+#Aggregate vcf files together 
+bcftools concat \
+  ${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_scaffold_*.bcf \
+  -Oz -o "$PHASED_VCF"
+
+bcftools index "$PHASED_VCF"
+
+rm "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_scaffold_*.vcf.gz"
+
+#2.3 Perform imputation with Beagle 
+java -Xmx150g -jar //home/hdenis/Programs/beagle/beagle.27Feb25.75f.jar  gt="$PHASED_VCF" out="$IMPUTED_VCF" gp=true ap=true ne=10000 iterations=12 nthreads=12  
+
+tabix "${IMPUTED_VCF}.vcf.gz"
 
 
 
