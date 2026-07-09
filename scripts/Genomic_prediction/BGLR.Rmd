@@ -1,0 +1,285 @@
+---
+title: "BGLR"
+author: "Hugo DENIS"
+date: "2025-02-18"
+output: html_document
+params: 
+  trait_metric: "In_situ_mortality_binary"
+  index: 1
+  Group: "Group1"
+  GQ: "20"
+  fold: 5
+  model: "geno"
+  covar: "locationID"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# R script to perform genomic prediction using BGLR
+
+#ADD NOTES 
+
+```{r}
+library(dplyr)
+library(BGLR)
+library(data.table)
+library(pROC)
+```
+
+#Convert input parameters to be read in the script 
+```{r}
+trait_metric=as.character(params$trait_metric)
+index=as.character(params$index)
+Group=as.character(params$Group)
+GQ=as.character(params$GQ)
+fold=as.numeric(params$fold)
+model=as.character(params$model)
+covar=as.character(params$covar)
+```
+
+
+#Load data 
+```{r load data}
+path="/nvme/bio/data_hdenis/Genomic_prediction/Geno_pheno_data/"
+outpath="/home/hdenis/Github/Aspat_Assoc_studies/results/genomic_prediction/BGLR/"
+covariate_path="/home/hdenis/Github/Aspat_Assoc_studies/data/GWAS_covariates/"
+
+#Genotype data
+genotype=fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,".raw"))
+genotype=data.frame(genotype)
+
+#Remove individuals with missing phenotypes
+genotype=genotype %>% subset(PHENOTYPE!=-9) %>% mutate(PHENOTYPE=if_else(PHENOTYPE==2,1,0))
+
+#Covariates
+covariate=read.table(paste0(covariate_path,trait_metric,"_",Group,"_","genomic_prediction_covariates.txt"),header=T)
+rownames(covariate)=covariate$IID
+covariate=covariate[genotype$IID,]
+
+X=covariate %>% dplyr::select(-c(IID))
+```
+
+#Split the dataset to perform 5-fold CV runs (we run it 20 times through the index)
+```{r 5-fold splitting of the data}
+#Create a vector of phenotype 
+Y=as.numeric(genotype[,"PHENOTYPE"])
+
+#Create a matrix with genotypes
+Z=genotype %>% dplyr::select(-c(FID,IID,PAT,MAT,SEX,PHENOTYPE))
+Z=as.matrix(Z)
+
+#Create a matrix containing fixed effects
+covar_list=strsplit(covar,"\\+")[[1]]
+X_matrix <- model.matrix(~.,data=X %>% dplyr::select(all_of(covar_list)))
+
+#Split the dataset in 5 fold 
+n <- nrow(X_matrix)
+folds <- sample(rep(1:fold, length.out = n))
+```
+
+#Train the BGLR model and test on the 5th fold 
+```{r run BGLR}
+nIter=12000
+burnIn=2000
+
+# Store results
+accuracy_results=data.frame()
+
+for (i in 1:fold) {
+    
+    #Find indices corresponding to this fold 
+    test_idx <- which(folds == i)
+    train_idx <- which(folds != i)
+    
+    # Mask phenotype of test data
+    Y_train <- Y
+    Y_train[test_idx]=NA
+    
+    # Apply the rrBLUP model
+    if(model=="geno"){
+      
+      ETA=list(MRK=list(X = Z, model = "BRR", saveEffects = TRUE))
+      
+       # Fit BGLR model
+      bglr_model <- BGLR(y = Y_train,
+                  response_type='ordinal',
+                  ETA = ETA,
+                  nIter = nIter, #default 5000
+                  burnIn = burnIn, #default 1000
+                  thin=5,
+                  verbose = TRUE,
+                  saveAt = paste0(outpath,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_",model,"_model_index",index))
+      
+      Y_pred_train=bglr_model$yHat[train_idx]
+      Y_pred_test=bglr_model$yHat[test_idx]
+      
+      #Compute mean square errod 
+      p_hat = bglr_model$probs[,"1"]
+      MSE_test=mean((Y[test_idx] - p_hat[test_idx])^2)
+      MSE_train=mean((Y[train_idx]-p_hat[train_idx])^2)
+      
+      #Compute AUC 
+      AUC_test=auc(response=Y[test_idx],predictor=Y_pred_test)
+      AUC_train=auc(response=Y[train_idx],predictor=Y_pred_train)
+      
+      #Save the results 
+      accuracy_sum=data.frame(Index = index,
+                              Fold = i,
+                              Model = model,
+                              covariate=NA,
+                              trait_metric = trait_metric,
+                              Group = Group,
+                              GQ = GQ,
+                              MSE_train=MSE_train,
+                              MSE_test=MSE_test,
+                              AUC_train = AUC_train,
+                              AUC_test = AUC_test,
+                              N_SNPs=ncol(Z))
+      
+      accuracy_results=rbind(accuracy_results,accuracy_sum)
+      
+    } else if (model=="geno_covar"){
+      
+      ETA=list(FIXED=list(X=X_matrix,model="FIXED"),MRK=list(X = Z, model = "BRR"))
+      
+      # Fit BGLR model
+      bglr_model <- BGLR(y = Y_train,
+                  response_type='ordinal',
+                  ETA = ETA,
+                  nIter = nIter, #default 5000
+                  burnIn = burnIn, #default 1000
+                  thin=5,
+                  verbose = TRUE,
+                  saveAt = paste0(outpath,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_",model,"_model_index",index))
+      
+      Y_pred_train=bglr_model$yHat[train_idx]
+      Y_pred_test=bglr_model$yHat[test_idx]
+      
+      #Compute mean square errod 
+      p_hat = bglr_model$probs[,"1"]
+      MSE_test=mean((Y[test_idx] - p_hat[test_idx])^2)
+      MSE_train=mean((Y[train_idx]-p_hat[train_idx])^2)
+      
+      #Compute AUC 
+      AUC_test=auc(response=Y[test_idx],predictor=Y_pred_test)
+      AUC_train=auc(response=Y[train_idx],predictor=Y_pred_train)
+      
+      #Save the results 
+      accuracy_sum=data.frame(Index = index,
+                              Fold = i,
+                              Model = model,
+                              covariate=covar,
+                              trait_metric = trait_metric,
+                              Group = Group,
+                              GQ = GQ,
+                              MSE_train=MSE_train,
+                              MSE_test=MSE_test,
+                              AUC_train = AUC_train,
+                              AUC_test = AUC_test,
+                              N_SNPs=ncol(Z))
+      
+      accuracy_results=rbind(accuracy_results,accuracy_sum)
+    }
+    
+}
+
+write.table(accuracy_results,paste0(outpath,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_",model,"_model_index",index,".txt"),quote=F,row.names=F)
+
+```
+
+#Fit rrBLUP models with covariates as fixed effects and models of increasing complexity 
+#NOTE : this is equivalent to ordinary least square regression 
+
+#Covariates considered :
+
+#For in-situ mortality  
+#Reef Site = locationID or Environmental PCs
+#Peak SST and Peak DHW 
+#Symbiont PCs
+#Depth
+```{r run covariate models 1}
+BGLR_accuracy_covar=function(X_matrix,Y_train,train_idx,test_idx){
+
+      ETA=list(FIXED=list(X=X_matrix,model="FIXED"))
+      
+      # Fit BGLR model
+      bglr_model <- BGLR(y = Y_train,
+                  response_type='ordinal',
+                  ETA = ETA,
+                  nIter = nIter, #default 5000
+                  burnIn = burnIn, #default 1000
+                  thin=5,
+                  verbose = TRUE,
+                  saveAt = paste0(outpath,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_",model,"_model_index",index))
+      
+      Y_pred_train=bglr_model$yHat[train_idx]
+      Y_pred_test=bglr_model$yHat[test_idx]
+      
+      #Compute mean square errod 
+      p_hat = bglr_model$probs[,"1"]
+      MSE_test=mean((Y[test_idx] - p_hat[test_idx])^2)
+      MSE_train=mean((Y[train_idx]-p_hat[train_idx])^2)
+      
+      #Compute AUC 
+      AUC_test=auc(response=Y[test_idx],predictor=Y_pred_test)
+      AUC_train=auc(response=Y[train_idx],predictor=Y_pred_train)
+      
+      #Save the results 
+      accuracy_sum=data.frame(Index = index,
+                              Fold = i,
+                              Model = model,
+                              covariate=covar,
+                              trait_metric = trait_metric,
+                              Group = Group,
+                              GQ = GQ,
+                              MSE_train=MSE_train,
+                              MSE_test=MSE_test,
+                              AUC_train = AUC_train,
+                              AUC_test = AUC_test,
+                              N_SNPs=NA)
+      
+      return(accuracy_sum)
+    }
+
+accuracy_results=data.frame()
+#Fit fixed effect models of different increasing
+if(model=="env" & trait_metric=="In_situ_mortality_binary"){
+  for (i in 1:fold) {
+      
+      #Find indices corresponding to this fold 
+      test_idx <- which(folds == i)
+      train_idx <- which(folds != i)
+      
+      # Mask phenotype of test data
+      Y_train <- Y
+      Y_train[test_idx]=NA
+      
+      covar="SST_peak+DHW_peak"
+      covar_list=strsplit(covar,"\\+")[[1]]
+      X_matrix <- model.matrix(~.,data=X %>% dplyr::select(all_of(covar_list)))
+      results1=BGLR_accuracy_covar(X_matrix,Y_train,train_idx,test_idx)
+      
+      covar="SST_peak+DHW_peak+Env_PC1+Env_PC2"
+      covar_list=strsplit(covar,"\\+")[[1]]
+      X_matrix <- model.matrix(~.,data=X %>% dplyr::select(all_of(covar_list)))
+      results2=BGLR_accuracy_covar(X_matrix,Y_train,train_idx,test_idx)
+      
+      covar="SST_peak+DHW_peak+Env_PC1+Env_PC2+Depth_corrected"
+      covar_list=strsplit(covar,"\\+")[[1]]
+      X_matrix <- model.matrix(~.,data=X %>% dplyr::select(all_of(covar_list)))
+      results3=BGLR_accuracy_covar(X_matrix,Y_train,train_idx,test_idx)
+      
+      covar="SST_peak+DHW_peak+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"
+      covar_list=strsplit(covar,"\\+")[[1]]
+      X_matrix <- model.matrix(~.,data=X %>% dplyr::select(all_of(covar_list)))
+      results4=BGLR_accuracy_covar(X_matrix,Y_train,train_idx,test_idx)
+      
+      accuracy_results=rbind(accuracy_results,results1,results2,results3,results4)
+  }
+  
+  write.table(accuracy_results,paste0(outpath,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_","fixed_effects","_model_index",index,".txt"),quote=F,row.names=F)
+}
+
+```

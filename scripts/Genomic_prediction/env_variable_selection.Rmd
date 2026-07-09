@@ -1,0 +1,206 @@
+---
+title: "Select GEA variables"
+author: "Hugo DENIS"
+date: "2025-02-18"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# R script to select the environmental variable used in Genomic Prediction models 
+#And save the dataframes to use in rrBLUP and BGLR scripts 
+
+#Environmental predictors include :
+#Temperature metrics computed from raw SST provided by NOAA Coralwatch v3.1
+#Cloud fracton / UV radiation metrics from ERA5 reanalysis
+#Turbidity / Chlorophyll metrics from Globcolour satelite product 
+#Colonies depth 
+
+NOTE: Other predictors that can influence corals heat stress response (e.g., current velocity) were not included to prioritize reliable estimates, even in lagoons and nearshore environments 
+
+```{r}
+library(ggplot2)
+library(dplyr)
+library(vegan)
+library(tibble)
+library(ggcorrheatmap)
+library(patchwork)
+library(data.table)
+library(caret)
+```
+
+#Load environmental data 
+```{r}
+path="/home/hdenis/Github/Aspat_Assoc_studies/data/"
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/GEAs/"
+
+#Environmental data
+env_data=read.csv(paste0(path,"Env_data/","RECOVER_ECT1_Aspat_env_metrics_reduced.csv"),header=T)
+
+env_data_full=read.csv(paste0(path,"Env_data/","RECOVER_ECT1_Aspat_env_metrics.csv"),header=T)
+
+#Coral sampling metadata
+metadata=openxlsx::read.xlsx(paste0(path,"RECOVER_ECT1_Aspat_GEOME.xlsx"),sheet = "Samples")
+metadata$depthOfBottomInMeters=as.numeric(metadata$depthOfBottomInMeters)
+
+#Set missing depths,Lon,Lat to the average depth,lon,lat at that site
+metadata <- metadata %>%
+  group_by(locationID) %>%
+  mutate(Depth_corrected = ifelse(
+    is.na(depthOfBottomInMeters),
+    mean(depthOfBottomInMeters, na.rm = TRUE),
+    depthOfBottomInMeters
+  ),Lat=ifelse(
+    is.na(decimalLatitude),
+    mean(decimalLatitude, na.rm = TRUE),
+    decimalLatitude
+  ),Lon=ifelse(
+    is.na(decimalLongitude),
+    mean(decimalLongitude, na.rm = TRUE),
+    decimalLongitude
+  )) %>%
+  ungroup()
+
+#Load list of individuals retained in each analysis 
+genomic_path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
+
+files=intersect(list.files(genomic_path,"aspat_clean_filtered_2_relat0.2_",full.names=T),
+                 list.files(genomic_path,".filelist.txt",full.names=T))
+files=files[!grepl("plinkformat",files)]
+
+indivs=files %>% lapply(function(x)read.table(x,col.names=c("IID")) %>% mutate(r=sub(".*relat","",sub("_Group.*","",basename(x))),Group=sub(".*relat0.2_","",sub(".filelist.*","",basename(x))))) %>% bind_rows()
+```
+
+#1. Save predictors for acute heat stress assays 
+```{r}
+geno_path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Geno_pheno_data/"
+outpath="/home/hdenis/Github/Aspat_Assoc_studies/data/GWAS_covariates/"
+
+#2. Covariates for acute traits 
+trait_metric="Chlorophyll_ED25_raw"
+
+for(g in c("Group1","Group2","Group3")){
+  
+  #Get symbiont covariate data
+  symb_data=read.table(paste0(outpath,trait_metric,"_",g,"_Symb_PCo2_Symb_PCo3.txt"),header=T)
+  
+  #Perform PCA on long term environmental predictors
+  vars=c("SST_mmm","DHW_mean","DHW4_freq","DHW8_freq","DHW_max","SST_mean","SST_sd","SST_ar","SST_skewness","SST_kurtosis","DHW_sd",  "SST_warming","SST_max99thperc")
+  
+  env_indivs=indivs %>%
+    subset(Group==g) %>%
+    mutate(locationID=sub("_.*","",sub(".*2023_","",sub(".*Aspat_","",IID)))) %>%
+    merge(env_data %>% dplyr::select(all_of(c(vars,"locationID"))),by="locationID")
+  
+  cov=prcomp(env_indivs[,!names(env_indivs) %in% c("locationID","IID","r","Group")],center=T,scale.=T)
+  cov.scores=as.data.frame(cov$x)
+  colnames(cov.scores)=paste0("Env_",colnames(cov.scores))
+  cov.scores$IID=env_indivs$IID
+  
+ 
+  #Create covariate file
+  covariate=indivs %>% 
+    subset(Group==g) %>%
+    mutate(locationID=sub("_.*","",sub(".*2023_","",sub(".*Aspat_","",IID)))) %>%
+    merge(metadata %>% dplyr::select(materialSampleID,Depth_corrected),by.x="IID",by.y="materialSampleID") %>%
+    merge(env_data_full %>% dplyr::select(locationID,DHW_collection),by="locationID") %>%
+    merge(cov.scores %>% dplyr::select(Env_PC1,Env_PC2,IID),by="IID")%>%
+    merge(symb_data %>% dplyr::select(Symb_PCo2,Symb_PCo3,IID),by="IID") %>%
+    dplyr::select(-c(r,Group))
+  
+  write.table(covariate,paste0(outpath,trait_metric,"_",g,"_genomic_prediction_covariates.txt"),quote=F,row.names = F)
+  
+}
+
+```
+
+#2. Save predictors for in-situ MIG 
+```{r}
+geno_path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Geno_pheno_data/"
+outpath="/home/hdenis/Github/Aspat_Assoc_studies/data/GWAS_covariates/"
+
+#2. Covariates for acute traits 
+trait_metric="In_situ_MIG_raw"
+
+GQ="15"
+MISS="30"
+
+#Load ped file
+pheno=read.table(paste0(path,"Phenotypic_data/Sampling_dates_",trait_metric,"_","Group1",".txt"),header=T) %>% subset(Phenotype!=-9)
+pheno$dateSampled=as.Date(pheno$dateSampled,format="%Y-%m-%d")
+
+heat_stress_data=read.csv(paste0(path,"Env_data/Coralwatch_2023_2024_bleaching_summary.csv"))
+heat_stress_data$dateSampled=as.Date(heat_stress_data$dateSampled,format="%d/%m/%Y")
+
+#Perform PCA on long term environmental predictors on reduced set of individuals
+vars=c("SST_mmm","DHW_mean","DHW4_freq","DHW8_freq","DHW_max","SST_mean","SST_sd","SST_ar","SST_skewness","SST_kurtosis","DHW_sd",  "SST_warming","SST_max99thperc")
+  
+env_indivs=pheno %>%
+    mutate(locationID=sub("_.*","",sub(".*2023_","",sub(".*Aspat_","",IID)))) %>%
+    merge(env_data %>% dplyr::select(all_of(c(vars,"locationID"))),by="locationID")
+  
+cov=prcomp(env_indivs[,!names(env_indivs) %in% c("locationID","FID","IID","Phenotype","dateSampled")],center=T,scale.=T)
+cov.scores=as.data.frame(cov$x)
+colnames(cov.scores)=paste0("Env_",colnames(cov.scores))
+cov.scores$IID=env_indivs$IID
+
+#Get symbiont covariate data
+symb_data=read.table(paste0(outpath,trait_metric,"_","Group1","_Symb_PCo2_Symb_PCo3.txt"),header=T)
+
+covariate=pheno %>%
+  mutate(locationID=sub("_.*","",sub(".*2023_","",sub(".*Aspat_","",IID)))) %>%
+  merge(heat_stress_data %>% dplyr::select(locationID,dateSampled,SST_peak_before_survey,DHW_peak_before_survey),by=c("locationID","dateSampled")) %>% 
+  merge(metadata %>% dplyr::select(materialSampleID,Depth_corrected),by.x="IID",by.y="materialSampleID") %>%
+  merge(cov.scores %>% dplyr::select(Env_PC1,Env_PC2,IID),by="IID")%>%
+  merge(symb_data %>% dplyr::select(Symb_PCo2,Symb_PCo3,IID),by="IID")%>%
+  dplyr::select(-c(dateSampled,FID))
+  
+write.table(covariate,paste0(outpath,trait_metric,"_","Group1","_genomic_prediction_covariates.txt"),quote=F,row.names = F)
+```
+
+#3. Save predictors for in-situ mortality 
+```{r}
+geno_path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Geno_pheno_data/"
+outpath="/home/hdenis/Github/Aspat_Assoc_studies/data/GWAS_covariates/"
+
+#2. Covariates for acute traits 
+trait_metric="In_situ_mortality_binary"
+
+GQ="15"
+MISS="30"
+
+#Load ped file
+pheno=read.table(paste0(path,"Phenotypic_data/Sampling_dates_",trait_metric,"_","Group1",".txt"),header=T) %>% subset(Phenotype!=-9)
+pheno$dateSampled=as.Date(pheno$dateSampled,format="%Y-%m-%d")
+
+heat_stress_data=read.csv(paste0(path,"Env_data/Coralwatch_2023_2024_bleaching_summary.csv"))
+heat_stress_data$dateSampled=as.Date(heat_stress_data$dateSampled,format="%d/%m/%Y")
+
+#Perform PCA on long term environmental predictors on reduced set of individuals
+vars=c("SST_mmm","DHW_mean","DHW4_freq","DHW8_freq","DHW_max","SST_mean","SST_sd","SST_ar","SST_skewness","SST_kurtosis","DHW_sd",  "SST_warming","SST_max99thperc")
+  
+env_indivs=pheno %>%
+    mutate(locationID=sub("_.*","",sub(".*2023_","",sub(".*Aspat_","",IID)))) %>%
+    merge(env_data %>% dplyr::select(all_of(c(vars,"locationID"))),by="locationID")
+  
+cov=prcomp(env_indivs[,!names(env_indivs) %in% c("locationID","FID","IID","Phenotype","dateSampled")],center=T,scale.=T)
+cov.scores=as.data.frame(cov$x)
+colnames(cov.scores)=paste0("Env_",colnames(cov.scores))
+cov.scores$IID=env_indivs$IID
+
+#Get symbiont covariate data
+symb_data=read.table(paste0(outpath,trait_metric,"_","Group1","_SST_peak_Symb_PCo2_Symb_PCo3.txt"),header=T)
+
+covariate=pheno %>%
+  mutate(locationID=sub("_.*","",sub(".*2023_","",sub(".*Aspat_","",IID)))) %>%
+  merge(heat_stress_data %>% dplyr::select(locationID,dateSampled,SST_peak,DHW_peak),by=c("locationID","dateSampled")) %>% 
+  merge(metadata %>% dplyr::select(materialSampleID,Depth_corrected),by.x="IID",by.y="materialSampleID") %>%
+  merge(cov.scores %>% dplyr::select(Env_PC1,Env_PC2,IID),by="IID")%>%
+  merge(symb_data %>% dplyr::select(Symb_PCo2,Symb_PCo3,IID),by="IID")%>%
+  dplyr::select(-c(dateSampled,FID))
+  
+write.table(covariate,paste0(outpath,trait_metric,"_","Group1","_genomic_prediction_covariates.txt"),quote=F,row.names = F)
+```
+
