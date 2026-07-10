@@ -28,27 +28,36 @@ echo "Running analysis with phenotype = $TRAIT_$METRIC"
 #1. Create GRM if necessary 
 if [[ "$MODEL" == "lmm" || "$MODEL" == "lmm_covar" ]]; then
 
-  #LD-pruning of dataset
-  plink \
-  --bfile "${INDIR}${INPUT_FILE}" \
-  --allow-extra-chr \
-  --indep-pairwise 200 20 0.2 \
-  --const-fid \
-  --out "${GEMMA_DIR}${INPUT_FILE}"
+#  #LD-pruning of dataset
+#  plink \
+#  --bfile "${INDIR}${INPUT_FILE}" \
+#  --allow-extra-chr \
+#  --indep-pairwise 200 20 0.2 \
+#  --const-fid \
+#  --out "${GEMMA_DIR}${INPUT_FILE}"
+#  
+#  plink \
+#  --bfile "${INDIR}${INPUT_FILE}" \
+#  --allow-extra-chr \
+#  --extract "${GEMMA_DIR}${INPUT_FILE}.prune.in" \
+#  --const-fid \
+#  --make-bed \
+#  --out "${GEMMA_DIR}${INPUT_FILE}.pruned"
+#  
+#  rm 
+#  rm "${INDIR}${INPUT_FILE_HWE}.log"
+#
+#  #Compute kinship matrix 
+#  /home/hdenis/Programs/gemma-0.98.5-linux-static-AMD64 -bfile "${GEMMA_DIR}${INPUT_FILE}.pruned" -gk 1 -outdir ${GEMMA_DIR} -o ${INPUT_FILE}
+#  
+#  rm ${GEMMA_DIR}${INPUT_FILE}.pru*
+#  rm ${GEMMA_DIR}${INPUT_FILE}.nosex*
   
-  plink \
-  --bfile "${INDIR}${INPUT_FILE}" \
-  --allow-extra-chr \
-  --extract "${GEMMA_DIR}${INPUT_FILE}.prune.in" \
-  --const-fid \
-  --make-bed \
-  --out "${GEMMA_DIR}${INPUT_FILE}.pruned"
   
-  rm 
-  rm "${INDIR}${INPUT_FILE_HWE}.log"
+  #No LD-pruning of dataset
 
   #Compute kinship matrix 
-  /home/hdenis/Programs/gemma-0.98.5-linux-static-AMD64 -bfile "${GEMMA_DIR}${INPUT_FILE}.pruned" -gk 1 -outdir ${GEMMA_DIR} -o ${INPUT_FILE}
+  /home/hdenis/Programs/gemma-0.98.5-linux-static-AMD64 -bfile "${INDIR}${INPUT_FILE}" -gk 1 -outdir ${GEMMA_DIR} -o ${INPUT_FILE}
   
   rm ${GEMMA_DIR}${INPUT_FILE}.pru*
   rm ${GEMMA_DIR}${INPUT_FILE}.nosex*

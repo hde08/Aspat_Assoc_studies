@@ -20,24 +20,19 @@ library(ggpmisc)
 
 #Import data to make the figure 
 ```{r}
-path="C:/Users/Hugo/Documents/Data/3rd_manuscript_data/"
-figpath="C:/Users/Hugo/Documents/Figures/3rd_manuscript_figures/"
+meta_path="/home/hdenis/Github/Aspat_Assoc_studies/data/"
+path="/home/hdenis/Github/Aspat_Assoc_studies/results/gwas/"
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/GWAS/"
 
-#Coral sampling metadata
-metadata=read.table(paste0(path,"Colony_metadata_Aspat_GBR_NC.txt"),header=T,sep="\t")
-site_metadata=metadata %>% group_by(locationID) %>% dplyr::summarize(Lon=mean(as.numeric(Lon),na.rm=T),Lat=mean(as.numeric(Lat),na.rm=T),N=n(),MMM=mean(MMM_5km),Geographic_cluster=unique(Geographic_cluster))
+metadata=openxlsx::read.xlsx(paste0(meta_path,"RECOVER_ECT1_Aspat_GEOME.xlsx"),sheet = "Samples")
 
-#Get chromosome sizes 
-SIZE=20000
-bed1=read.table(paste0(path,"Reference_genome/Amil_scaffolds_final_v3_windows_",SIZE,"bp.bed"),col.names=c("chr","start","end","windows_name"))
-chr_size=bed1  %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>% arrange(chr_num) %>% group_by(chr_num) %>% summarise(size=max(end)-min(start)) %>% mutate(cumsize=cumsum(size)) %>% mutate(mid_point=round(cumsize-size/2))
+#Chromosome sizes to convert relative positions 
+chr_size=read.table(paste0(meta_path,"Ref_genomes/Amil_scaffolds_final_v3_chr_sizes.txt"),col.names=c("scaffold","size"))
+chr_size=chr_size %>% subset(scaffold %in% paste0("scaffold_",seq(1,14)))  %>% mutate(chr_num=as.numeric(sub("scaffold_","",scaffold))) %>% arrange(chr_num) %>% mutate(cumsize=cumsum(size)) %>% mutate(mid_point=round(cumsize-size/2))
 chr_size$cumsize_prev=c(0,chr_size$cumsize[1:13])
-
-
-bed2=read.table(paste0(path,"Reference_genome/Amil_scaffolds_final_v3_windows_",SIZE,"bp_shifted10kb.bed"),col.names=c("chr","start","end","windows_name"))
 ```
 
-#Make subplot distribution of ED50s
+#Make subplot distribution of ED50s -> Need to EDIT 
 ```{r}
 site_labels=c("Bellona Ouest"="BELO","Bellona Sud"="BELS","Chesterfields NE"="CHNE","Chesterfields NO"="CHNO","Chesterfields SO"="CHSO",  "Chicken"="OCCH","Davies"="OCDA","Fitzroy Island"="FITI","Fitzroy Reef"="FITR","Heron"="CBHE","Hicks"="HICK","Ile Verte"="ILVE",         
 "Ilot Contrariete"="ILCO","Ilot Deverd"="ILDE","Ilot Loop"="ILLO","Kelso"="KELS","Lady Musgrave"="CBLM","Mackay"="MACK","Martin"="MART"   ,"Moore"="ONMO","No Name"="NONA","North Direction"="NDIR","Pelorus"="PAPE","Plateau de Koniene"="KONI","Pointe de Poum"="POUM","Recif Mara"="MARA","Recif Snark"="SNAR","Recif du Prony"="PRON","St Crispin"="STCR")
@@ -87,43 +82,107 @@ ED50_plot = ED50_standar %>%
 ```
 
 
-#Make GWAS Manhatan plots
+#Make GWAS Manhatan plots 
 ```{r}
-signif=list.files(paste0(path,"GWAS_results/Significance_thresholds/"),"minpvalues.txt",full.names=T) %>% lapply(function(x)data.table::fread(x,header=F,sep="\t",col.names=c("minpvalue")) %>% mutate(Group=sub("_GQ.*","",basename(x)),GQ=paste0("GQ", sub(".*GQ","",sub("_relat.*","",basename(x)))),r=sub(".*relat","",sub("_Chl.*","",basename(x))),pheno= sub(".*ED50_","",sub("_lm.*","",basename(x))),model= paste0("l",sub(".*_l","",sub("_shuffled.*","",basename(x)))))) %>% bind_rows()
-
-#Get the 5th percentile of the permuted values distribution
-signif=signif %>% group_by(Group,GQ,r,pheno,model) %>% dplyr::summarize(perc95=quantile(minpvalue,probs=c(0.05))) 
-
 chr_colors <- rep(c("grey60", "lightgrey"), length.out = length(unique(chr_size$chr_num)))
 chr_colors=c(chr_colors,"orange","red","darkred")
 names(chr_colors)=seq(1,17)
-
-SIZE=20000
-
-type="GEMMA"
-trait="Chl_ED50_quantile_normalized"
-trait_short="Chl_ED50"
-p="quantile_normalized"
-model="lmm_covar"
-GQ="15"
 
 target_p=0.05
 target_q=0.05
 target_Zq=0.01
 
-#Get the number of independent SNPs for bonferroni correction
-indep_snps=read.table(paste0(path,"GWAS_results/Significance_thresholds/Independent_SNPs_number_r0.2.txt"),header=T)
+GQ="15"
 
+#Number of independent SNPs (r2<0.1) in each dataset
+indep_snps=read.table(paste0(path,"Independent_SNPs_number.txt"),header=T)
 
-trait="Chl_ED50_quantile_normalized"
+model_outputs=intersect(list.files(path,pattern="assoc.txt",full.names=T),list.files(path,pattern=GQ,full.names=T))
 
-trait="In_situ_bleaching_untransformed"
-trait_short="In_situ_bleaching"
-p="untransformed"
+trait_metric="Chlorophyll_ED25_raw"
+model="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"
 
-trait="In_situ_mortality_binary"
-trait_short="In_situ_mortality"
-p="binary"
+model="lmm_covar_Symb_PCo2_Symb_PCo3"
+
+trait_metric="In_situ_mortality_binary"
+model="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"
+
+trait_metric="In_situ_MIG_raw"
+model="lmm_covar_Depth_Symb_PCo2_Symb_PCo3_locationID"
+
+for(Group in c("Group1","Group2","Group3")){
+  group_outputs=model_outputs[grepl(Group,model_outputs)]
+  
+  trait_model_outputs=group_outputs[grepl(trait_metric,group_outputs)]
+  trait_model_outputs=trait_model_outputs[grepl(paste0(model,".assoc"),trait_model_outputs)]
+  
+  gemma=trait_model_outputs %>% 
+      lapply(function(x)data.table::fread(x,header=T) %>% mutate(model=sub(".assoc.txt","",paste0("lm",sub(".*_lm","",basename(x)))))) %>% 
+      bind_rows()
+  
+  print(sum(is.na(gemma$p_wald)))
+  
+  gemma=gemma %>% subset(!is.na(p_wald))
+  
+  #Convert relative position within chromosomes to absolute position along the genome 
+  gemma=gemma %>% mutate(pos=as.numeric(sub(".*:","",sub("\\[.*","",rs)))) %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>%
+        arrange(chr_num, pos) %>%
+        left_join(chr_size, by = "chr_num") %>%
+        mutate(
+          cumpos =pos+cumsize_prev) %>%
+        ungroup()
+  
+  #Significicance treshold based on bonferroni correction for the number of indepent tests 
+  thres_bonff_indep = target_p/indep_snps$Number_indep_SNPs[indep_snps$GQ==GQ & indep_snps$Group==Group & indep_snps$Trait_metric==trait_metric]
+  
+  
+  #Color differently most significant points following different thresholds 
+  gemma$chr_num=ifelse(gemma$p_wald < 1e-5, 16, gemma$chr_num)
+  
+  gemma$chr_num=ifelse(gemma$p_wald < thres_bonff_indep, 17, gemma$chr_num)
+  
+  max_y <- max(-log10(gemma$p_wald), na.rm = TRUE) + 0.5
+      
+  #Make Manhatan plot and save
+  manhattan_plot=gemma %>%  ggplot(aes(y=-log10(p_wald),x=cumpos,color=factor(chr_num)))  + 
+    theme_classic()+
+    geom_hline(yintercept = -log10(1e-5), linetype = "dashed", color = "grey60",linewidth=1.5) +
+    geom_hline(yintercept = -log10(thres_bonff_indep), linetype = "dashed", color = "black",linewidth=1.5)  +
+    geom_point(alpha = 0.8, size = 4,show.legend = F)+
+    geom_point(size = 8,show.legend = F,shape=18,data=gemma %>% subset(p_wald<1e-5))+
+    scale_color_manual(values = chr_colors) +
+    scale_x_continuous(breaks=chr_size$mid_point,labels=chr_size$chr_num,expand=c(0.01,0)) +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    panel.grid.major.x=element_blank(),
+    panel.grid.minor.x = element_blank(),
+    axis.text.x = element_text(color = "black", size = 35),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1,color="black"),
+    axis.ticks.length = unit(0.2, "cm"),
+    axis.ticks = element_line(size = 1.5,color="black"),
+    legend.position = "none",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  ) + labs(x="Chromosome #",y = expression(-log[10](P)),title="") +theme(legend.position="none",plot.background = element_rect(fill="white",color="transparent")) + scale_y_continuous(expand=c(0,0),limits = c(0,max_y))+ 
+  theme(plot.margin = margin(t = 0, r = 5, b = 0, l = 5, unit = "pt"))
+    
+  ggsave(manhattan_plot,filename=paste0(figpath,"mahattan_plots/",trait_metric,"_",Group,"_GQ",GQ,"_",model,"_manhatan_plot.png"),width=20,height=10,dpi=320)
+    
+    #Save top hits
+    gemma_top1k=gemma %>% arrange(p_wald) %>% slice_head(n=1000)
+  
+    write.table(gemma_top1k,paste0(path,"top_hits/",sub(".assoc.txt","",basename(trait_model_outputs)),"_top1k.txt"),quote=F,row.names=F)
+  
+}
+  
+  
+
 
 plot_list=list()
 for(Group in c("Group1","Group2","Group3")){

@@ -55,7 +55,9 @@ chr_size$cumsize_prev=c(0,chr_size$cumsize[1:13])
 
 #NOTE : When including reef site as a covariate, some SNPs reurn NA value, this means there isn't any variation within sites among these SNPs after accounting for this effect. This SNP might for instance be involved in local adaptation. 
 ```{r}
-model_outputs=list.files(path,pattern="assoc.txt",full.names=T)
+GQ="15"
+
+model_outputs=intersect(list.files(path,pattern="assoc.txt",full.names=T),list.files(path,pattern=GQ,full.names=T))
 
 for(Group in c("Group1","Group2","Group3")){
   group_outputs=model_outputs[grepl(Group,model_outputs)]
@@ -73,7 +75,10 @@ for(Group in c("Group1","Group2","Group3")){
     gemma$model[gemma$model=="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"]="lmm+Reef site+Symbionts"
     gemma$model[gemma$model=="lmm_covar_Symb_PCo2_Symb_PCo3"]="lmm+Symbionts"
     gemma$model[gemma$model=="lmm_covar_SST_peak_Symb_PCo2_Symb_PCo3_locationID"]="lmm+Reef site+Symbionts "
-    gemma$model[gemma$model=="lmm_covar_SST_peak_Symb_PCo2_Symb_PCo3"]="lmm+Peak SST+Symbionts "
+    gemma$model[gemma$model=="lmm_covar_SST_peak_Symb_PCo2_Symb_PCo3"]="lmm+Peak SST+Symbionts"
+    gemma$model[gemma$model=="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"]="lmm+Depth+Peak SST+Symbionts"
+    gemma$model[gemma$model=="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"]="lmm+Depth+Symbionts"
+    gemma$model[gemma$model=="lmm_covar_Depth_Symb_PCo2_Symb_PCo3_locationID"]="lmm+Depth+Symbionts+Reef site"
 
     #Compute expected pvalue distribution
     qq_df= gemma %>%
@@ -104,7 +109,7 @@ for(Group in c("Group1","Group2","Group3")){
     qq_plot <- ggplot(qq_df, aes(x = -log10(p_exp), y = -log10(p_obs))) +
     geom_abline(slope = 1, intercept = 0, linetype = "solid", size = 0.8) +
     geom_point(alpha = 0.8, size = 2) +
-    facet_wrap(~model, scales = "free",nrow=1) +
+    facet_wrap(~model, scales = "free",nrow=2) +
     geom_text(
         data = lambda_df,
         aes(x = 0.5, y = Inf, label = paste0("λ=", lambda)),
@@ -132,7 +137,7 @@ for(Group in c("Group1","Group2","Group3")){
     labs(x = expression(-log[10](P)~"Expected"),
         y = expression(-log[10](P)~"Observed"))
                                                                                                                                                                                                                                                                             
-    ggsave(qq_plot,filename=paste0(figpath,"GWAS_",Group,"_",t,"_all_models_qqplot.png"),width=22,height=8,dpi=320)
+    ggsave(qq_plot,filename=paste0(figpath,"GWAS_",GQ,"_",Group, "_",t,"_all_models_qqplot.png"),width=22,height=8,dpi=320)
     
   }
 }
@@ -143,9 +148,11 @@ for(Group in c("Group1","Group2","Group3")){
 #1.2 Spearman's correlation among SNPs ranks
 #1.3 Overalp in 1% top hits 
 ```{r}
-cor_df=data.frame()
+GQ="15"
 
-model_outputs=list.files(path,pattern="assoc.txt",full.names=T)
+model_outputs=intersect(list.files(path,pattern="assoc.txt",full.names=T),list.files(path,pattern=GQ,full.names=T))
+
+cor_df=data.frame()
 
 #Compute correlations among models 
 for(Group in c("Group1","Group2","Group3")){
@@ -165,6 +172,7 @@ for(Group in c("Group1","Group2","Group3")){
     gemma$model[gemma$model=="lmm_covar_Symb_PCo2_Symb_PCo3"]="lmm+Symbionts"
     gemma$model[gemma$model=="lmm_covar_SST_peak_Symb_PCo2_Symb_PCo3_locationID"]="lmm+Reef site+Symbionts "
     gemma$model[gemma$model=="lmm_covar_SST_peak_Symb_PCo2_Symb_PCo3"]="lmm+Peak SST+Symbionts"
+    gemma$model[gemma$model=="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"]="lmm+Depth+Symbionts"
     
     gemma_cor=gemma %>%
       select(rs,model,beta,p_wald) %>%
@@ -340,14 +348,135 @@ for(t in unique(cor_df$Trait)){
     draw_plot_label(label=c("A","B","C"),x=c(0,0,0),y=c(1,0.66,0.33),size=30)+
     theme(plot.background = element_rect(fill="white"),plot.margin=margin(r=20,l=30,b=20,unit="pt"))
   
-  ggsave(both_plots,filename=paste0(figpath,"GWAS_models_",t,"_correlations.png"),width=25,height=15,dpi=320)
+  ggsave(both_plots,filename=paste0(figpath,"GWAS_models_GQ",GQ,"_",t,"_correlations.png"),width=25,height=15,dpi=320)
   
 }
 ```
 
-#1.3 Compare PVE across models
-```{r}
 
+#1.3 Check whether the p-value of most significant SNPs in GQ15 dataset are also present in the GQ20 dataset 
+```{r}
+model_outputs=list.files(path,pattern="assoc.txt",full.names=T)
+
+for(Group in c("Group1","Group2","Group3")){
+  group_outputs=model_outputs[grepl(Group,model_outputs)]
+  traits=unique(sub(".*gf95_","",sub("_lm.*","",basename(group_outputs))))
+  
+  for(t in traits){
+    trait_outputs=group_outputs[grepl(t,group_outputs)]
+    
+    gemma=trait_outputs %>% 
+      lapply(function(x)data.table::fread(x,header=T) %>% mutate(model=sub(".assoc.txt","",paste0("lm",sub(".*_lm","",basename(x)))),
+                                                                 GQ=paste0("GQ",sub("_.*","",sub(".*GQ","",basename(x)))))) %>% 
+      bind_rows()
+    
+    #Edit model names
+    gemma$model[gemma$model=="lmm_covar_locationID"]="lmm+Reef site"
+    gemma$model[gemma$model=="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"]="lmm+Reef site+Symbionts"
+    gemma$model[gemma$model=="lmm_covar_Symb_PCo2_Symb_PCo3"]="lmm+Symbionts"
+    gemma$model[gemma$model=="lmm_covar_SST_peak_Symb_PCo2_Symb_PCo3_locationID"]="lmm+Reef site+Symbionts "
+    gemma$model[gemma$model=="lmm_covar_SST_peak_Symb_PCo2_Symb_PCo3"]="lmm+Peak SST+Symbionts "
+    gemma$model[gemma$model=="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"]="lmm+Depth+Symbionts"
+
+    #Find SNPs in common in both the GQ>15 and GQ>20 datasets
+    consistent_ranking= gemma %>%
+      filter(!is.na(p_wald)) %>%
+      group_by(model,GQ) %>%
+      mutate(rank=rank(p_wald,ties.method="first")) %>%
+      filter(rank<=1000) %>%
+      ungroup() %>%
+      group_by(model,rs) %>%
+      mutate(N_dataset=n_distinct(GQ)) %>%
+      filter(N_dataset==2) %>%
+      select(model,rs,GQ,rank,p_wald) %>%
+      pivot_wider(names_from=GQ,values_from=c(rank,p_wald),
+                  names_sep="_")
+    
+    #Correlation between pvalues 
+    qq_plot <- ggplot(consistent_ranking, aes(x = -log10(p_wald_GQ15), y = -log10(p_wald_GQ20))) +
+    geom_point(alpha = 0.8, size = 2) +
+    facet_wrap(~model, scales = "free",nrow=2) +
+    geom_smooth(method='lm', formula= y~x,size=1.5) +
+    stat_cor(
+    show.legend = F,
+    method = "pearson",
+    label.x.npc = "left",
+    label.y.npc = "bottom",
+    color="black",
+    size = 8,
+    digits = 3,
+    aes(label = paste(
+      ..r.label..,  # correlation coefficient
+      ..p.label..,  # p-value
+      sep = "~`,`~"
+    ))
+  )+theme_linedraw() + 
+      theme(title=element_text(size=25,colour="black"),
+            axis.text.x = element_text(size=25,colour="black"),
+            axis.text.y = element_text(size=25,colour="black"),
+            axis.title.x = element_text(size=30,color="black",margin = margin(t = 15, r = 0, b = 0, l = 0)),
+            axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+            legend.text=element_text(size=20),
+            legend.title=element_text(size=20),
+            panel.background =element_rect(fill="white"),
+            plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),
+            plot.background=element_rect(colour="transparent",fill="white"),
+            strip.text=element_text(size=20,color="black"),
+            strip.background = element_rect(fill="white",color="black"),
+            panel.border=element_rect(colour="black",fill=NA,size=0.5),
+            legend.key.width = unit(5,"mm"),
+            legend.key.height=unit(15,"mm")) +
+    labs(x = expression(-log[10](P)~" GQ>15"),
+        y = expression(-log[10](P)~" GQ>20"))
+    
+    #Correlation between ranks
+    rank_plot <- ggplot(consistent_ranking, aes(x = rank_GQ15, y = rank_GQ20)) +
+    geom_point(alpha = 0.8, size = 2) +
+    facet_wrap(~model, scales = "free",nrow=2) +
+    geom_smooth(method='lm', formula= y~x,size=1.5) +
+    stat_cor(
+    show.legend = F,
+    method = "pearson",
+    label.x.npc = "left",
+    label.y.npc = "bottom",
+    color="black",
+    size = 8,
+    digits = 3,
+    aes(label = paste(
+      ..r.label..,  # correlation coefficient
+      ..p.label..,  # p-value
+      sep = "~`,`~"
+    ))
+  ) +
+    theme_linedraw() + 
+      theme(title=element_text(size=25,colour="black"),
+            axis.text.x = element_text(size=25,colour="black"),
+            axis.text.y = element_text(size=25,colour="black"),
+            axis.title.x = element_text(size=30,color="black",margin = margin(t = 15, r = 0, b = 0, l = 0)),
+            axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+            legend.text=element_text(size=20),
+            legend.title=element_text(size=20),
+            panel.background =element_rect(fill="white"),
+            plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),
+            plot.background=element_rect(colour="transparent",fill="white"),
+            strip.text=element_text(size=20,color="black"),
+            strip.background = element_rect(fill="white",color="black"),
+            panel.border=element_rect(colour="black",fill=NA,size=0.5),
+            legend.key.width = unit(5,"mm"),
+            legend.key.height=unit(15,"mm")) +
+    labs(x = "Rank GQ>15",
+        y = "Rank GQ>20")
+    
+    both_plots=ggdraw()+
+    draw_plot(qq_plot,x=0,y=0.5,width=1,height=0.5)+
+    draw_plot(rank_plot,x=0,y=0,width=1,height=0.5)+
+    draw_plot_label(label=c("A","B"),x=c(0,0),y=c(1,0.5),size=30)+
+    theme(plot.background = element_rect(fill="white"),plot.margin=margin(r=20,l=30,b=20,unit="pt"))
+                                                                                                                                                                                                                                                                            
+    ggsave(both_plots,filename=paste0(figpath,"GWAS_",Group, "_",t,"_all_models_GQ_correlation.png"),width=22,height=20,dpi=150)
+    
+  }
+}
 ```
 
 

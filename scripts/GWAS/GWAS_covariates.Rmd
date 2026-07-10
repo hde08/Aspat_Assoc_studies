@@ -776,6 +776,60 @@ for(group in c("Group1","Group2","Group3")){
   
   mmm_cor[[group]]=cor_plot
 }
+
+#Depth cor
+Depth_cor=list()
+
+for(group in c("Group1","Group2","Group3")){
+  depth=read.table(paste0(path,"GWAS_covariates/",trait,"_",metric,"_",group,"_genomic_prediction_covariates.txt"),header=T)
+  
+  pheno=read.table(paste0(path,"Phenotypic_data/",trait,"_",metric,"_",group,".txt"),header=T) %>% subset(Phenotype!=-9)
+
+  #Subset the kmer distance matrix to retain only samples in that population
+  pheno$wgsID_short=sub("_","-",sub(".*Aspat_","",sub(".*2023_","",pheno$IID)))
+  pheno$locationID=sub("-.*","",pheno$wgsID_short)
+  
+  pheno=pheno  %>%
+    merge(depth %>% dplyr::select(IID,Depth_corrected),by="IID") %>% mutate(Pop=group)
+  
+  cor_plot=pheno  %>%
+    ggplot(aes_string(x="Depth_corrected",y="Phenotype",color="Pop"))+
+    geom_point( size = 5,alpha=1) +
+    geom_smooth(method='lm', formula= y~x,size=1.5) + 
+    theme_classic()+
+    labs(x=sub("_.*"," ","Depth_corrected"),y=paste0(trait," ",metric))+
+    theme(axis.text.x=element_text(size=30,color="black"),
+          axis.text.y=element_text(size=30,color="black"),
+          axis.title.x = element_text(size=30,color="black"),
+          axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+          legend.text=element_text(size=25,color="black"),
+          legend.position ="none",
+          legend.background = element_rect(fill = "transparent"),
+          panel.background = element_rect(colour = "transparent", size=1.5),
+          strip.text=element_text(size=30,color="black"),
+          strip.background = element_rect(fill="white",color="black"),
+          axis.ticks.length = unit(0.3, "cm"),
+          axis.ticks = element_line(size = 1),
+          legend.key.width =  unit(1,"cm"))+
+    stat_cor(
+    show.legend = F,
+    method = "pearson",
+    label.x.npc = "left",
+    label.y.npc = "bottom",
+    color="black",
+    size = 8,
+    digits = 3,
+    aes(label = paste(
+      ..r.label..,  # correlation coefficient
+      ..p.label..,  # p-value
+      sep = "~`,`~"
+    ))
+  )+
+    labs(color="") + 
+    scale_color_manual(values=host_colors)
+  
+  Depth_cor[[group]]=cor_plot
+}
 ```
 
 #3.3. Make a single covariate correlation plot
@@ -794,11 +848,88 @@ total_plot=cowplot::ggdraw() +
   theme(legend.key.width =unit(5,"cm"),plot.background = element_rect(fill="white",color="transparent"))
 
 ggsave(total_plot,filename=paste0(figpath,"Acute_stress_GWAS_covariates_correlations.png"),width=34,height=24,dpi=320)
+
+total_plot=cowplot::ggdraw() +
+  draw_plot(Depth_cor[["Group1"]],x=0,y=0,width=0.33,height=0.95) +
+  draw_plot(Depth_cor[["Group2"]],x=0.33,y=0,width=0.33,height=0.95) +
+  draw_plot(Depth_cor[["Group3"]],x=0.66,y=0,width=0.33,height=0.95)+
+  draw_plot_label(label=c("A","B","C"),x=c(0,0.32,0.65),y=c(1,1,1),size=40)+ 
+  theme(legend.key.width =unit(5,"cm"),plot.background = element_rect(fill="white",color="transparent"))
+
+ggsave(total_plot,filename=paste0(figpath,"Acute_stress_GWAS_Depth_correlations.png"),width=30,height=12,dpi=320)
 ```
 
+#Depth effect within sites 
+```{r}
+metric="ED25_sitecentered_raw"
+#Depth cor
+Depth_cor=list()
+
+for(group in c("Group1","Group2","Group3")){
+  depth=read.table(paste0(path,"GWAS_covariates/",trait,"_","ED25_raw","_",group,"_genomic_prediction_covariates.txt"),header=T)
+  
+  pheno=read.table(paste0(path,"Phenotypic_data/",trait,"_",metric,"_",group,".txt"),header=T) %>% subset(Phenotype!=-9)
+
+  #Subset the kmer distance matrix to retain only samples in that population
+  pheno$wgsID_short=sub("_","-",sub(".*Aspat_","",sub(".*2023_","",pheno$IID)))
+  pheno$locationID=sub("-.*","",pheno$wgsID_short)
+  
+  pheno=pheno  %>%
+    merge(depth %>% dplyr::select(IID,Depth_corrected),by="IID") %>% mutate(Pop=group)
+  
+  cor_plot=pheno  %>%
+    ggplot(aes_string(x="Depth_corrected",y="Phenotype",color="Pop"))+
+    geom_point( size = 5,alpha=1) +
+    geom_smooth(method='lm', formula= y~x,size=1.5) + 
+    theme_classic()+
+    labs(x=sub("_.*"," ","Depth_corrected"),y=paste0(trait," ",metric))+
+    theme(axis.text.x=element_text(size=30,color="black"),
+          axis.text.y=element_text(size=30,color="black"),
+          axis.title.x = element_text(size=30,color="black"),
+          axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+          legend.text=element_text(size=25,color="black"),
+          legend.position ="none",
+          legend.background = element_rect(fill = "transparent"),
+          panel.background = element_rect(colour = "transparent", size=1.5),
+          strip.text=element_text(size=30,color="black"),
+          strip.background = element_rect(fill="white",color="black"),
+          axis.ticks.length = unit(0.3, "cm"),
+          axis.ticks = element_line(size = 1),
+          legend.key.width =  unit(1,"cm"))+
+    stat_cor(
+    show.legend = F,
+    method = "pearson",
+    label.x.npc = "left",
+    label.y.npc = "bottom",
+    color="black",
+    size = 8,
+    digits = 3,
+    aes(label = paste(
+      ..r.label..,  # correlation coefficient
+      ..p.label..,  # p-value
+      sep = "~`,`~"
+    ))
+  )+
+    labs(color="") + 
+    scale_color_manual(values=host_colors)
+  
+  Depth_cor[[group]]=cor_plot
+}
+
+total_plot=cowplot::ggdraw() +
+  draw_plot(Depth_cor[["Group1"]],x=0,y=0,width=0.33,height=0.95) +
+  draw_plot(Depth_cor[["Group2"]],x=0.33,y=0,width=0.33,height=0.95) +
+  draw_plot(Depth_cor[["Group3"]],x=0.66,y=0,width=0.33,height=0.95)+
+  draw_plot_label(label=c("A","B","C"),x=c(0,0.32,0.65),y=c(1,1,1),size=40)+ 
+  theme(legend.key.width =unit(5,"cm"),plot.background = element_rect(fill="white",color="transparent"))
+
+ggsave(total_plot,filename=paste0(figpath,"Acute_stress_GWAS_Depth_sitecentered_correlations.png"),width=30,height=12,dpi=320)
+```
+
+
+
+
 #4. Assess the relationship between environmental predictors and host PCs
-
-
 ```{r}
 host_cor=list()
 
@@ -977,16 +1108,17 @@ group="Group1"
 heat_stress_data=read.csv(paste0(path,"Env_data/Coralwatch_2023_2024_bleaching_summary.csv"))
 heat_stress_data$dateSampled=as.Date(heat_stress_data$dateSampled,format="%d/%m/%Y")
 
-observation_dates=read.csv(paste0(path,"Phenotypic_data/Aspat_mortality_bleaching_observation_dates.csv"))
-observation_dates$dateSampled=as.Date(observation_dates$dateSampled,format="%d/%m/%Y")
-
 SST_cor=list()
 
 for(trait_metric in c("In_situ_MIG_raw","In_situ_mortality_binary")){
-  pheno=read.table(paste0(path,"Phenotypic_data/",trait_metric,"_",group,".txt"),header=T) %>% subset(Phenotype!=-9)
+  
+  
+  pheno=read.table(paste0(path,"Phenotypic_data/Sampling_dates_",trait_metric,"_",group,".txt"),header=T) %>% subset(Phenotype!=-9)
+  pheno$locationID=sub("_.*","",sub(".*Aspat_","",pheno$IID))
+  pheno$dateSampled=as.Date(pheno$dateSampled,format="%Y-%m-%d")
   
   trait=sub("_raw","",sub("_binary","",trait_metric))
-  pheno=pheno %>% merge(observation_dates %>% subset(Trait==trait) %>% dplyr::select(materialSampleID,dateSampled,locationID),by.x="IID",by.y="materialSampleID") %>%
+  pheno=pheno  %>%
     merge(heat_stress_data %>% dplyr::select(locationID,dateSampled,SST_peak_before_survey,DHW_peak_before_survey,SST_peak,DHW_peak),by=c("locationID","dateSampled")) %>% mutate(Pop=group)
   
   label=sub("raw","",sub("binary","",trait_metric))
@@ -997,7 +1129,7 @@ for(trait_metric in c("In_situ_MIG_raw","In_situ_mortality_binary")){
     
     #Standard regression
     cor_plot=pheno  %>%
-    ggplot(aes_string(x=predictor,y="Phenotype",color="Pop"))+
+    ggplot(aes_string(x=predictor,y="Phenotype"))+
     geom_point( size = 5,alpha=1) +
     geom_smooth(method='lm', formula= y~x,size=1.5) + 
     theme_classic()+
@@ -1029,8 +1161,8 @@ for(trait_metric in c("In_situ_MIG_raw","In_situ_mortality_binary")){
       sep = "~`,`~"
     ))
   )+
-    labs(color="") + 
-    scale_color_manual(values=host_colors)
+    labs(color="")
+    
   
   SST_cor[[trait_metric]]=cor_plot
     
@@ -1040,9 +1172,15 @@ for(trait_metric in c("In_situ_MIG_raw","In_situ_mortality_binary")){
     pheno$Phenotype[pheno$Phenotype==1]=0
     pheno$Phenotype[pheno$Phenotype==2]=1
     
+    full_model<- glm(Phenotype ~ SST_peak, family = binomial,data=pheno)
+    null_model<- glm(Phenotype ~ 1, family = binomial,data=pheno)
+  
+    pseudo_r2 <- 1 - (logLik(full_model) / logLik(null_model))
+    pseudo_r2 <- as.numeric(pseudo_r2)
+    
     #Logistic regression
     cor_plot=pheno  %>%
-    ggplot(aes_string(x=predictor,y="Phenotype",color="Pop"))+
+    ggplot(aes_string(x=predictor,y="Phenotype"))+
     geom_point( size = 5,alpha=1,position=position_jitter(width=0.05,height=0)) + 
     geom_smooth(method = "glm", method.args = list(family = "binomial"), se = TRUE,size=1.5) +
     theme_classic()+
@@ -1061,7 +1199,13 @@ for(trait_metric in c("In_situ_MIG_raw","In_situ_mortality_binary")){
           axis.ticks = element_line(size = 1),
           legend.key.width =  unit(1,"cm"))+
     labs(color="") + 
-    scale_color_manual(values=host_colors)
+    annotate("text",
+             x = -Inf,
+             y = 0.25, 
+             hjust = -0.1,
+             vjust = 2,
+             label = paste0("\nMcFadden R² = ", round(pseudo_r2 , 3)),
+             size=9)
   
   SST_cor[[trait_metric]]=cor_plot
   }
@@ -1070,10 +1214,12 @@ for(trait_metric in c("In_situ_MIG_raw","In_situ_mortality_binary")){
 DHW_cor=list()
 
 for(trait_metric in c("In_situ_MIG_raw","In_situ_mortality_binary")){
-  pheno=read.table(paste0(path,"Phenotypic_data/",trait_metric,"_",group,".txt"),header=T) %>% subset(Phenotype!=-9)
+  pheno=read.table(paste0(path,"Phenotypic_data/Sampling_dates_",trait_metric,"_",group,".txt"),header=T) %>% subset(Phenotype!=-9)
+  pheno$locationID=sub("_.*","",sub(".*Aspat_","",pheno$IID))
+  pheno$dateSampled=as.Date(pheno$dateSampled,format="%Y-%m-%d")
   
   trait=sub("_raw","",sub("_binary","",trait_metric))
-  pheno=pheno %>% merge(observation_dates %>% subset(Trait==trait) %>% dplyr::select(materialSampleID,dateSampled,locationID),by.x="IID",by.y="materialSampleID") %>%
+  pheno=pheno  %>%
     merge(heat_stress_data %>% dplyr::select(locationID,dateSampled,SST_peak_before_survey,DHW_peak_before_survey,SST_peak,DHW_peak),by=c("locationID","dateSampled")) %>% mutate(Pop=group)
   
   label=sub("raw","",sub("binary","",trait_metric))
@@ -1084,7 +1230,7 @@ for(trait_metric in c("In_situ_MIG_raw","In_situ_mortality_binary")){
     
     #Standard regression
     cor_plot=pheno  %>%
-    ggplot(aes_string(x=predictor,y="Phenotype",color="Pop"))+
+    ggplot(aes_string(x=predictor,y="Phenotype"))+
     geom_point( size = 5,alpha=1) +
     geom_smooth(method='lm', formula= y~x,size=1.5) + 
     theme_classic()+
@@ -1116,8 +1262,7 @@ for(trait_metric in c("In_situ_MIG_raw","In_situ_mortality_binary")){
       sep = "~`,`~"
     ))
   )+
-    labs(color="") + 
-    scale_color_manual(values=host_colors)
+    labs(color="") 
   
   DHW_cor[[trait_metric]]=cor_plot
     
@@ -1127,9 +1272,15 @@ for(trait_metric in c("In_situ_MIG_raw","In_situ_mortality_binary")){
     pheno$Phenotype[pheno$Phenotype==1]=0
     pheno$Phenotype[pheno$Phenotype==2]=1
     
+    full_model<- glm(Phenotype ~DHW_peak, family = binomial,data=pheno)
+    null_model<- glm(Phenotype ~ 1, family = binomial,data=pheno)
+  
+    pseudo_r2 <- 1 - (logLik(full_model) / logLik(null_model))
+    pseudo_r2 <- as.numeric(pseudo_r2)
+    
     #Logistic regression
     cor_plot=pheno  %>%
-    ggplot(aes_string(x=predictor,y="Phenotype",color="Pop"))+
+    ggplot(aes_string(x=predictor,y="Phenotype"))+
     geom_point( size = 5,alpha=1,position=position_jitter(width=0.05,height=0)) + 
     geom_smooth(method = "glm", method.args = list(family = "binomial"), se = TRUE,size=1.5) +
     theme_classic()+
@@ -1148,11 +1299,123 @@ for(trait_metric in c("In_situ_MIG_raw","In_situ_mortality_binary")){
           axis.ticks = element_line(size = 1),
           legend.key.width =  unit(1,"cm"))+
     labs(color="") + 
-    scale_color_manual(values=host_colors)
+    annotate("text",
+             x = -Inf,
+             y = 0.25, 
+             hjust = -0.1,
+             vjust = 2,
+             label = paste0("\nMcFadden R² = ", round(pseudo_r2 , 3)),
+             size=9)
   
   DHW_cor[[trait_metric]]=cor_plot
   }
 }
+
+#Depth cor
+Depth_cor=list()
+
+for(trait_metric in c("In_situ_MIG_raw","In_situ_mortality_binary")){
+  
+  depth=read.table(paste0(path,"GWAS_covariates/",trait_metric,"_",group,"_genomic_prediction_covariates.txt"),header=T)
+  
+  pheno=read.table(paste0(path,"Phenotypic_data/Sampling_dates_",trait_metric,"_",group,".txt"),header=T) %>% subset(Phenotype!=-9)
+  pheno$locationID=sub("_.*","",sub(".*Aspat_","",pheno$IID))
+  pheno$dateSampled=as.Date(pheno$dateSampled,format="%Y-%m-%d")
+  
+  trait=sub("_raw","",sub("_binary","",trait_metric))
+  pheno=pheno  %>%
+    merge(depth %>% dplyr::select(IID,Depth_corrected),by="IID") %>% mutate(Pop=group)
+  
+  label=sub("raw","",sub("binary","",trait_metric))
+  label=gsub("_"," ",label)
+  
+  if(trait_metric=="In_situ_MIG_raw"){
+    predictor="Depth_corrected"
+    
+    #Standard regression
+    cor_plot=pheno  %>%
+    ggplot(aes_string(x=predictor,y="Phenotype"))+
+    geom_point( size = 5,alpha=1) +
+    geom_smooth(method='lm', formula= y~x,size=1.5) + 
+    theme_classic()+
+    labs(x=sub("_.*"," ",predictor),y=label)+
+    theme(axis.text.x=element_text(size=30,color="black"),
+          axis.text.y=element_text(size=30,color="black"),
+          axis.title.x = element_text(size=30,color="black"),
+          axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+          legend.text=element_text(size=25,color="black"),
+          legend.position ="none",
+          legend.background = element_rect(fill = "transparent"),
+          panel.background = element_rect(colour = "transparent", size=1.5),
+          strip.text=element_text(size=30,color="black"),
+          strip.background = element_rect(fill="white",color="black"),
+          axis.ticks.length = unit(0.3, "cm"),
+          axis.ticks = element_line(size = 1),
+          legend.key.width =  unit(1,"cm"))+
+    stat_cor(
+    show.legend = F,
+    method = "pearson",
+    label.x.npc = "left",
+    label.y.npc = "bottom",
+    color="black",
+    size = 8,
+    digits = 3,
+    aes(label = paste(
+      ..r.label..,  # correlation coefficient
+      ..p.label..,  # p-value
+      sep = "~`,`~"
+    ))
+  )+
+    labs(color="") 
+  
+  Depth_cor[[trait_metric]]=cor_plot
+    
+    
+  }else if(trait_metric=="In_situ_mortality_binary"){
+    predictor="Depth_corrected"
+    pheno$Phenotype[pheno$Phenotype==1]=0
+    pheno$Phenotype[pheno$Phenotype==2]=1
+    
+    full_model<- glm(Phenotype ~Depth_corrected, family = binomial,data=pheno)
+    null_model<- glm(Phenotype ~ 1, family = binomial,data=pheno)
+  
+    pseudo_r2 <- 1 - (logLik(full_model) / logLik(null_model))
+    pseudo_r2 <- as.numeric(pseudo_r2)
+    
+    #Logistic regression
+    cor_plot=pheno  %>%
+    ggplot(aes_string(x=predictor,y="Phenotype"))+
+    geom_point( size = 5,alpha=1,position=position_jitter(width=0.05,height=0)) + 
+    geom_smooth(method = "glm", method.args = list(family = "binomial"), se = TRUE,size=1.5) +
+    theme_classic()+
+    labs(x=sub("_.*"," ",predictor),y=label)+
+    theme(axis.text.x=element_text(size=30,color="black"),
+          axis.text.y=element_text(size=30,color="black"),
+          axis.title.x = element_text(size=30,color="black"),
+          axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+          legend.text=element_text(size=25,color="black"),
+          legend.position ="none",
+          legend.background = element_rect(fill = "transparent"),
+          panel.background = element_rect(colour = "transparent", size=1.5),
+          strip.text=element_text(size=30,color="black"),
+          strip.background = element_rect(fill="white",color="black"),
+          axis.ticks.length = unit(0.3, "cm"),
+          axis.ticks = element_line(size = 1),
+          legend.key.width =  unit(1,"cm"))+
+    labs(color="") + 
+    annotate("text",
+             x = -Inf,
+             y = 0.25, 
+             hjust = -0.1,
+             vjust = 2,
+             label = paste0("\nMcFadden R² = ", round(pseudo_r2 , 3)),
+             size=9)
+  
+  Depth_cor[[trait_metric]]=cor_plot
+  }
+}
+
+
 ```
 
 #5.3 Make a single covariate correlation plot
@@ -1168,6 +1431,25 @@ total_plot=cowplot::ggdraw() +
   theme(legend.key.width =unit(5,"cm"),plot.background = element_rect(fill="white",color="transparent"))
   
 ggsave(total_plot,filename=paste0(figpath,"In_situ_phenotypes_GWAS_covariates_correlations.png"),width=40,height=24,dpi=320)
+
+total_plot=cowplot::ggdraw() +
+  draw_plot(SST_cor[["In_situ_MIG_raw"]],x=0,y=0.5,width=0.48,height=.48) +
+  draw_plot(SST_cor[["In_situ_mortality_binary"]],x=0.5,y=0.5,width=.48,height=.48)+
+  draw_plot(DHW_cor[["In_situ_MIG_raw"]],x=0,y=0,width=0.48,height=0.48) +
+  draw_plot(DHW_cor[["In_situ_mortality_binary"]],x=0.5,y=0,width=0.48,height=0.48)+
+  draw_plot_label(label=c("A","B","C","D"),x=c(0,0.5,0,0.5),y=c(1,1,0.5,0.5),size=40)+ 
+  theme(legend.key.width =unit(5,"cm"),plot.background = element_rect(fill="white",color="transparent"))
+  
+ggsave(total_plot,filename=paste0(figpath,"In_situ_phenotypes_Heat_stress_correlations.png"),width=30,height=24,dpi=320)
+
+
+total_plot=cowplot::ggdraw() +
+  draw_plot(Depth_cor[["In_situ_MIG_raw"]],x=0,y=0,width=0.48,height=1) +
+  draw_plot(Depth_cor[["In_situ_mortality_binary"]],x=0.5,y=0,width=0.48,height=1)+
+  draw_plot_label(label=c("A","B"),x=c(0,0.5),y=c(1,1),size=40)+ 
+  theme(legend.key.width =unit(5,"cm"),plot.background = element_rect(fill="white",color="transparent"))
+  
+ggsave(total_plot,filename=paste0(figpath,"In_situ_phenotypes_Depth_correlations.png"),width=30,height=15,dpi=320)
 ```
 
 
@@ -1308,16 +1590,15 @@ group="Group1"
 heat_stress_data=read.csv(paste0(path,"Env_data/Coralwatch_2023_2024_bleaching_summary.csv"))
 heat_stress_data$dateSampled=as.Date(heat_stress_data$dateSampled,format="%d/%m/%Y")
 
-observation_dates=read.csv(paste0(path,"Phenotypic_data/Aspat_mortality_bleaching_observation_dates.csv"))
-observation_dates$dateSampled=as.Date(observation_dates$dateSampled,format="%d/%m/%Y")
-
 SST_cor=list()
 
 for(trait_metric in c("In_situ_MIG_raw","In_situ_mortality_binary")){
-  pheno=read.table(paste0(path,"Phenotypic_data/",trait_metric,"_",group,".txt"),header=T) %>% subset(Phenotype!=-9)
+  pheno=read.table(paste0(path,"Phenotypic_data/Sampling_dates_",trait_metric,"_",group,".txt"),header=T) %>% subset(Phenotype!=-9)
+  pheno$locationID=sub("_.*","",sub(".*Aspat_","",pheno$IID))
+  pheno$dateSampled=as.Date(pheno$dateSampled,format="%Y-%m-%d")
   
   trait=sub("_raw","",sub("_binary","",trait_metric))
-  pheno=pheno %>% merge(observation_dates %>% subset(Trait==trait) %>% dplyr::select(materialSampleID,dateSampled,locationID),by.x="IID",by.y="materialSampleID") %>%
+  pheno=pheno  %>%
     merge(heat_stress_data %>% dplyr::select(locationID,dateSampled,SST_peak_before_survey,DHW_peak_before_survey,SST_peak,DHW_peak),by=c("locationID","dateSampled")) %>% mutate(Pop=group)
   
   label=sub("raw","",sub("binary","",trait_metric))
@@ -1378,6 +1659,10 @@ for(trait_metric in c("In_situ_MIG_raw","In_situ_mortality_binary")){
     pheno_glm=glm(Phenotype~locationID,data=pheno,family=binomial)
     pheno$residuals=resid(pheno_glm,type="response")
     pheno$Phenotype_site_centered=pheno$residuals
+    
+    null_model <- glm(Phenotype~ 1, data = pheno_mortality, family = binomial)
+    pseudo_r2 <- 1 - (logLik(pheno_mortality_glm) / logLik(null_model))
+    pseudo_r2_pheno_mortality <- as.numeric(pseudo_r2)
     
     #Logistic regression
     cor_plot=pheno  %>%
@@ -1690,7 +1975,6 @@ for(Group in c(1:3)){
 }
 
 #Covariates for in-situ traits 
-
 trait_metric="In_situ_MIG_raw"
 Group="1"
 sites=c("NONA", "HICK" ,"KELS" ,"OCCH" ,"MART" ,"NDIR" ,"OCDA" ,"ONMO", "PAPE", "STCR")
@@ -1705,6 +1989,10 @@ cat_covariate[is.na(cat_covariate)]=-9
 #Load continuous covariate file (Symbionts and others)
 cont_covariate=read.table(paste0(outpath,trait_metric,"_Group",Group,"_","Symb_PCo2_Symb_PCo3",".txt"),header=T)
 cont_covariate[is.na(cont_covariate)]=-9
+
+#Add depth 
+depth=read.table(paste0(path,"GWAS_covariates/",trait_metric,"_",group,"_genomic_prediction_covariates.txt"),header=T)
+
 #Append continuous covariates
 gemma_covariate=fam %>% dplyr::select(IID) %>% mutate(Intercept=1) %>% merge(cont_covariate %>% dplyr::select(-c(FID)),by="IID")
 rownames(gemma_covariate)=gemma_covariate$IID
@@ -1712,6 +2000,15 @@ gemma_covariate=gemma_covariate[fam$IID,]
 
 #Save
 write.table(gemma_covariate %>% dplyr::select(-IID),paste0(outpath,trait_metric,"_Group",Group,"_","Symb_PCo2_Symb_PCo3","_GEMMA.txt"),row.names = F,quote=F,col.names=F,sep="\t")
+
+#Append depth
+gemma_covariate=fam %>% dplyr::select(IID) %>% mutate(Intercept=1) %>% 
+  merge(cont_covariate %>% dplyr::select(-c(FID)),by="IID") %>%
+  merge(depth %>% dplyr::select(IID,Depth_corrected),by="IID")
+rownames(gemma_covariate)=gemma_covariate$IID
+gemma_covariate=gemma_covariate[fam$IID,]
+
+write.table(gemma_covariate %>% dplyr::select(-IID),paste0(outpath,trait_metric,"_Group",Group,"_","Depth_Symb_PCo2_Symb_PCo3","_GEMMA.txt"),row.names = F,quote=F,col.names=F,sep="\t")
 
 #Re-encode categorical covariates as dummy variables 
 cat_covariate$locationID=as.factor(cat_covariate$locationID)
@@ -1743,9 +2040,20 @@ gemma_covariate=gemma_covariate[fam$IID,]
 
 write.table(gemma_covariate %>% dplyr::select(-IID),paste0(outpath,trait_metric,"_Group",Group,"_","Symb_PCo2_Symb_PCo3_locationID","_GEMMA.txt"),row.names = F,quote=F,col.names=F,sep="\t")
 
+#Add the depth 
+gemma_covariate=gemma_covariate %>% 
+  merge(cont_covariate %>% dplyr::select(-c(FID)),by="IID") %>%
+  merge(depth %>% dplyr::select(IID,Depth_corrected),by="IID")
+rownames(gemma_covariate)=gemma_covariate$IID
+gemma_covariate=gemma_covariate[fam$IID,]
+
+write.table(gemma_covariate %>% dplyr::select(-IID),paste0(outpath,trait_metric,"_Group",Group,"_","Depth_Symb_PCo2_Symb_PCo3_locationID","_GEMMA.txt"),row.names = F,quote=F,col.names=F,sep="\t")
+
 
 trait_metric="In_situ_mortality_binary"
 sites=c("NONA" ,"HICK" ,"KELS" ,"OCCH", "MART" ,"NDIR" ,"ONMO" ,"PAPE", "STCR")
+
+depth=read.table(paste0(path,"GWAS_covariates/",trait_metric,"_",group,"_genomic_prediction_covariates.txt"),header=T)
 
 
 #Load ped file
@@ -1766,6 +2074,15 @@ gemma_covariate=gemma_covariate[fam$IID,]
 
 #Save
 write.table(gemma_covariate %>% dplyr::select(-IID),paste0(outpath,trait_metric,"_Group",Group,"_","SST_peak_Symb_PCo2_Symb_PCo3","_GEMMA.txt"),row.names = F,quote=F,col.names=F,sep="\t")
+
+#Add depth
+gemma_covariate=fam %>% dplyr::select(IID) %>% mutate(Intercept=1) %>%
+  merge(cont_covariate %>% dplyr::select(-c(FID)),by="IID") %>%
+  merge(depth %>% dplyr::select(IID,Depth_corrected),by="IID",all.x=T)
+rownames(gemma_covariate)=gemma_covariate$IID
+gemma_covariate=gemma_covariate[fam$IID,]
+
+write.table(gemma_covariate %>% dplyr::select(-IID),paste0(outpath,trait_metric,"_Group",Group,"_","Depth_SST_peak_Symb_PCo2_Symb_PCo3","_GEMMA.txt"),row.names = F,quote=F,col.names=F,sep="\t")
 
 #Re-encode categorical covariates as dummy variables 
 cat_covariate$locationID=as.factor(cat_covariate$locationID)

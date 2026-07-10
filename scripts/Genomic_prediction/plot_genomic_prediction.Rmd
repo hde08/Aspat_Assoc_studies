@@ -1,0 +1,1316 @@
+---
+title: "Plot genomic predictions"
+author: "Hugo DENIS"
+date: "2025-02-18"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# R script to plot the results of genomic prediction using different approaches
+
+#ADD NOTES 
+
+```{r}
+library(dplyr)
+library(data.table)
+library(pROC)
+library(cowplot)
+library(tidyr)
+library(ggpubr)
+library(ggpmisc)
+library(ggplot2)
+```
+
+######################################
+1. Plots for genomic prediction using rrBLU
+######################################
+
+#Load data 
+```{r load data}
+path="/home/hdenis/Github/Aspat_Assoc_studies/results/genomic_prediction/rrBLUP/"
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/genomic_prediction/"
+
+GQ="20"
+
+accuracy=intersect(list.files(path,pattern=".txt",full.names = T),list.files(path,pattern=GQ,full.names = T)) %>%
+  lapply(function(x)read.table(x,header=T)) %>% bind_rows
+```
+
+#Define general theme for plotting 
+```{r}
+my_theme=theme_linedraw() +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 30),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 35,margin=margin(t=0)),
+    axis.title.y = element_text(color = "black", size = 35, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "none",
+    legend.text=element_text(color = "black", size = 25,margin=margin(b=5,t=5)),
+    legend.title=element_text(color = "black", size = 30,margin=margin(b=10)))
+```
+
+#Plots for acute heat stress assays genomic prediction 
+```{r}
+accuracy_ed=accuracy %>% subset(trait_metric=="Chlorophyll_ED25_raw")
+accuracy_ed$covariate[accuracy_ed$Model=="geno_covar"]="full_model"
+accuracy_ed$index_fold=paste0(accuracy_ed$Index,"_",accuracy_ed$Fold)
+
+colors=c("lightgrey","#B8A1C9","#7B5A9E","#3B2F4F","#A67C52")
+names(colors)=c("Env_PC1+Env_PC2","Env_PC1+Env_PC2+Depth_corrected","Env_PC1+Env_PC2+Depth_corrected+DHW_collection","Env_PC1+Env_PC2+Depth_corrected+DHW_collection+Symb_PCo2+Symb_PCo3","full_model")
+
+accuracy$covariate=factor(accuracy$covariate,levels=names(colors))
+
+
+my_comparisons=list(c("Env_PC1+Env_PC2", "Env_PC1+Env_PC2+Depth_corrected"),
+                    c("Env_PC1+Env_PC2+Depth_corrected","Env_PC1+Env_PC2+Depth_corrected+DHW_collection"),
+                    c("Env_PC1+Env_PC2+Depth_corrected+DHW_collection","Env_PC1+Env_PC2+Depth_corrected+DHW_collection+Symb_PCo2+Symb_PCo3"),
+                    c("Env_PC1+Env_PC2+Depth_corrected+DHW_collection+Symb_PCo2+Symb_PCo3","full_model"))
+
+for(group in c("Group1","Group2","Group3")){
+  
+  #Plot change in predictive correlation across models of increasing complexity 
+  ed_plot <- accuracy_ed %>%
+                subset(Model!="geno") %>%
+    subset(Group==group) %>%
+  ggplot(aes(x = covariate, y = Pearson_r_test, fill = covariate)) +
+  geom_line(aes(group = index_fold), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.5,0.54,0.58,0.62),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x = "", y = expression(Predictive~correlation~italic(R))) +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0,0.8)) +scale_fill_manual(values = colors) +
+  scale_x_discrete(labels = c("Env_PC1+Env_PC2" = "Env\nPCs",
+                              "Env_PC1+Env_PC2+Depth_corrected" = "+Depth",
+                              "Env_PC1+Env_PC2+Depth_corrected+DHW_collection"="+ DHW\nsampling",
+                              "Env_PC1+Env_PC2+Depth_corrected+DHW_collection+Symb_PCo2+Symb_PCo3"="+Symbiont\nPCs",
+                              "full_model"="+GEBV"))
+
+  ggsave(ed_plot,filename=paste0(figpath,"Chlorophyll_ED25_raw_",group,"_multimodel_GEBV_GQ",GQ,".png"),width=12,height=10,dpi=320)
+  
+  #Plot predictive correlation of the GEBV alone
+  ed_geno_plot <- accuracy_ed %>%
+                subset(Model=="geno") %>%
+    subset(Group==group) %>%
+  ggplot(aes(x = covariate, y = Pearson_r_test)) +
+    stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+    geom_boxplot(color = "black", outlier.shape = NA, size = 1,fill="#A67C52")+
+    geom_point(size=6,color="black",position = position_jitter(width = 0.05))+
+    labs(x = "", y = expression(Predictive~correlation~italic(R))) +
+    my_theme +
+    theme(axis.text.x = element_text(size = 25, color = "black")) + 
+    ylim(c(-0.2,0.8)) +
+    geom_hline(yintercept = 0,linetype="dashed",size=1,color="black")+
+    scale_x_discrete(labels = c("GEBV"))
+  
+  ggsave(ed_geno_plot,filename=paste0(figpath,"Chlorophyll_ED25_raw_",group,"_GEBV_GQ",GQ,".png"),width=12,height=10,dpi=320)
+  
+}
+```
+
+#Plots for in-situ bleaching prediction 
+```{r}
+accuracy_mig=accuracy %>% subset(trait_metric=="In_situ_MIG_raw")
+accuracy_mig$covariate[accuracy_mig$Model=="geno_covar"]="full_model"
+accuracy_mig$index_fold=paste0(accuracy_mig$Index,"_",accuracy_mig$Fold)
+
+colors=c("lightgrey","#8DAA91", "#4E7B61","#2F4F4F","#1B2E2E")
+names(colors)=c("SST_peak_before_survey+DHW_peak_before_survey",
+                "SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2",
+                "SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected",
+                "SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3",
+                "full_model")
+
+accuracy_mig$covariate=factor(accuracy_mig$covariate,levels=names(colors))
+
+
+my_comparisons=list(c("SST_peak_before_survey+DHW_peak_before_survey", "SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2"),
+                    c("SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2","SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected"),
+                    c("SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected","SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"),
+                    c("SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3","full_model"))
+
+
+mig_plot <- accuracy_mig %>%
+                subset(Model!="geno") %>%
+  ggplot(aes(x = covariate, y = Pearson_r_test, fill = covariate)) +
+  geom_line(aes(group = index_fold), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.4,0.7,0.8,0.9),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x = "", y = expression(Predictive~correlation~italic(R))) +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0,1)) +scale_fill_manual(values = colors) +
+  scale_x_discrete(labels = c("SST_peak_before_survey+DHW_peak_before_survey" = "Heat stress\n(DHW & SST)",
+                              "SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2" = "+Env\nPCs",
+                              "SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected"="+Depth",
+                              "SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"="+Symbiont\nPCs",
+                              "full_model"="+GEBV"))
+
+  ggsave(mig_plot,filename=paste0(figpath,"In_situ_MIG_raw_","Group1","_multimodel_GEBV_GQ",GQ,".png"),width=12,height=10,dpi=320)
+  
+#Plot predictive correlation of the GEBV alone
+mig_geno_plot <- accuracy_mig %>%
+                subset(Model=="geno") %>%
+  ggplot(aes(x = covariate, y = Pearson_r_test)) +
+    stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+    geom_boxplot(color = "black", outlier.shape = NA, size = 1,fill="#1B2E2E")+
+    geom_point(size=6,color="black",position = position_jitter(width = 0.05))+
+    labs(x = "", y = expression(Predictive~correlation~italic(R))) +
+    my_theme +
+    theme(axis.text.x = element_text(size = 25, color = "black")) + 
+    ylim(c(-0.2,0.8)) +
+  geom_hline(yintercept = 0,linetype="dashed",size=1,color="black")+
+    scale_x_discrete(labels = c("GEBV"))
+  
+ggsave(mig_geno_plot,filename=paste0(figpath,"In_situ_MIG_raw_","Group1","_GEBV_GQ",GQ,".png"),width=12,height=10,dpi=320)
+  
+```
+
+#Plots for in-situ mortality prediction 
+```{r}
+
+```
+
+
+#Distribution of individual values across PRS 
+```{r}
+my_theme=theme_linedraw() +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 30),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 35,margin=margin(t=0)),
+    axis.title.y = element_text(color = "black", size = 35, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "none",
+    legend.text=element_text(color = "black", size = 25,margin=margin(b=5,t=5)),
+    legend.title=element_text(color = "black", size = 30,margin=margin(b=10)))
+
+
+#1. Get number of SNPs for which accuracy is maximized
+bleaching_accuracy %>% subset(N_SNPs %in% c("10","50","100","500","1000","2000","3000")) %>% ungroup() %>% group_by(N_SNPs) %>% mutate(meanR2=mean(Rsq_test),sdR2=sd(Rsq_test)) %>% subset(meanR2==max(meanR2))
+#Maximize for N=100 SNPs
+
+mortality_accuracy_auc  %>% subset(N_SNPs %in% c("10","50","100","500","1000","2000","3000")) %>% group_by(N_SNPs) %>% dplyr::summarise(meanAUC=mean(AUC_test),sdAUC=sd(AUC_test))%>% subset(meanAUC==max(meanAUC))
+#Maximized for N=10 SNPs
+
+#PRS boxplot mortality
+my_comparisons <- list(c("0", "1"))
+mortality_prs_plot <- prs_mortality %>%
+  subset(PHENO==-9 & Phenotype!=-9) %>%
+  subset(N_SNPs == 100) %>%
+  ggplot(aes(x = as.factor(Phenotype), y = SCORE, fill = as.factor(Phenotype))) +
+  geom_line(aes(group = CV_set), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  scale_fill_manual(values = c("lightgrey", "#3E4F6E")) +
+  scale_x_discrete(labels = c("0" = "Alive", "1" = "Dead")) +
+  labs(x = "Mortality", y = "PRS") +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(-0.05,0.07))
+
+ggsave(mortality_prs_plot,filename=paste0(figpath,"Mortality_PRS_plot_lmm_GQ20.png"),width=8,height=8,dpi=500)
+
+# 
+# +
+#   stat_compare_means(
+#     method = "wilcox.test",
+#     comparisons = my_comparisons,
+#     label = "p.format",           # formats as scientific
+#     label.y = max(prs_mortality$SCORE[prs_mortality$PHENO==-9 & prs_mortality$Phenotype!=-9 & prs_mortality$N_SNPs==100]) * 0.95,
+#     size=8,
+#     bracket.size=1,
+#     tip.length = 0.03,
+#     aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+#   ) 
+
+#For the train set
+
+bleaching_prs_plot <- prs_bleaching %>% subset(PHENO==-9 & Phenotype!=-9) %>% subset(N_SNPs == 100) %>%
+  mutate(
+    quartile = ntile(Phenotype, 4),           # divides into 4 quartiles
+    quartile = paste0("Q", quartile)          # label as Q1, Q2, Q3, Q4
+  )  %>%
+  ggplot(aes(x = as.factor(quartile), y = SCORE, fill = as.factor(quartile))) +
+  geom_line(aes(group = CV_set), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1)+
+  scale_fill_manual(values = colorRampPalette(c("lightgrey", "#A08B7C"))(4))  +
+  labs(x = "Retained Pigmentation", y = "PRS") +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black"))+
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = max(prs_mortality$SCORE[prs_mortality$PHENO==-9 & prs_mortality$Phenotype!=-9 & prs_mortality$N_SNPs==100]) * 0.95,
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  ) 
+
+ggsave(bleaching_prs_plot,filename=paste0(figpath,"Bleaching_PRS_plot_lmm_GQ20.png"),width=8,height=8,dpi=500)
+```
+
+#Build linear models including other covariates along the PRS to see how much can be predicted in total 
+```{r}
+symbionts=read.table(paste0(path,"GWAS_covariates/Covariates_symb_DHWcol_","Group1","_relat","0.2",".txt"),header=T)
+
+prs_mortality_sub=prs_mortality %>%
+  subset(PHENO==-9 & Phenotype!=-9) %>%
+  subset(N_SNPs == 100) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% merge(metadata %>% dplyr::select(wgsID_short,locationID,Depth_corrected),by="wgsID_short") %>% merge(env %>% dplyr::select(Kd490_median,Site.name,MMM_5km),by.x="locationID",by.y="Site.name") %>% merge(mortality_data %>% dplyr::select(locationID,dateSampled) %>% distinct(locationID,.keep_all = T),by="locationID") %>% mutate(location_Date=paste0(locationID,"_",dateSampled)) %>% merge(thermal_summary %>% mutate(location_Date=paste0(locality,"_",dateSampled)) %>% dplyr::select(location_Date,SST_peak,DHW_peak)) %>% merge(symbionts %>% dplyr::select(IID,Symb_PCo3,Symb_PCo4),by="IID")
+
+accuracy_multimodel=data.frame()
+for(c in unique(prs_mortality_sub$CV_set)){
+  sub=prs_mortality_sub %>% subset(CV_set==c)
+  
+  model1=glm(Phenotype ~ SST_peak+DHW_peak, data = sub, family = binomial)
+  auc1 <- auc(roc(sub$Phenotype, predict(model1, type = "response")))
+  
+  model2=glm(Phenotype ~ SST_peak+DHW_peak+Depth_corrected+Kd490_median+MMM_5km, data = sub, family = binomial)
+  auc2 <- auc(roc(sub$Phenotype, predict(model2, type = "response")))
+  
+  model3=glm(Phenotype ~ SST_peak+DHW_peak+Depth_corrected+Kd490_median+MMM_5km+Symb_PCo3+Symb_PCo4, data = sub, family = binomial)
+  auc3 <- auc(roc(sub$Phenotype, predict(model3, type = "response")))
+  
+   model4=glm(Phenotype ~ SST_peak+DHW_peak+Depth_corrected+Kd490_median+MMM_5km+Symb_PCo3+Symb_PCo4+SCORE, data = sub, family = binomial)
+  auc4 <- auc(roc(sub$Phenotype, predict(model4, type = "response")))
+  
+  accuracy_multimodel=rbind(accuracy_multimodel,data.frame(CV_set=c,AUC=c(auc1,auc2,auc3,auc4),Model=c("model1","model2","model3","model4")))
+}
+
+my_theme=theme_linedraw() +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 30,angle=45,hjust=0.95),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 35,margin=margin(t=0)),
+    axis.title.y = element_text(color = "black", size = 35, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "none",
+    legend.text=element_text(color = "black", size = 25,margin=margin(b=5,t=5)),
+    legend.title=element_text(color = "black", size = 30,margin=margin(b=10)))
+
+
+my_comparisons=list(c("model1", "model2"),c("model2","model3"),c("model3","model4"))
+mortality_prs_plot_multi <- accuracy_multimodel %>%
+  ggplot(aes(x = Model, y = AUC, fill = Model)) +
+  geom_line(aes(group = CV_set), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.95,1.01,1.05),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x = "", y = "AUC") +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0.5,1.1)) +scale_fill_manual(values = c("lightgrey","#6C8EBF", "#3E4F6E","#A67C52")) +
+  scale_x_discrete(labels = c("model1" = "peak SST\n& DHW", "model2" = "+Turbidity\n& Depth\n & MMM","model3"="+ Symbionts\nPCs","model4"="+PRS"))
+
+ggsave(mortality_prs_plot_multi,filename=paste0(figpath,"Mortality_PRS_plot_multimodel_lm_GQ20.png"),width=12,height=10,dpi=500)
+
+#Same thing for bleaching
+
+prs_bleaching_sub=prs_bleaching %>%
+  subset(PHENO==-9 & Phenotype!=-9) %>%
+  subset(N_SNPs == 100) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% merge(metadata %>% dplyr::select(wgsID_short,locationID,Depth_corrected),by="wgsID_short") %>% merge(env %>% dplyr::select(Kd490_median,Site.name,MMM_5km),by.x="locationID",by.y="Site.name") %>% merge(mortality_data %>% dplyr::select(locationID,dateSampled) %>% distinct(locationID,.keep_all = T),by="locationID") %>% mutate(location_Date=paste0(locationID,"_",dateSampled)) %>% merge(thermal_summary %>% mutate(location_Date=paste0(locality,"_",dateSampled)) %>% dplyr::select(location_Date,SST_peak_before_survey,DHW_peak_before_survey)) %>% merge(symbionts %>% dplyr::select(IID,Symb_PCo3,Symb_PCo4),by="IID")
+
+
+accuracy_multimodel=data.frame()
+for(c in unique(prs_bleaching_sub$CV_set)){
+  sub=prs_bleaching_sub %>% subset(CV_set==c)
+  
+  model1=lm(Phenotype ~ SST_peak_before_survey+DHW_peak_before_survey, data = sub)
+  r21 <- summary(model1)$adj.r.squared
+  r21_unadjust <- summary(model1)$r.squared
+  r1 <- cor(sub$Phenotype, fitted(model1))
+  
+  model2=lm(Phenotype ~ SST_peak_before_survey+DHW_peak_before_survey+Depth_corrected+Kd490_median+MMM_5km, data = sub)
+  r22 <- summary(model2)$adj.r.squared
+  r22_unadjust <- summary(model2)$r.squared
+  r2 <- cor(sub$Phenotype, fitted(model2))
+  
+  model3=lm(Phenotype ~ SST_peak_before_survey+DHW_peak_before_survey+Depth_corrected+Kd490_median+MMM_5km+Symb_PCo3+Symb_PCo4,data=sub)
+  r23_unadjust <- summary(model3)$r.squared
+  r3 <- cor(sub$Phenotype, fitted(model3))
+  
+   model4=lm(Phenotype ~ SST_peak_before_survey+DHW_peak_before_survey+Depth_corrected+Kd490_median+MMM_5km+Symb_PCo3+Symb_PCo4+SCORE, data = sub)
+   r24_unadjust <- summary(model4)$r.squared
+  r4 <- cor(sub$Phenotype, fitted(model4))
+  
+  accuracy_multimodel=rbind(accuracy_multimodel,data.frame(CV_set=c,R2=c(r21,r22,r23,r24),R2_unadjust=c(r21_unadjust,r22_unadjust,r23_unadjust,r24_unadjust),R=c(r1,r2,r3,r4),Model=c("model1","model2","model3","model4")))
+}
+
+
+my_comparisons=list(c("model1", "model2"),c("model2","model3"),c("model3","model4"))
+bleaching_prs_plot_multi <- accuracy_multimodel %>%
+  ggplot(aes(x = Model, y = R2_unadjust, fill = Model)) +
+  geom_line(aes(group = CV_set), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.72,0.78,0.86),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x="",y = expression(Predictive~variance~italic(R^2))) +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0,1)) +scale_fill_manual(values = c("lightgrey","#8DAA91", "#4E7B61","#2F4F4F")) +
+  scale_x_discrete(labels = c("model1" = "peak SST\n& DHW", "model2" = "+Turbidity\n& Depth\n & MMM","model3"="+ Symbionts\nPCs","model4"="+PRS"))
+
+ggsave(bleaching_prs_plot_multi,filename=paste0(figpath,"Bleaching_PRS_plot_multimodel_lmm_R2.png"),width=12,height=10,dpi=500)
+
+```
+
+#Test whether symbiont identity offers a real advantage
+```{r}
+symbionts=read.table(paste0(path,"GWAS_covariates/Covariates_symb_DHWcol_","Group1","_relat","0.2",".txt"),header=T)
+
+prs_mortality_sub=prs_mortality %>%
+  subset(PHENO==-9 & Phenotype!=-9) %>%
+  subset(N_SNPs == 100) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% merge(metadata %>% dplyr::select(wgsID_short,locationID,Depth_corrected),by="wgsID_short") %>% merge(env %>% dplyr::select(Kd490_median,Site.name,MMM_5km),by.x="locationID",by.y="Site.name") %>% merge(mortality_data %>% dplyr::select(locationID,dateSampled) %>% distinct(locationID,.keep_all = T),by="locationID") %>% mutate(location_Date=paste0(locationID,"_",dateSampled)) %>% merge(thermal_summary %>% mutate(location_Date=paste0(locality,"_",dateSampled)) %>% dplyr::select(location_Date,SST_peak,DHW_peak)) %>% merge(symbionts %>% dplyr::select(IID,Symb_PCo3,Symb_PCo4),by="IID")
+
+accuracy_multimodel=data.frame()
+for(c in unique(prs_mortality_sub$CV_set)){
+  sub=prs_mortality_sub %>% subset(CV_set==c)
+  model3=glm(Phenotype ~ SST_peak+DHW_peak+Depth_corrected+Kd490_median+MMM_5km+Symb_PCo3+Symb_PCo4, data = sub, family = binomial)
+  auc3 <- auc(roc(sub$Phenotype, predict(model3, type = "response")))
+  
+   model4=glm(Phenotype ~ SST_peak+DHW_peak+Depth_corrected+Kd490_median+MMM_5km+locationID, data = sub, family = binomial)
+  auc4 <- auc(roc(sub$Phenotype, predict(model4, type = "response")))
+  
+  accuracy_multimodel=rbind(accuracy_multimodel,data.frame(CV_set=c,AUC=c(auc3,auc4),Model=c("model3","model4")))
+}
+
+my_theme=theme_linedraw() +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 30,angle=45,hjust=0.95),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 35,margin=margin(t=0)),
+    axis.title.y = element_text(color = "black", size = 35, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "none",
+    legend.text=element_text(color = "black", size = 25,margin=margin(b=5,t=5)),
+    legend.title=element_text(color = "black", size = 30,margin=margin(b=10)))
+
+
+my_comparisons=list(c("model3","model4"))
+mortality_prs_plot_multi <- accuracy_multimodel %>%
+  ggplot(aes(x = Model, y = AUC, fill = Model)) +
+  geom_line(aes(group = CV_set), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(1.05),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x = "", y = "AUC") +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0.5,1.1)) +scale_fill_manual(values = c("lightgrey","#4E7B61")) +
+  scale_x_discrete(labels = c("model3"="All +Symbionts\nPCs","model4"="All + Reef ID"))
+
+ggsave(mortality_prs_plot_multi,filename=paste0(figpath,"Mortality_PRS_plot_multimodel_Symb_effect.png"),width=12,height=10,dpi=500)
+
+
+
+prs_bleaching_sub=prs_bleaching %>%
+  subset(PHENO==-9 & Phenotype!=-9) %>%
+  subset(N_SNPs == 100) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% merge(metadata %>% dplyr::select(wgsID_short,locationID,Depth_corrected),by="wgsID_short") %>% merge(env %>% dplyr::select(Kd490_median,Site.name,MMM_5km),by.x="locationID",by.y="Site.name") %>% merge(mortality_data %>% dplyr::select(locationID,dateSampled) %>% distinct(locationID,.keep_all = T),by="locationID") %>% mutate(location_Date=paste0(locationID,"_",dateSampled)) %>% merge(thermal_summary %>% mutate(location_Date=paste0(locality,"_",dateSampled)) %>% dplyr::select(location_Date,SST_peak_before_survey,DHW_peak_before_survey)) %>% merge(symbionts %>% dplyr::select(IID,Symb_PCo3,Symb_PCo4),by="IID")
+
+
+accuracy_multimodel=data.frame()
+for(c in unique(prs_bleaching_sub$CV_set)){
+  sub=prs_bleaching_sub %>% subset(CV_set==c)
+  
+  model3=lm(Phenotype ~ SST_peak_before_survey+DHW_peak_before_survey+Depth_corrected+Kd490_median+MMM_5km+Symb_PCo3+Symb_PCo4,data=sub)
+  r23 <- summary(model3)$adj.r.squared
+  
+   model4=lm(Phenotype ~ SST_peak_before_survey+DHW_peak_before_survey+Depth_corrected+Kd490_median+MMM_5km+locationID, data = sub)
+  r24 <- summary(model4)$adj.r.squared
+  
+  accuracy_multimodel=rbind(accuracy_multimodel,data.frame(CV_set=c,R2=c(r23,r24),Model=c("model3","model4")))
+}
+
+
+my_comparisons=list(c("model3","model4"))
+bleaching_prs_plot_multi <- accuracy_multimodel %>%
+  ggplot(aes(x = Model, y = R2, fill = Model)) +
+  geom_line(aes(group = CV_set), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.9),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x = "", y = expression(Adjusted~R^2)) +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0,0.95)) +scale_fill_manual(values = c("lightgrey","#4E7B61")) +
+  scale_x_discrete(labels = c("model3"="All +Symbionts\nPCs","model4"="All + Reef ID"))
+
+ggsave(bleaching_prs_plot_multi,filename=paste0(figpath,"Bleaching_PRS_plot_multimodel_lm_Symbionts.png"),width=12,height=10,dpi=500)
+```
+
+
+#Plot the accuracy of rrBLUP predictions vs PGS across N SNPs for all groups Chl_ED50
+```{r}
+prs_acute1=prs %>% subset(Trait=="Chlorophyll_ED50_quantile_normalized" & GQ=="GQ15" & Group=="Group1" ) %>% merge(chl_ED50_group1 %>% subset(Phenotype!=-9),by="IID")
+prs_acute2=prs %>% subset(Trait=="Chlorophyll_ED50_quantile_normalized" & GQ=="GQ15" & Group=="Group2" ) %>% merge(chl_ED50_group2 %>% subset(Phenotype!=-9),by="IID")
+prs_acute3=prs %>% subset(Trait=="Chlorophyll_ED50_quantile_normalized" & GQ=="GQ15" & Group=="Group3" ) %>% merge(chl_ED50_group3%>% subset(Phenotype!=-9),by="IID")
+
+compute_accuracy=function(x){
+  df=data.frame()
+  group=unique(x$Group)
+  trait=unique(x$Trait)
+  for(i in unique(x$CV_set)){
+    CV=x %>% subset(CV_set==i)
+    for(n in unique(CV$N_SNPs)){
+      prs_test=CV %>% subset(N_SNPs==n & PHENO==-9 & Phenotype!=-9)
+      prs_train=CV %>% subset(N_SNPs==n & PHENO!=-9 & Phenotype!=-9)
+      ltest=lm(Phenotype~SCORE,data=prs_test)
+      ltrain=lm(Phenotype~SCORE,data=prs_train)
+      r_test=cor(prs_test$Phenotype,prs_test$SCORE,method="pearson")
+      r_train=cor(prs_train$Phenotype,prs_train$SCORE,method="pearson")
+      rsq_test <- summary(ltest)$r.squared
+      rsq_train <- summary(ltrain)$r.squared
+      df=rbind(df,data.frame(Group=group,Trait=trait,N_SNPs=n,CV_set=i,R_train=r_train,R_test=r_test,Rsq_train=rsq_train,Rsq_test=rsq_test))
+    }
+  }
+  return(df)
+}
+
+
+#Compute accuracy through linear models
+acute_accuracy1=compute_accuracy(prs_acute1) %>% dplyr::select(CV_set,Group,Trait,R_test,Rsq_test,N_SNPs)
+acute_accuracy2=compute_accuracy(prs_acute2) %>% dplyr::select(CV_set,Group,Trait,R_test,Rsq_test,N_SNPs)
+acute_accuracy3=compute_accuracy(prs_acute3) %>% dplyr::select(CV_set,Group,Trait,R_test,Rsq_test,N_SNPs)
+
+acute_accuracy1=acute_accuracy1 %>% mutate(N_SNPs=if_else(N_SNPs %in% c("10","50","100","500","1000","2000","3000"),N_SNPs,"all"))
+acute_accuracy2=acute_accuracy2 %>% mutate(N_SNPs=if_else(N_SNPs %in% c("10","50","100","500","1000","2000","3000"),N_SNPs,"all"))
+acute_accuracy3=acute_accuracy3 %>% mutate(N_SNPs=if_else(N_SNPs %in% c("10","50","100","500","1000","2000","3000"),N_SNPs,"all"))
+
+#Get accuracy of rrBLUP predictions 
+rrBLUP=list.files(paste0(path,"GP_results/rrBLUP"),pattern="accuracy",full.names = T) %>% lapply(function(x)read.csv(x,header=T) %>% mutate(Group=paste0("Group",sub("_.*","",sub(".*Group","",basename(x)))),trait=sub("_[^_]*$","",sub(".*_Group[0-9]*_","",basename(x))),bootstrap=sub(".csv","",sub(".*_", "", basename(x))))) %>% bind_rows()
+
+rrBLUP_accuracy1=rrBLUP %>% subset(Group=="Group1" & trait=="Chl_ED50" & Model=="genotype") %>% dplyr::select(Set,Group,trait,Pearson_r_test,Rsq_test,N_SNPs)
+rrBLUP_accuracy2=rrBLUP %>% subset(Group=="Group2" & trait=="Chl_ED50" & Model=="genotype") %>% dplyr::select(Set,Group,trait,Pearson_r_test,Rsq_test,N_SNPs)
+rrBLUP_accuracy3=rrBLUP %>% subset(Group=="Group3" & trait=="Chl_ED50" & Model=="genotype") %>% dplyr::select(Set,Group,trait,Pearson_r_test,Rsq_test,N_SNPs)
+
+rrBLUP_accuracy1$N_SNPs=as.character(rrBLUP_accuracy1$N_SNPs)
+rrBLUP_accuracy2$N_SNPs=as.character(rrBLUP_accuracy2$N_SNPs)
+rrBLUP_accuracy3$N_SNPs=as.character(rrBLUP_accuracy3$N_SNPs)
+
+rrBLUP_accuracy1=rrBLUP_accuracy1 %>% mutate(N_SNPs=if_else(N_SNPs %in% c("10","100","1000"),N_SNPs,"all"))
+rrBLUP_accuracy2=rrBLUP_accuracy2 %>% mutate(N_SNPs=if_else(N_SNPs %in% c("10","100","1000"),N_SNPs,"all"))
+rrBLUP_accuracy3=rrBLUP_accuracy3 %>% mutate(N_SNPs=if_else(N_SNPs %in% c("10","100","1000"),N_SNPs,"all"))
+
+colnames(acute_accuracy1)=colnames(rrBLUP_accuracy1)
+colnames(acute_accuracy2)=colnames(rrBLUP_accuracy1)
+colnames(acute_accuracy3)=colnames(rrBLUP_accuracy1)
+
+#Merge everything together
+allrrBLUP_accuracy=rbind(rrBLUP_accuracy1,rrBLUP_accuracy2,rrBLUP_accuracy3) %>% mutate(Method="rrBLUP")
+allPGS_accuracy=rbind(acute_accuracy1,acute_accuracy2,acute_accuracy3) %>% mutate(Method="PGS")
+all_accuracy=rbind(allrrBLUP_accuracy,allPGS_accuracy) %>% group_by(Method,Group,N_SNPs) %>% dplyr::summarize(meanR2=mean(Rsq_test),sdR2=sd(Rsq_test),meanR=mean(Pearson_r_test),sdR=sd(Pearson_r_test))
+
+all_accuracy$N_SNPs=factor(all_accuracy$N_SNPs,levels=c( "10","50","100","500" ,"1000","2000", "3000","all" ))
+all_accuracy_long <- all_accuracy %>%
+  pivot_longer(
+    cols = c(meanR2, sdR2, meanR, sdR),
+    names_to = c(".value", "metric"),   
+    names_pattern = "(mean|sd)(R2|R)"   
+  )
+
+my_theme=theme_linedraw() +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 30,angle=45,hjust=0.95),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 35,margin=margin(t=0)),
+    axis.title.y = element_text(color = "black", size = 35, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "bottom",
+    legend.text=element_text(color = "black", size = 25,margin=margin(b=5,t=5)),
+    legend.title=element_text(color = "black", size = 30,margin=margin(b=10)))
+
+group_colors=c("#CC6677","#56c4c7","#deaed2","#D38B46")
+names(group_colors)=c("Group4","Group1","Group2","Group3")
+Chl_ED50_accuracy_plot=all_accuracy_long %>% ggplot(aes(x = N_SNPs, y = mean,color=Group,group=Group,fill=Group)) + geom_errorbar(aes(x=N_SNPs,ymin=mean-sd,ymax=mean+sd,color=Group),size=1,width=0.0,show.legend = F) + geom_line(size=1) + geom_point(size=6,color="black",shape=21)  +geom_hline(yintercept=0,linetype="dashed","black",size=0.5) +
+  labs(
+    y = "",
+    x = "N SNPs"
+  )+ my_theme + facet_grid(metric~Method,scales="free",labeller=labeller(metric=c("R"="Predictive correlation","R2"="Predictive variance"))) + scale_color_manual(values=group_colors,guide="none") + scale_fill_manual(values=group_colors,labels=as_labeller(c("Group1"="Central/Northern GBR","Group2"="South GBR","Group3"="NC")),name="") + theme(legend.key=element_blank()) 
+
+ggsave(Chl_ED50_accuracy_plot,filename=paste0(figpath,"Chl_ED50_accuracy.png"),width=12,height=12,dpi=500)
+```
+
+```{r}
+
+```
+
+
+
+
+
+#Compare accuracy of Chl ED50 predictions across populations 
+```{r}
+#For Chl ED50 trait
+prs_acute_group1=prs %>% subset(Trait=="Chlorophyll_ED50_quantile_normalized" & Group=="Group1" & GQ=="GQ15") %>% merge(chl_ED50_group1,by="IID")
+prs_acute_group2=prs %>% subset(Trait=="Chlorophyll_ED50_quantile_normalized" & Group=="Group2" & GQ=="GQ15") %>% merge(chl_ED50_group2,by="IID")
+prs_acute_group3=prs %>% subset(Trait=="Chlorophyll_ED50_quantile_normalized" & Group=="Group3" & GQ=="GQ15") %>% merge(chl_ED50_group3,by="IID")
+
+
+
+acute_accuracy_group1=compute_accuracy(prs_acute_group1)
+acute_accuracy_group2=compute_accuracy(prs_acute_group2)
+acute_accuracy_group3=compute_accuracy(prs_acute_group3)
+
+```
+
+#Plot accuracy of PGS predictions across groups
+```{r}
+my_theme=theme_linedraw() +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 20, angle = 45, hjust = 0.95),
+    axis.text.y = element_text(color = "black", size = 20),
+    axis.title.x = element_text(color = "black", size = 25,margin=margin(t=0)),
+    axis.title.y = element_text(color = "black", size = 25, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "right",
+    legend.text=element_text(color = "black", size = 25,margin=margin(b=5,t=5)),
+    legend.title=element_text(color = "black", size = 30,margin=margin(b=10)))
+
+#1. comparison across traits
+host_colors=c("#CC6677","#56c4c7","#deaed2","#D38B46")
+names(host_colors)=c("CB","Central/North GBR","South GBR","NC")
+
+
+plot1=acute_accuracy_group1 %>% subset(N_SNPs %in% c("10","50","100","500","1000","2000","3000")) %>% group_by(N_SNPs) %>% dplyr::summarise(meanR2=mean(Rsq_test),sdR2=sd(Rsq_test)) %>% ggplot(aes(x = log10(as.numeric(N_SNPs)), y = meanR2)) + geom_errorbar(aes(x=log10(as.numeric(N_SNPs)),ymin=meanR2-sdR2,ymax=meanR2+sdR2),color="#56c4c7",size=1,width=0.0) + geom_point(size=6,color="black",fill="#56c4c7",shape=21) +geom_hline(yintercept=0,linetype="dashed","black",size=0.5) +
+  labs(
+    y = expression(R^2),
+    x = "log10(Number of SNPs) in PRS"
+  ) + my_theme
+
+plot2=acute_accuracy_group2 %>% subset(N_SNPs %in% c("10","50","100","500","1000","2000","3000")) %>% group_by(N_SNPs) %>% dplyr::summarise(meanR2=mean(Rsq_test),sdR2=sd(Rsq_test)) %>% ggplot(aes(x = log10(as.numeric(N_SNPs)), y = meanR2)) + geom_errorbar(aes(x=log10(as.numeric(N_SNPs)),ymin=meanR2-sdR2,ymax=meanR2+sdR2),color="#deaed2",size=1,width=0.0) + geom_point(size=6,color="black",fill="#deaed2",shape=21) +geom_hline(yintercept=0,linetype="dashed","black",size=0.5) +
+  labs(
+    y = expression(R^2),
+    x = "log10(Number of SNPs) in PRS"
+  ) + my_theme
+
+plot3=acute_accuracy_group3 %>% subset(N_SNPs %in% c("10","50","100","500","1000","2000","3000")) %>% group_by(N_SNPs) %>% dplyr::summarise(meanR2=mean(Rsq_test),sdR2=sd(Rsq_test)) %>% ggplot(aes(x = log10(as.numeric(N_SNPs)), y = meanR2)) + geom_errorbar(aes(x=log10(as.numeric(N_SNPs)),ymin=meanR2-sdR2,ymax=meanR2+sdR2),color="#D38B46",size=1,width=0.0) + geom_point(size=6,color="black",fill="#D38B46",shape=21) +geom_hline(yintercept=0,linetype="dashed","black",size=0.5) +
+  labs(
+    y = expression(R^2),
+    x = "log10(Number of SNPs) in PRS"
+  ) + my_theme
+
+total_accuracy_plot= ggdraw() + draw_plot(plot1,x=0,y=0,width=0.33,height=1) + draw_plot(plot2,x=0.33,y=0,width=0.33,height=1) + draw_plot(plot3,x=0.66,y=0,width=0.33,height=1) + theme(plot.background = element_rect("white")) +draw_plot_label(label=c("a","b","c"),x=c(0.01,0.34,0.67),y=c(1,1,1),size=35)+ theme(legend.key.width =unit(5,"cm"))
+
+
+ggsave(total_accuracy_plot,filename=paste0(figpath,"PGS_prediction_accuracy_populations_lm_GQ15.png"),width=22,height=8,dpi=500)
+
+```
+
+#Compare to the predictive accuracy of Random forest based on 1000 top GWAS markers 
+```{r}
+rf=list.files(paste0(path,"GP_results/Random_forest/"),"GQ20",full.names = T) %>% lapply(function(x)read.csv(x,header=T)  %>% mutate(Group=sub(".*GQ20_","",sub("_relat.*","",basename(x))),Trait=sub(".*0.2_","",sub("_prediction.*","",basename(x))),Index=sub(".*split_","",sub(".csv","",basename(x))))) %>% bind_rows()
+
+rf=rf %>% gather(c(Accuracy_test_top,Accuracy_test_random),key="SNPs_set",value="Test_accuracy")
+
+rf_accuracy_plot=rf %>% group_by(Trait,SNPs_set) %>% dplyr::summarize(meanR2=mean(Test_accuracy),sdR2=sd(Test_accuracy)) %>% ggplot(aes(x = SNPs_set, y = meanR2,color=SNPs_set))+
+  geom_point(size=8)+
+  geom_errorbar(
+    aes(ymin = meanR2 - sdR2, ymax = meanR2+ sdR2,color=SNPs_set),
+    width = 0.1,
+    alpha = 1,size=2
+  )+
+  theme_linedraw() +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 20, angle = 45, hjust = 0.95),
+    axis.text.y = element_text(color = "black", size = 20),
+    axis.title.x = element_text(color = "black", size = 25,margin=margin(t=-10)),
+    axis.title.y = element_text(color = "black", size = 25, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "none",
+    legend.text=element_text(color = "black", size = 25,margin=margin(b=5,t=5)),
+    legend.title=element_text(color = "black", size = 30,margin=margin(b=10))) +
+  labs(
+    y = expression(R^2),
+    x = "1000 unlinked SNPs"
+  ) + facet_wrap(~Trait,scales="free_y") + scale_x_discrete(labels= as_labeller(c("Accuracy_test_random"="Random","Accuracy_test_top"="Top candidates")))
+
+ggsave(rf_accuracy_plot,filename=paste0(figpath,"Random_forest_prediction_accuracy_GQ20.png"),width=22,height=8,dpi=500)
+```
+
+#Test difference in predictive accuracy of RF compared to PRS 
+```{r}
+prs_bleaching=prs %>% subset(Trait=="In_situ_bleaching_untransformed" & GQ=="GQ15" & Group=="Group1") %>% merge(bleaching %>% subset(Phenotype!=-9),by="IID")
+prs_mortality=prs %>% subset(Trait=="In_situ_mortality_binary" & GQ=="GQ15" & Group=="Group1") %>% merge(mortality %>% subset(Phenotype!=-9),by="IID")  %>% mutate(Phenotype=if_else(Phenotype==2,1,0))
+
+
+bleaching_accuracy=compute_accuracy(prs_bleaching)
+mortality_accuracy_auc=compute_accuracy_auc(prs_mortality)
+
+rf_bleaching=rf %>% subset(Trait=="MIG") 
+rf_mortality=rf %>% subset(Trait=="Mortality") 
+
+prs_bleaching_accuracy=bleaching_accuracy %>% subset(N_SNPs=="1000")
+prs_mortality_accuracy=mortality_accuracy_auc %>% subset(N_SNPs=="1000")
+
+wilcox.test(prs_mortality_accuracy$AUC_test,rf_mortality$Accuracy_test_top)
+
+wilcox.test(prs_bleaching_accuracy$Rsq_test,rf_bleaching$Accuracy_test_top)
+
+wilcox.test(rf_bleaching$Accuracy_test_random,rf_bleaching$Accuracy_test_top)
+```
+
+
+########## Genomic predictions using rrBLUP/ BGLR
+
+#Import the data 
+```{r}
+rrBLUP=list.files(paste0(path,"GP_results/rrBLUP"),pattern="allmarkers",full.names = T) %>% lapply(function(x)read.csv(x,header=T) %>% mutate(Group=sub("_.*","",sub(".*accuracy_20_","",basename(x))),trait=sub("_[0-9]+.*","",sub(".*_Group[0-9]_","",basename(x))),bootstrap=sub(".*_", "",sub("_all.*","", basename(x))))) %>% bind_rows()
+
+bglr=list.files(paste0(path,"GP_results/rrBLUP"),pattern="BRR_predictive_accuracy",full.names = T) %>% lapply(function(x)read.csv(x,header=T) %>% mutate(Group=sub("_.*","",sub(".*accuracy_20_","",basename(x))),trait=sub("_[0-9]+.*","",sub(".*_Group[0-9]_","",basename(x))),bootstrap=sub(".*_", "",sub("_all.*","", basename(x))))) %>% bind_rows()
+```
+
+
+#Plot accuracy of rrBLUP predictions for Chl ED50 
+```{r}
+rrBLUP$N_SNPs=as.character(rrBLUP$N_SNPs)
+rrBLUP=rrBLUP %>% mutate(N_SNPs=if_else(! N_SNPs %in% c("1000","5000","10000","50000","100000"),"all",N_SNPs))
+
+#Plot accuracy for both traits 
+host_colors=c("#CC6677","#56c4c7","#deaed2","#D38B46")
+names(host_colors)=c("Group4","Group1","Group2","Group3")
+
+accuracy_plot_Chl_ED50=rrBLUP %>% group_by(Group,trait,N_SNPs) %>%
+  summarise(across(c(Pearson_r_train, Pearson_r_test), list(mean = ~mean(.x, na.rm = TRUE),
+                                       sd   = ~sd(.x, na.rm = TRUE)))) %>% subset(trait=="Chl_ED50") %>% ggplot(aes(x = N_SNPs, y = Pearson_r_train_mean,color=Group,group=Group))+
+  geom_line(size=1,linetype="dashed",show.legend = F)+
+  geom_point(size=8)+
+  geom_errorbar(
+    aes(ymin = Pearson_r_train_mean - Pearson_r_train_sd, ymax = Pearson_r_train_mean+ Pearson_r_train_sd,color=Group),
+    width = 0.05,
+    alpha = 1,size=2
+  )+
+  theme_linedraw() +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 20, angle = 45, hjust = 0.95),
+    axis.text.y = element_text(color = "black", size = 20),
+    axis.title.x = element_text(color = "black", size = 25,margin=margin(t=0)),
+    axis.title.y = element_text(color = "black", size = 25, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "right",
+    legend.key = element_blank(),
+    legend.text=element_text(color = "black", size = 25,margin=margin(b=5,t=5)),
+    legend.title=element_text(color = "black", size = 30,margin=margin(b=10))) +
+  labs(
+    y = expression("Predictive correlation "~~italic(r)),
+    x = "Number of SNPs"
+  ) + scale_color_manual(values=host_colors,labels=as_labeller(c("Group1"="Central/Northern GBR","Group2"="Southern GBR","Group3"="NC","Group4"="CB")))
+
+ggsave(accuracy_plot_Chl_ED50,filename=paste0(figpath,"Chl_ED50_rrBLUP_prediction_accuracy_trainset.png"),width=17,height=10,dpi=500)
+
+#Same thing for the test dataset
+accuracy_plot_Chl_ED50=rrBLUP %>% group_by(Group,trait,N_SNPs) %>%
+  summarise(across(c(Pearson_r_train, Pearson_r_test), list(mean = ~mean(.x, na.rm = TRUE),
+                                       sd   = ~sd(.x, na.rm = TRUE)))) %>% subset(trait=="Chl_ED50") %>% ggplot(aes(x = N_SNPs, y = Pearson_r_test_mean,color=Group,group=Group))+
+  geom_hline(yintercept = 0,size=0.5,color="black",linetype="dashed")+
+  geom_line(size=1,linetype="dashed",show.legend = F)+
+  geom_point(size=8)+
+  geom_errorbar(
+    aes(ymin = Pearson_r_test_mean - Pearson_r_test_sd, ymax = Pearson_r_test_mean+ Pearson_r_test_sd,color=Group),
+    width = 0.1,
+    alpha = 1,size=2
+  )+
+  theme_linedraw() +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 20, angle = 45, hjust = 0.95),
+    axis.text.y = element_text(color = "black", size = 20),
+    axis.title.x = element_text(color = "black", size = 25,margin=margin(t=0)),
+    axis.title.y = element_text(color = "black", size = 25, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "none",
+    legend.key = element_blank(),
+    legend.text=element_text(color = "black", size = 25,margin=margin(b=5,t=5)),
+    legend.title=element_text(color = "black", size = 30,margin=margin(b=10))) +
+  labs(
+    y = expression("Predictive correlation "~~italic(r)),
+    x = "Number of SNPs"
+  ) + scale_color_manual(values=host_colors,labels=as_labeller(c("Group1"="Central/Northern GBR","Group2"="Southern GBR","Group3"="NC","Group4"="CB"))) + facet_wrap(~Group,ncol=1,labeller=labeller(Group=c("Group1"="Central/Northern GBR","Group2"="Southern GBR","Group3"="NC","Group4"="CB")),scales="free_y")
+
+ggsave(accuracy_plot_Chl_ED50,filename=paste0(figpath,"Chl_ED50_rrBLUP_prediction_accuracy_testset.png"),width=10,height=10,dpi=500)
+```
+
+#Do the rrBLUP plot for MIG 
+#We scale the accuracy by an optimistic and pessimistic estimate of heritability 
+```{r}
+#Same thing for the test dataset
+low_estimate=0.6
+MIG_accuracy=rrBLUP  %>% mutate(Low=Pearson_r_test/sqrt(low_estimate),High=Pearson_r_test/sqrt(high_estimate)) %>% group_by(Group,trait,N_SNPs) %>% summarise(across(c(Low, High), list(mean = ~mean(.x, na.rm = TRUE),
+                                       sd   = ~sd(.x, na.rm = TRUE))))%>%
+  pivot_longer(
+    cols = starts_with(c("Low", "High")),
+    names_to = c("Type", ".value"),
+    names_sep = "_"
+  )
+
+
+accuracy_plot_Chl_ED50= MIG_accuracy %>% subset(trait=="MIG" & Type=="Low") %>% ggplot(aes(x = N_SNPs, y = mean,color=Group,group=Group))+
+  geom_hline(yintercept = 0,size=0.5,color="black",linetype="dashed")+
+  geom_line(size=1,linetype="dashed",show.legend = F)+
+  geom_point(size=8)+
+  geom_errorbar(
+    aes(ymin = mean - sd, ymax = mean+ sd,color=Group),
+    width = 0.1,
+    alpha = 1,size=2
+  )+
+  theme_linedraw() +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 20, angle = 45, hjust = 0.95),
+    axis.text.y = element_text(color = "black", size = 20),
+    axis.title.x = element_text(color = "black", size = 25,margin=margin(t=0)),
+    axis.title.y = element_text(color = "black", size = 25, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "none",
+    legend.key = element_blank(),
+    legend.text=element_text(color = "black", size = 25,margin=margin(b=5,t=5)),
+    legend.title=element_text(color = "black", size = 30,margin=margin(b=10))) +
+  labs(
+    y = expression("Predictive correlation accuracy"~~italic(r)),
+    x = "Number of SNPs"
+  )
+
+accuracy_plot_Chl_ED50=rrBLUP %>% group_by(Group,trait,N_SNPs) %>%
+  summarise(across(c(Pearson_r_train, Pearson_r_test), list(mean = ~mean(.x, na.rm = TRUE),
+                                       sd   = ~sd(.x, na.rm = TRUE)))) %>% subset(trait=="MIG") %>% ggplot(aes(x = N_SNPs, y = Pearson_r_test_mean,color=Group,group=Group))+
+  geom_hline(yintercept = 0,size=0.5,color="black",linetype="dashed")+
+  geom_line(size=1,linetype="dashed",show.legend = F)+
+  geom_point(size=8)+
+  geom_errorbar(
+    aes(ymin = Pearson_r_test_mean - Pearson_r_test_sd, ymax = Pearson_r_test_mean+ Pearson_r_test_sd,color=Group),
+    width = 0.1,
+    alpha = 1,size=2
+  )+
+  theme_linedraw() +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 20, angle = 45, hjust = 0.95),
+    axis.text.y = element_text(color = "black", size = 20),
+    axis.title.x = element_text(color = "black", size = 25,margin=margin(t=0)),
+    axis.title.y = element_text(color = "black", size = 25, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "none",
+    legend.key = element_blank(),
+    legend.text=element_text(color = "black", size = 25,margin=margin(b=5,t=5)),
+    legend.title=element_text(color = "black", size = 30,margin=margin(b=10))) +
+  labs(
+    y = expression("Predictive correlation "~~italic(r)),
+    x = "Number of SNPs"
+  )+ scale_color_manual(values=host_colors,labels=as_labeller(c("Group1"="Central/Northern GBR","Group2"="Southern GBR","Group3"="NC","Group4"="CB"))) 
+
+ggsave(accuracy_plot_Chl_ED50,filename=paste0(figpath,"MIG_rrBLUP_prediction_accuracy_testset.png"),width=10,height=10,dpi=500)
+```
+
+#Plot BGLR predictions for Mortality 
+```{r}
+bglr$N_SNPs=as.character(bglr$N_SNPs)
+bglr=bglr %>% mutate(N_SNPs=if_else(! N_SNPs %in% c("1000","5000","10000","50000","100000"),"all",N_SNPs))
+accuracy_plot_mortality=bglr %>% subset(type=="geno_env") %>% group_by(Group,trait,N_SNPs) %>%
+  summarise(across(c(AUC_train, AUC_test), list(mean = ~mean(.x, na.rm = TRUE),
+                                       sd   = ~sd(.x, na.rm = TRUE)))) %>% ggplot(aes(x = N_SNPs, y = AUC_test_mean,group=Group),color="#9280C8")+
+  geom_hline(yintercept = 0.5,size=0.5,color="black",linetype="dashed",color="#9280C8")+
+  geom_line(size=1,linetype="dashed",show.legend = F,color="#9280C8")+
+  geom_point(size=8,color="#9280C8")+
+  geom_errorbar(
+    aes(ymin = AUC_test_mean - AUC_test_sd, ymax = AUC_test_mean+ AUC_test_sd,color=Group),
+    width = 0.1,
+    alpha = 1,size=2,color="#9280C8"
+  )+
+  theme_linedraw() +
+  theme(
+    plot.margin = margin(t=10,r=10,l=10),
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 20, angle = 45, hjust = 0.95),
+    axis.text.y = element_text(color = "black", size = 20),
+    axis.title.x = element_text(color = "black", size = 25,margin=margin(t=0)),
+    axis.title.y = element_text(color = "black", size = 25, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "none",
+    legend.key = element_blank(),
+    legend.text=element_text(color = "black", size = 25,margin=margin(b=5,t=5)),
+    legend.title=element_text(color = "black", size = 30,margin=margin(b=10))) +
+  labs(
+    y = "AUC",
+    x = "Number of SNPs"
+  )
+
+ggsave(accuracy_plot_mortality,filename=paste0(figpath,"Mortality_BGLR_prediction_accuracy_genoenv_testset.png"),width=10,height=10,dpi=500)
+```
+
+#Test whether the GEBV provides an increase in predictive accuracy compared to other predictors
+```{r}
+bglr_pred=list.files(paste0(path,"GP_results/rrBLUP"),pattern="BRR_predictions",full.names = T) %>% lapply(function(x)read.csv(x,header=T) %>% mutate(Group=sub("_.*","",sub(".*accuracy_20_","",basename(x))),trait=sub("_[0-9]+.*","",sub(".*_Group[0-9]_","",basename(x))),bootstrap=sub(".*_", "",sub("_all.*","", basename(x))))) %>% bind_rows()
+bglr_pred$N_SNPs=as.character(bglr_pred$N_SNPs)
+bglr_pred=bglr_pred %>% mutate(N_SNPs=if_else(! N_SNPs %in% c("1000","5000","10000","50000","100000"),"all",N_SNPs))
+
+symbionts=read.table(paste0(path,"GWAS_covariates/Covariates_symb_DHWcol_","Group1","_relat","0.2",".txt"),header=T)
+
+bglr_mortality_sub=bglr_pred %>%
+  subset(N_SNPs == "all") %>% merge(metadata %>% dplyr::select(wgsID_short,locationID,Depth_corrected),by="wgsID_short") %>% merge(env %>% dplyr::select(Kd490_median,Site.name,MMM_5km),by.x="locationID",by.y="Site.name") %>% merge(mortality_data %>% dplyr::select(locationID,dateSampled) %>% distinct(locationID,.keep_all = T),by="locationID") %>% mutate(location_Date=paste0(locationID,"_",dateSampled)) %>% merge(thermal_summary %>% mutate(location_Date=paste0(locality,"_",dateSampled)) %>% dplyr::select(location_Date,SST_peak,DHW_peak)) %>% merge(symbionts %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% dplyr::select(wgsID_short,Symb_PCo3,Symb_PCo4),by="wgsID_short")
+
+bglr_mortality_sub$Phenotype=bglr_mortality_sub$Y_test
+
+accuracy_multimodel=data.frame()
+for(c in unique(bglr_mortality_sub$bootstrap)){
+  sub=bglr_mortality_sub %>% subset(bootstrap==c) %>% subset(type=="geno")
+  
+  model1=glm(Phenotype ~ SST_peak+DHW_peak, data = sub, family = binomial)
+  auc1 <- auc(roc(sub$Phenotype, predict(model1, type = "response")))
+  
+  model10=glm(Phenotype ~ SST_peak+DHW_peak+pnorm(Ypred_test), data = sub, family = binomial)
+  auc10 <- auc(roc(sub$Phenotype, predict(model10, type = "response")))
+  
+  model2=glm(Phenotype ~ SST_peak+DHW_peak+Depth_corrected+Kd490_median+MMM_5km, data = sub, family = binomial)
+  auc2 <- auc(roc(sub$Phenotype, predict(model2, type = "response")))
+  
+  model3=glm(Phenotype ~ SST_peak+DHW_peak+Depth_corrected+Kd490_median+MMM_5km+Symb_PCo3+Symb_PCo4, data = sub, family = binomial)
+  auc3 <- auc(roc(sub$Phenotype, predict(model3, type = "response")))
+  
+   model4=glm(Phenotype ~ SST_peak+DHW_peak+Depth_corrected+Kd490_median+MMM_5km+Symb_PCo3+Symb_PCo4+pnorm(Ypred_test), data = sub, family = binomial)
+  auc4 <- auc(roc(sub$Phenotype, predict(model4, type = "response")))
+  
+  accuracy_multimodel=rbind(accuracy_multimodel,data.frame(CV_set=c,AUC=c(auc1,auc2,auc3,auc4,auc10),Model=c("model1","model2","model3","model4","model10")))
+}
+
+my_theme=theme_linedraw() +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 30,angle=45,hjust=0.95),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 35,margin=margin(t=0)),
+    axis.title.y = element_text(color = "black", size = 35, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "none",
+    legend.text=element_text(color = "black", size = 25,margin=margin(b=5,t=5)),
+    legend.title=element_text(color = "black", size = 30,margin=margin(b=10)))
+
+
+my_comparisons=list(c("model1", "model2"),c("model2","model3"),c("model3","model4"))
+mortality_gebv_plot_multi <- accuracy_multimodel %>% subset(Model!="model10") %>%
+  ggplot(aes(x = Model, y = AUC, fill = Model)) +
+  geom_line(aes(group = CV_set), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.95,1.01,1.05),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x = "", y = "AUC") +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0.5,1.1)) +scale_fill_manual(values = c("lightgrey","#6C8EBF", "#3E4F6E","#A67C52")) +
+  scale_x_discrete(labels = c("model1" = "peak SST\n& DHW", "model2" = "+Turbidity\n& Depth\n & MMM","model3"="+ Symbionts\nPCs","model4"="+GEBV"))
+
+ggsave(mortality_gebv_plot_multi,filename=paste0(figpath,"Mortality_GEBV_plot_multimodel_lm_GQ20.png"),width=12,height=10,dpi=500)
+
+#Show the same plot for only the comparison pf peak SST/DHW and GRBV 
+my_comparisons=list(c("model1", "model10"))
+mortality_gebv_plot_multi <- accuracy_multimodel %>% subset(Model %in% c("model1","model10")) %>%
+  ggplot(aes(x = Model, y = AUC, fill = Model)) +
+  geom_line(aes(group = CV_set), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.95,1.01,1.05),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x = "", y = "AUC") +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0.5,1.1)) +scale_fill_manual(values = c("lightgrey","#A67C52")) +
+  scale_x_discrete(labels = c("model1" = "peak SST\n& DHW", "model2" = "+Turbidity\n& Depth\n & MMM","model3"="+ Symbionts\nPCs","model4"="+GEBV","model10"="+GEBV"))
+
+ggsave(mortality_gebv_plot_multi,filename=paste0(figpath,"Mortality_GEBV_plot_GEBV_base_lm_GQ20.png"),width=6,height=10,dpi=500)
+
+#Check whether the GEBV is in the right direction 
+my_comparisons <- list(c("0", "1"))
+mortality_prs_plot <- bglr_mortality_sub %>%
+  subset(type=="geno") %>%
+  subset(N_SNPs == "all") %>%
+  ggplot(aes(x = as.factor(Phenotype), y = pnorm(Ypred_test), fill = as.factor(Phenotype))) +
+  geom_line(aes(group = bootstrap), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = 0.06,
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  ) +
+  scale_fill_manual(values = c("lightgrey", "#3E4F6E")) +
+  scale_x_discrete(labels = c("0" = "Alive", "1" = "Dead")) +
+  labs(x = "Mortality", y = "GEBV") +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(-0.05,0.1))
+
+ggsave(mortality_prs_plot,filename=paste0(figpath,"Mortality_GEBV_correlation_GQ20.png"),width=8,height=8,dpi=500)
+```
+
+#Test whether the GEBV provides an increase in predictive accuracy compared to other predictors for MIG 
+```{r}
+rrBLUP_pred=list.files(paste0(path,"GP_results/rrBLUP"),pattern="rrBLUP_predictions",full.names = T) %>% lapply(function(x)read.csv(x,header=T) %>% mutate(Group=sub("_.*","",sub(".*accuracy_20_","",basename(x))),trait=sub("_[0-9]+.*","",sub(".*_Group[0-9]_","",basename(x))),bootstrap=sub(".*_", "",sub("_all.*","", basename(x))))) %>% bind_rows()
+rrBLUP_pred$N_SNPs=as.character(rrBLUP_pred$N_SNPs)
+rrBLUP_pred=rrBLUP_pred %>% mutate(N_SNPs=if_else(! N_SNPs %in% c("1000","5000","10000","50000","100000"),"all",N_SNPs))
+
+symbionts=read.table(paste0(path,"GWAS_covariates/Covariates_symb_DHWcol_","Group1","_relat","0.2",".txt"),header=T)
+
+rrBLUP_mig_sub=rrBLUP_pred %>%
+  subset(N_SNPs == "all") %>% merge(metadata %>% dplyr::select(wgsID_short,locationID,Depth_corrected),by="wgsID_short") %>% merge(env %>% dplyr::select(Kd490_median,Site.name,MMM_5km),by.x="locationID",by.y="Site.name") %>% merge(mortality_data %>% dplyr::select(locationID,dateSampled) %>% distinct(locationID,.keep_all = T),by="locationID") %>% mutate(location_Date=paste0(locationID,"_",dateSampled)) %>% merge(thermal_summary %>% mutate(location_Date=paste0(locality,"_",dateSampled)) %>% dplyr::select(location_Date,SST_peak_before_survey,DHW_peak_before_survey)) %>% merge(symbionts %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% dplyr::select(wgsID_short,Symb_PCo3,Symb_PCo4),by="wgsID_short")
+
+rrBLUP_mig_sub$Phenotype=rrBLUP_mig_sub$Y_test
+
+accuracy_multimodel=data.frame()
+for(c in unique(rrBLUP_mig_sub$bootstrap)){
+  sub=rrBLUP_mig_sub%>% subset(bootstrap==c)
+  
+  model1=lm(Phenotype ~ SST_peak_before_survey+DHW_peak_before_survey, data = sub)
+  r21 <- summary(model1)$adj.r.squared
+  r1 <- cor(sub$Phenotype, fitted(model1))
+  
+  model10=lm(Phenotype ~ SST_peak_before_survey+DHW_peak_before_survey+Ypred_test, data = sub)
+  r210 <- summary(model1)$adj.r.squared
+  r10 <- cor(sub$Phenotype, fitted(model10))
+  
+  model2=lm(Phenotype ~ SST_peak_before_survey+DHW_peak_before_survey+Depth_corrected+Kd490_median+MMM_5km, data = sub)
+  r22 <- summary(model2)$adj.r.squared
+  r2 <- cor(sub$Phenotype, fitted(model2))
+  
+  model3=lm(Phenotype ~ SST_peak_before_survey+DHW_peak_before_survey+Depth_corrected+Kd490_median+MMM_5km+Symb_PCo3+Symb_PCo4,data=sub)
+  r23 <- summary(model3)$adj.r.squared
+  r3 <- cor(sub$Phenotype, fitted(model3))
+  
+   model4=lm(Phenotype ~ SST_peak_before_survey+DHW_peak_before_survey+Depth_corrected+Kd490_median+MMM_5km+Symb_PCo3+Symb_PCo4+Ypred_test, data = sub)
+  r24 <- summary(model4)$adj.r.squared
+  r4 <- cor(sub$Phenotype, fitted(model4))
+  
+  accuracy_multimodel=rbind(accuracy_multimodel,data.frame(CV_set=c,R2=c(r21,r22,r23,r24,r210),R=c(r1,r2,r3,r4,r10),Model=c("model1","model2","model3","model4","model10")))
+}
+
+
+my_comparisons=list(c("model1", "model2"),c("model2","model3"),c("model3","model4"))
+bleaching_gebv_plot_multi <- accuracy_multimodel %>% subset(Model!="model10") %>%
+  ggplot(aes(x = Model, y = R, fill = Model)) +
+  geom_line(aes(group = CV_set), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.75,0.81,0.87),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x="",y = expression(Predictive~correlation~italic(R))) +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0,1)) +scale_fill_manual(values = c("lightgrey","#8DAA91", "#4E7B61","#2F4F4F")) +
+  scale_x_discrete(labels = c("model1" = "peak SST\n& DHW", "model2" = "+Turbidity\n& Depth\n & MMM","model3"="+ Symbionts\nPCs","model4"="+GEBV"))
+
+ggsave(bleaching_gebv_plot_multi,filename=paste0(figpath,"Bleaching_GEBV_plot_multimodel_lm_GQ20.png"),width=12,height=10,dpi=500)
+
+
+
+#Show the same plot for only the comparison pf peak SST/DHW and GRBV 
+my_comparisons=list(c("model1", "model10"))
+bleaching_gebv_plot_multi <- accuracy_multimodel %>% subset(Model %in% c("model1","model10")) %>%
+  ggplot(aes(x = Model, y = R, fill = Model)) +
+  geom_line(aes(group = CV_set), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    paired=FALSE,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.6),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x="",y = expression(Predictive~correlation~italic(R))) +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0,1)) +scale_fill_manual(values = c("lightgrey","#2F4F4F")) +
+  scale_x_discrete(labels = c("model1" = "peak SST\n& DHW","model10"="+GEBV"))
+
+ggsave(bleaching_gebv_plot_multi,filename=paste0(figpath,"Bleaching_GEBV_plot_GEBV_base_lm_GQ20.png"),width=6,height=10,dpi=500)
+
+#Check whether the GEBV is in the right direction 
+my_comparisons <- list(c("0", "1"))
+mortality_prs_plot <- bglr_mortality_sub %>%
+  subset(type=="geno") %>%
+  subset(N_SNPs == "all") %>%
+  ggplot(aes(x = as.factor(Phenotype), y = pnorm(Ypred_test), fill = as.factor(Phenotype))) +
+  geom_line(aes(group = bootstrap), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = 0.06,
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  ) +
+  scale_fill_manual(values = c("lightgrey", "#3E4F6E")) +
+  scale_x_discrete(labels = c("0" = "Alive", "1" = "Dead")) +
+  labs(x = "Mortality", y = "GEBV") +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(-0.05,0.1))
+
+ggsave(mortality_prs_plot,filename=paste0(figpath,"Mortality_GEBV_correlation_GQ20.png"),width=8,height=8,dpi=500)
+```
+
+#Combine plots together
+#Plot the accuracy given low and high estimates of heritability based on Howells
+#Add pictures of bleached/unbleached colonies
+#Dead alive colonies
+
+
+
+###### Trash ##########
+
+
+#Plot accuracy of BGLR predictions 
+```{r}
+BGLR=list.files(paste0(path,"BGLR_results"),pattern="accuracy",full.names = T) %>% lapply(function(x)read.csv(x,header=T) %>% mutate(trait=sub("_predict.*","",basename(x)),bootstrap=sub(".*test_","",sub(".csv","",basename(x))))) %>% bind_rows()
+BGLR=BGLR %>% mutate(Model_Type=if_else(SNP_type=="GWAS candidates" & type=="geno_env","GWAS candidate + Env",if_else(SNP_type=="GWAS candidates","GWAS candidates",SNP_type)))
+#Plot accuracy for both traits 
+model_colors=c("#80A1FF","#008265","#A3ABBA")
+names(model_colors)=c("GWAS candidate + Env","GWAS candidates","Random SNPs")
+
+BGLR$N_SNPs=as.factor(BGLR$N_SNPs)
+
+accuracy_plot_Mortality=BGLR %>% group_by(trait,model,Model_Type,N_SNPs) %>% dplyr::summarize(meanA=mean(accuracy_test),sdA=sd(accuracy_test)) %>% subset(trait=="Mortality")  %>% ggplot(aes(x = N_SNPs, y = meanA,color=Model_Type))+geom_hline(yintercept=0.5,linetype="dashed","black",size=0.5)+
+  geom_line(size=2,linetype="dashed",show.legend = F)+
+  geom_point(size=5)+
+  geom_errorbar(
+    aes(ymin = meanA - sdA, ymax = meanA+ sdA,color=Model_Type),
+    width = 0.4,
+    alpha = 1,size=1
+  )+
+  theme_linedraw() +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 20, angle = 45, hjust = 0.95),
+    axis.text.y = element_text(color = "black", size = 20),
+    axis.title.x = element_text(color = "black", size = 25,margin=margin(t=0)),
+    axis.title.y = element_text(color = "black", size = 25, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "right",
+    legend.text=element_text(color = "black", size = 25,margin=margin(b=5,t=5)),
+    legend.title=element_text(color = "black", size = 30,margin=margin(b=10))) +
+  labs(
+    y = "Accuracy",
+    x = "Number of SNPs"
+  ) + facet_grid(trait~model,scales="free_x",space="free_x",labeller=labeller(model=c("BRR"="Ridge","BL"="Lasso"),trait=c("Chl_ED50"="NDVI ED50","MIG"="MIG","Mortality"="Mortality")))+
+  scale_x_discrete(
+    labels = c(
+      "1" = expression(10^0),
+      "10" = expression(10^1),
+      "100" = expression(10^2),
+      "1000" = expression(10^3),
+      "10000" = expression(10^4),
+      "440918"="all"
+    )
+  )+ scale_color_manual(values=model_colors,name="Model") + guides(color = guide_legend(override.aes = list(size = 10)))+ theme(legend.key = element_blank())+ ylim(c(0,1))
+
+ggsave(accuracy_plot_Mortality,filename=paste0(figpath,"BGLR_prediction_accuracy_Mortality.png"),width=17,height=10,dpi=500)
+
+accuracy_plot_continuous=BGLR %>% group_by(trait,model,Model_Type,N_SNPs) %>% dplyr::summarize(meanA=mean(accuracy_test),sdA=sd(accuracy_test)) %>% subset(trait!="Mortality")  %>% ggplot(aes(x = N_SNPs, y = meanA,color=Model_Type))+geom_hline(yintercept=0,linetype="dashed","black",size=0.5)+
+  geom_line(size=2,linetype="dashed",show.legend = F)+
+  geom_point(size=5)+
+  geom_errorbar(
+    aes(ymin = meanA - sdA, ymax = meanA+ sdA,color=Model_Type),
+    width = 0.4,
+    alpha = 1,size=1
+  )+
+  theme_linedraw() +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 20, angle = 45, hjust = 0.95),
+    axis.text.y = element_text(color = "black", size = 20),
+    axis.title.x = element_text(color = "black", size = 25,margin=margin(t=0)),
+    axis.title.y = element_text(color = "black", size = 25, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "right",
+    legend.text=element_text(color = "black", size = 25,margin=margin(b=5,t=5)),
+    legend.title=element_text(color = "black", size = 30,margin=margin(b=10))) +
+  labs(
+    y = expression(R^2),
+    x = "Number of SNPs"
+  ) + facet_grid(trait~model,scales="free_x",space="free_x",labeller=labeller(model=c("BRR"="Ridge","BL"="Lasso"),trait=c("Chl_ED50"="NDVI ED50","MIG"="MIG","Mortality"="Mortality")))+
+  scale_x_discrete(
+    labels = c(
+      "1" = expression(10^0),
+      "10" = expression(10^1),
+      "100" = expression(10^2),
+      "1000" = expression(10^3),
+      "10000" = expression(10^4),
+      "440918"="all"
+    )
+  )+ scale_color_manual(values=model_colors,name="Model") + guides(color = guide_legend(override.aes = list(size = 10)))+ theme(legend.key = element_blank()) 
+
+ggsave(accuracy_plot_continuous,filename=paste0(figpath,"BGLR_prediction_accuracy_MIG_ED50.png"),width=17,height=10,dpi=500)
+```
+
+
+
+#Plot expected values 
+```{r}
+r=sqrt(N*h2/((N*h2)+2*Ne*L))
+
+L=15
+Ne=1000
+df=data.frame()
+for(h2 in seq(0.1,0.9,0.1)){
+  for(N in seq(1,10000,100)){
+    r=sqrt(N*h2/((N*h2)+2*Ne*L))
+    df=rbind(df,data.frame(r=r,N=N,h2=factor(h2)))
+  }
+  
+}
+
+df %>% ggplot(aes(x=N,y=r,color=h2,group=h2)) + geom_line(size=1)
+```

@@ -206,7 +206,7 @@ genotype=fread(paste0(path,&quot;aspat_clean_all_chr_SNP_GQ&quot;,GQ,&quot;_30mi
 genotype=data.frame(genotype)
 
 #Remove individuals with missing phenotypes
-genotype=genotype %&gt;% subset(PHENOTYPE!=-9)
+genotype=genotype %&gt;% subset(PHENOTYPE!=-9) 
 
 #Covariates
 covariate=read.table(paste0(covariate_path,trait_metric,&quot;_&quot;,Group,&quot;_&quot;,&quot;genomic_prediction_covariates.txt&quot;),header=T)
@@ -214,6 +214,10 @@ rownames(covariate)=covariate$IID
 covariate=covariate[genotype$IID,]
 
 X=covariate %&gt;% dplyr::select(-c(IID))</code></pre>
+<p>#Remove redundant covariates (linear combination of others) to ensure X matrix is full rank</p>
+<pre class="r"><code>if(Group %in% c(&quot;Group2&quot;,&quot;Group3&quot;)){
+  covar=sub(&quot;\\+DHW_collection&quot;,&quot;&quot;,covar)
+}</code></pre>
 <p>#Split the dataset to perform 5-fold CV runs (we run it 20 times through the index)</p>
 <pre class="r"><code>#Create a vector of phenotype 
 Y=as.numeric(genotype[,&quot;PHENOTYPE&quot;])
@@ -232,6 +236,7 @@ folds &lt;- sample(rep(1:fold, length.out = n))</code></pre>
 <p>#Train the rrBLUP model and test on the 5th fold</p>
 <pre class="r"><code># Store results
 accuracy_results=data.frame()
+prediction_results=data.frame()
 
 for (i in 1:fold) {
     
@@ -261,6 +266,8 @@ for (i in 1:fold) {
       Y_pred_train &lt;- as.numeric(model_mixed$beta)+ Z_train %*% model_mixed$u
       Y_pred_test  &lt;- as.numeric(model_mixed$beta)+ Z_test %*% model_mixed$u
       
+      GEBV_test = Z_test %*% model_mixed$u
+      
       #Correlation coefficient
       r_test=cor(Y_pred_test,Y_test,method=&quot;pearson&quot;)
       r_train=cor(Y_pred_train,Y_train,method=&quot;pearson&quot;)
@@ -287,7 +294,19 @@ for (i in 1:fold) {
                               h2=h2,
                               N_SNPs=ncol(Z_train))
       
+      prediction_sum=data.frame(Index = index,
+                              Fold = i,
+                              Model = model,
+                              covariate=NA,
+                              trait_metric = trait_metric,
+                              Group = Group,
+                              GQ = GQ,
+                              Phenotype=Y_test,
+                              Predicted_Phenotype=Y_pred_test[,1],
+                              Predicted_GEBV= GEBV_test)
+      
       accuracy_results=rbind(accuracy_results,accuracy_sum)
+      prediction_results=rbind(prediction_results,prediction_sum)
       
     } else if (model==&quot;geno_covar&quot;){
       #Fit the model 
@@ -300,6 +319,8 @@ for (i in 1:fold) {
       #Predict GEBV 
       Y_pred_train &lt;- X_train %*% as.numeric(model_mixed$beta) + Z_train %*% model_mixed$u
       Y_pred_test  &lt;- X_test %*% as.numeric(model_mixed$beta) + Z_test %*% model_mixed$u
+      
+      GEBV_test = Z_test %*% model_mixed$u
       
       #Correlation coefficient
       r_test=cor(Y_pred_test,Y_test,method=&quot;pearson&quot;)
@@ -327,14 +348,31 @@ for (i in 1:fold) {
                               h2=h2,
                               N_SNPs=ncol(Z_train))
       
+      prediction_sum=data.frame(Index = index,
+                              Fold = i,
+                              Model = model,
+                              covariate=covar,
+                              trait_metric = trait_metric,
+                              Group = Group,
+                              GQ = GQ,
+                              Phenotype=Y_test,
+                              Predicted_Phenotype=Y_pred_test[,1],
+                              Predicted_GEBV= GEBV_test)
+      
       accuracy_results=rbind(accuracy_results,accuracy_sum)
+      prediction_results=rbind(prediction_results,prediction_sum)
     }
     
     
     
 }
 
-write.table(accuracy_results,paste0(outpath,&quot;aspat_clean_all_chr_SNP_GQ&quot;,GQ,&quot;_30mis_imiss_relat0.2_&quot;,Group,&quot;_sp_bg_imputed_maf0.05_gf95_hwe1e10_&quot;,trait_metric,&quot;_&quot;,model,&quot;_model_index&quot;,index,&quot;.txt&quot;),quote=F,row.names=F)</code></pre>
+if(model %in% c(&quot;geno&quot;,&quot;geno_covar&quot;)){
+  write.table(accuracy_results,paste0(outpath,&quot;aspat_clean_all_chr_SNP_GQ&quot;,GQ,&quot;_30mis_imiss_relat0.2_&quot;,Group,&quot;_sp_bg_imputed_maf0.05_gf95_hwe1e10_&quot;,trait_metric,&quot;_&quot;,model,&quot;_model_index&quot;,index,&quot;.txt&quot;),quote=F,row.names=F)
+  
+   write.table(prediction_results,paste0(outpath,&quot;predictions/aspat_clean_all_chr_SNP_GQ&quot;,GQ,&quot;_30mis_imiss_relat0.2_&quot;,Group,&quot;_sp_bg_imputed_maf0.05_gf95_hwe1e10_&quot;,trait_metric,&quot;_&quot;,model,&quot;_model_index&quot;,index,&quot;.txt&quot;),quote=F,row.names=F)
+  
+}</code></pre>
 <p>#Fit rrBLUP models with covariates as fixed effects and models of increasing complexity #NOTE : this is equivalent to ordinary least square regression</p>
 <p>#Covariates considered :</p>
 <p>#For acute stress assays : #Reef Site = locationID or Environmental PCs #MMM, Degree Heating Weeks at the time of sampling #Symbiont PCs #Depth</p>
@@ -402,6 +440,19 @@ if(model==&quot;env&quot; &amp; trait_metric==&quot;Chlorophyll_ED25_raw&quot;){
       X_test  &lt;- X_matrix[test_idx, , drop=FALSE]
       results2=rrBLUP_accuracy_covar(X_train,X_test,Y_train,Y_test,covar)
       
+      if(Group %in% c(&quot;Group2&quot;,&quot;Group3&quot;)){
+        
+        covar=&quot;Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3&quot;
+      
+        X_matrix &lt;- model.matrix(as.formula(paste0(&quot;~&quot;,covar)), data = X)
+        X_train &lt;- X_matrix[train_idx, , drop=FALSE]
+        X_test  &lt;- X_matrix[test_idx, , drop=FALSE]
+        results3=rrBLUP_accuracy_covar(X_train,X_test,Y_train,Y_test,covar)
+        
+        accuracy_results=rbind(accuracy_results,results1,results2,results3)
+
+        
+      }else{
       covar=&quot;Env_PC1+Env_PC2+Depth_corrected+DHW_collection&quot;
       X_matrix &lt;- model.matrix(as.formula(paste0(&quot;~&quot;,covar)), data = X)
       X_train &lt;- X_matrix[train_idx, , drop=FALSE]
@@ -409,12 +460,17 @@ if(model==&quot;env&quot; &amp; trait_metric==&quot;Chlorophyll_ED25_raw&quot;){
       results3=rrBLUP_accuracy_covar(X_train,X_test,Y_train,Y_test,covar)
       
       covar=&quot;Env_PC1+Env_PC2+Depth_corrected+DHW_collection+Symb_PCo2+Symb_PCo3&quot;
+      
       X_matrix &lt;- model.matrix(as.formula(paste0(&quot;~&quot;,covar)), data = X)
       X_train &lt;- X_matrix[train_idx, , drop=FALSE]
       X_test  &lt;- X_matrix[test_idx, , drop=FALSE]
       results4=rrBLUP_accuracy_covar(X_train,X_test,Y_train,Y_test,covar)
       
       accuracy_results=rbind(accuracy_results,results1,results2,results3,results4)
+        
+  }
+      
+      
   }
   
   write.table(accuracy_results,paste0(outpath,&quot;aspat_clean_all_chr_SNP_GQ&quot;,GQ,&quot;_30mis_imiss_relat0.2_&quot;,Group,&quot;_sp_bg_imputed_maf0.05_gf95_hwe1e10_&quot;,trait_metric,&quot;_&quot;,&quot;fixed_effects&quot;,&quot;_model_index&quot;,index,&quot;.txt&quot;),quote=F,row.names=F)

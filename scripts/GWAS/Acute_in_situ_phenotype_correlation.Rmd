@@ -11,6 +11,7 @@ knitr::opts_chunk$set(echo = TRUE)
 
 ```{r}
 library(ggplot2)
+library(patchwork)
 library(dplyr)
 library(cowplot)
 library(tidyr)
@@ -19,6 +20,7 @@ library(ggpmisc)
 library(data.table)
 library(stringr)
 library(ggeffects)
+library(openxlsx)
 ```
 
 #Load the phenotypic data
@@ -28,6 +30,7 @@ figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/GWAS/"
 
 #Import colonies metadata
 metadata=read.xlsx(paste0(path,"RECOVER_ECT1_Aspat_GEOME.xlsx"),sheet = "Samples")
+group="Group1"
 
 mortality=read.table(paste0(path,"Phenotypic_data/","In_situ_mortality_binary","_",group,".txt"),header=T)
 mortality$Mortality=mortality$Phenotype
@@ -171,12 +174,22 @@ for(metric in c("ED25_raw","6C_BLUE")){
              label = paste0("Sample size =",N_pheno_mortality,"\n","McFadden R² = ", round(pseudo_r2_bleaching_mortality , 3)),
              size=9)
   
-  total_plot=cowplot::ggdraw() +
+  if(metric=="ED25_raw"){
+    total_plot=cowplot::ggdraw() +
     draw_plot(corplot_1,x=0.01,y=0,width=0.32,height=1) +
     draw_plot(corplot_2,x=0.33,y=0,width=0.32,height=1) +
     draw_plot(corplot_3,x=0.68,y=0,width=0.32,height=1) +
     draw_plot_label(label=c("A","B","C"),x=c(0,0.33,0.66),y=c(1,1,1),size=40)+ 
     theme(legend.key.width =unit(5,"cm"),plot.background = element_rect(fill="white",color="transparent"))
+  }else{
+    total_plot=cowplot::ggdraw() +
+    draw_plot(corplot_1,x=0.01,y=0,width=0.32,height=1) +
+    draw_plot(corplot_2,x=0.33,y=0,width=0.32,height=1) +
+    draw_plot_label(label=c("D","E"),x=c(0,0.33),y=c(1,1),size=40)+ 
+    theme(legend.key.width =unit(5,"cm"),plot.background = element_rect(fill="white",color="transparent"))
+    
+  }
+  
   
   plots[[metric]]=total_plot
 }
@@ -255,21 +268,20 @@ for(metric in c("ED25_raw","6C_BLUE")){
   pred <- predict(
       pheno_mortality_glm,
       newdata = newdat,
-      type = "response",
+      type = "link",
       se.fit = TRUE
   )
   
   newdat$fit=pred$fit
   newdat$se=pred$se.fit
   
-  newdat <- newdat %>%
+  
+  pred1 <- newdat %>%
     mutate(
         predicted = plogis(fit),
         conf.low = plogis(fit - 1.96 * se),
         conf.high = plogis(fit + 1.96 * se)
-    )
-
-  pred1 <- newdat %>%
+    ) %>%
     group_by(Phenotype) %>%
     summarise(
         predicted = mean(predicted),
@@ -282,14 +294,6 @@ for(metric in c("ED25_raw","6C_BLUE")){
   corplot_1=pheno_mortality %>%
         ggplot(aes(x=Phenotype,y=Mortality))+
         geom_point( size = 5,alpha=1,position=position_jitter(width=0.05,height=0))+
-    geom_ribbon(
-        data = pred1,
-        aes(x = Phenotype,
-            ymin = conf.low,
-            ymax = conf.high),
-        inherit.aes = FALSE,
-        alpha = 0.2
-    )+
     geom_line(
         data = pred1,
         aes(x = Phenotype,
@@ -315,7 +319,7 @@ for(metric in c("ED25_raw","6C_BLUE")){
         labs(color="")+
     annotate("text",
              x = -Inf,
-             y = 0.5, 
+             y = 0.25, 
              hjust = -0.1,
              vjust = 2,
              label = paste0("Sample size =",N_pheno_mortality,"\nMcFadden R² = ", round(pseudo_r2_pheno_mortality , 3)),
@@ -327,14 +331,6 @@ for(metric in c("ED25_raw","6C_BLUE")){
   corplot_2=pheno_bleaching %>%
         ggplot(aes(x=Phenotype,y=Inverse_MIG))+
         geom_point(size = 5,alpha=1) +
-    geom_ribbon(
-        data=pred2,
-        aes(x=x,
-            ymin=conf.low,
-            ymax=conf.high),
-        inherit.aes=FALSE,
-        alpha=.2
-    )+
     geom_line(
         data=pred2,
         aes(x=x,
@@ -362,7 +358,7 @@ for(metric in c("ED25_raw","6C_BLUE")){
              y = 20, 
              hjust = -0.1,
              label = paste0("Sample size =",N_pheno_bleaching,"\n β = ", round(beta, 2),
-        "\nP = ", signif(p, 3),"\n Partial R² = ", round(partial_r2, 3)),
+        "\n p = ", signif(p, 3),"\nPartial R² = ", round(partial_r2, 3)),
              size=10)+
         labs(color="")
   
@@ -379,40 +375,29 @@ for(metric in c("ED25_raw","6C_BLUE")){
   pred <- predict(
       bleaching_mortality_glm,
       newdata = newdat,
-      type = "response",
+      type = "link",
       se.fit = TRUE
   )
   
   newdat$fit=pred$fit
   newdat$se=pred$se.fit
   
-  newdat <- newdat %>%
-    mutate(
-        predicted = plogis(fit),
-        conf.low = plogis(fit - 1.96 * se),
-        conf.high = plogis(fit + 1.96 * se)
-    )
-
   pred3<- newdat %>%
     group_by(Inverse_MIG) %>%
     summarise(
-        predicted = mean(predicted),
-        conf.low = mean(conf.low),
-        conf.high = mean(conf.high),
+      fit=mean(fit),
+      se=mean(se),
+      .groups = "drop") %>%
+    mutate(
+        predicted = plogis(fit),
+        conf.low = plogis(fit - 1.96 * se),
+        conf.high = plogis(fit + 1.96 * se),
         .groups = "drop"
     )
  
   corplot_3=bleaching_mortality %>%
         ggplot(aes(x=Inverse_MIG,y=Mortality))+
         geom_point( size = 5,alpha=1,position=position_jitter(width=0.05,height=0)) +
-    geom_ribbon(
-        data = pred3,
-        aes(x = Inverse_MIG,
-            ymin = conf.low,
-            ymax = conf.high),
-        inherit.aes = FALSE,
-        alpha = 0.2
-    ) +
     geom_line(
         data = pred3,
         aes(x = Inverse_MIG,
@@ -444,12 +429,21 @@ for(metric in c("ED25_raw","6C_BLUE")){
              label = paste0("Sample size =",N_pheno_mortality,"\n","McFadden R² = ", round(pseudo_r2_bleaching_mortality , 3)),
              size=9)
   
-  total_plot=cowplot::ggdraw() +
+  if(metric=="ED25_raw"){
+    total_plot=cowplot::ggdraw() +
     draw_plot(corplot_1,x=0.01,y=0,width=0.32,height=1) +
     draw_plot(corplot_2,x=0.33,y=0,width=0.32,height=1) +
     draw_plot(corplot_3,x=0.68,y=0,width=0.32,height=1) +
     draw_plot_label(label=c("A","B","C"),x=c(0,0.33,0.66),y=c(1,1,1),size=40)+ 
     theme(legend.key.width =unit(5,"cm"),plot.background = element_rect(fill="white",color="transparent"))
+  }else{
+    total_plot=cowplot::ggdraw() +
+    draw_plot(corplot_1,x=0.01,y=0,width=0.32,height=1) +
+    draw_plot(corplot_2,x=0.33,y=0,width=0.32,height=1) +
+    draw_plot_label(label=c("D","E"),x=c(0,0.33),y=c(1,1),size=40)+ 
+    theme(legend.key.width =unit(5,"cm"),plot.background = element_rect(fill="white",color="transparent"))
+    
+  }
   
   plots[[metric]]=total_plot
 }
@@ -460,162 +454,3 @@ both_metric_plot=plots[["ED25_raw"]]/plots[["6C_BLUE"]]
 ggsave(both_metric_plot,filename=paste0(figpath,"In_situ_phenotypes_Chlorophyll_ED25_BLUE_6C_correlations_site_centered.png"),width=30,height=20,dpi=320)
 ```
 
-
-```{r}
-path="/home/hdenis/Github/Aspat_Assoc_studies/data/"
-figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/GWAS/"
-
-#Import colonies metadata
-metadata=read.xlsx(paste0(path,"RECOVER_ECT1_Aspat_GEOME.xlsx"),sheet = "Samples")
-
-trait="Chlorophyll"
-metric="ED25_sitecentered_raw"
-group="Group1"
-
-label=gsub("_"," ",paste0(trait," ",gsub("_raw","",metric)))
-
-pheno=read.table(paste0(path,"Phenotypic_data/",trait,"_",metric,"_",group,".txt"),header=T)
-
-mortality=read.table(paste0(path,"Phenotypic_data/","In_situ_mortality_binary","_",group,".txt"),header=T) %>% subset(Phenotype!=-9)
-mortality$Mortality=mortality$Phenotype
-mortality$Mortality[mortality$Mortality==1]=0
-mortality$Mortality[mortality$Mortality==2]=1
-
-bleaching=read.table(paste0(path,"Phenotypic_data/","In_situ_MIG_raw","_",group,".txt"),header=T) %>% subset(Phenotype!=-9)
-bleaching$MIG=bleaching$Phenotype
-
-#Also site-center bleaching and mortality estimates
-bleaching$locationID=sub("_.*","",sub(".*Aspat_","",bleaching$IID))
-pheno_lm=lm(MIG~locationID,data=bleaching)
-residuals=resid(pheno_lm)
-bleaching$MIG=mean(bleaching$MIG,na.rm=T)+residuals
-
-mortality$locationID=sub("_.*","",sub(".*Aspat_","",mortality$IID))
-pheno_glm=glm(Mortality~locationID,data=mortality,family=binomial)
-residuals=resid(pheno_glm,type="response")
-mortality$Mortality=residuals
-```
-
-```{r}
-pheno_mortality=pheno %>% subset(Phenotype!=-9) %>% 
-  merge(mortality %>% subset(Phenotype!=-9) %>% dplyr::select(IID,Mortality),by="IID")
-
-pheno_bleaching=pheno %>% subset(Phenotype!=-9) %>% 
-  merge(bleaching %>% subset(Phenotype!=-9) %>% dplyr::select(IID,MIG),by="IID")
-
-bleaching_mortality=mortality %>% subset(Phenotype!=-9) %>% 
-  merge(bleaching %>% subset(Phenotype!=-9) %>% dplyr::select(IID,MIG),by="IID")
-
-corplot_1=pheno_mortality %>%
-      ggplot(aes(x=Phenotype,y=Mortality))+
-      geom_point( size = 5,alpha=1) +
-      geom_smooth(method='lm', formula= y~x,size=1.5) + 
-      theme_classic()+
-      labs(x=label,y="Mortality site-centered")+
-      theme(axis.text.x=element_text(size=30,color="black"),
-            axis.text.y=element_text(size=30,color="black"),
-            axis.title.x = element_text(size=30,color="black"),
-            axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
-            legend.text=element_text(size=25,color="black"),
-            legend.position ="none",
-            legend.background = element_rect(fill = "transparent"),
-            panel.background = element_rect(colour = "transparent", size=1.5),
-            strip.text=element_text(size=30,color="black"),
-            strip.background = element_rect(fill="white",color="black"),
-            axis.ticks.length = unit(0.3, "cm"),
-            axis.ticks = element_line(size = 1),
-            legend.key.width =  unit(1,"cm"))+
-      stat_cor(
-      show.legend = F,
-      method = "pearson",
-      label.x.npc = "left",
-      label.y.npc = "bottom",
-      color="black",
-      size = 8,
-      digits = 3,
-      aes(label = paste(
-        ..r.label..,  # correlation coefficient
-        ..p.label..,  # p-value
-        sep = "~`,`~"
-      ))
-    )
-      
-corplot_2=pheno_bleaching %>%
-      ggplot(aes(x=Phenotype,y=MIG))+
-      geom_point( size = 5,alpha=1) +
-      geom_smooth(method='lm', formula= y~x,size=1.5) + 
-      theme_classic()+
-      labs(x=label,y="MIG")+
-      theme(axis.text.x=element_text(size=30,color="black"),
-            axis.text.y=element_text(size=30,color="black"),
-            axis.title.x = element_text(size=30,color="black"),
-            axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
-            legend.text=element_text(size=25,color="black"),
-            legend.position ="none",
-            legend.background = element_rect(fill = "transparent"),
-            panel.background = element_rect(colour = "transparent", size=1.5),
-            strip.text=element_text(size=30,color="black"),
-            strip.background = element_rect(fill="white",color="black"),
-            axis.ticks.length = unit(0.3, "cm"),
-            axis.ticks = element_line(size = 1),
-            legend.key.width =  unit(1,"cm"))+
-      stat_cor(
-      show.legend = F,
-      method = "pearson",
-      label.x.npc = "left",
-      label.y.npc = "bottom",
-      color="black",
-      size = 8,
-      digits = 3,
-      aes(label = paste(
-        ..r.label..,  # correlation coefficient
-        ..p.label..,  # p-value
-        sep = "~`,`~"
-      ))
-    )+
-      labs(color="")
-
-corplot_3=bleaching_mortality %>%
-      ggplot(aes(x=MIG,y=Mortality))+
-      geom_point( size = 5,alpha=1) +
-      geom_smooth(method='lm', formula= y~x,size=1.5) + 
-      theme_classic()+
-      labs(x="MIG site-centered",y="Mortality site-centered")+
-      theme(axis.text.x=element_text(size=30,color="black"),
-            axis.text.y=element_text(size=30,color="black"),
-            axis.title.x = element_text(size=30,color="black"),
-            axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
-            legend.text=element_text(size=25,color="black"),
-            legend.position ="none",
-            legend.background = element_rect(fill = "transparent"),
-            panel.background = element_rect(colour = "transparent", size=1.5),
-            strip.text=element_text(size=30,color="black"),
-            strip.background = element_rect(fill="white",color="black"),
-            axis.ticks.length = unit(0.3, "cm"),
-            axis.ticks = element_line(size = 1),
-            legend.key.width =  unit(1,"cm"))+
-      labs(color="")+
-      stat_cor(
-      show.legend = F,
-      method = "pearson",
-      label.x.npc = "left",
-      label.y.npc = "bottom",
-      color="black",
-      size = 8,
-      digits = 3,
-      aes(label = paste(
-        ..r.label..,  # correlation coefficient
-        ..p.label..,  # p-value
-        sep = "~`,`~"
-      ))
-    )
-
-total_plot=cowplot::ggdraw() +
-  draw_plot(corplot_1,x=0.01,y=0,width=0.32,height=1) +
-  draw_plot(corplot_2,x=0.33,y=0,width=0.32,height=1) +
-  draw_plot(corplot_3,x=0.68,y=0,width=0.32,height=1) +
-  draw_plot_label(label=c("A","B","C"),x=c(0,0.33,0.66),y=c(1,1,1),size=40)+ 
-  theme(legend.key.width =unit(5,"cm"),plot.background = element_rect(fill="white",color="transparent"))
-  
-ggsave(total_plot,filename=paste0(figpath,"In_situ_phenotypes_",trait,"_",metric,"_correlations.png"),width=30,height=12,dpi=320)
-```

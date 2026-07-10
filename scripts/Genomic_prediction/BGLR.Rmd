@@ -86,6 +86,7 @@ burnIn=2000
 
 # Store results
 accuracy_results=data.frame()
+prediction_results=data.frame()
 
 for (i in 1:fold) {
     
@@ -138,7 +139,18 @@ for (i in 1:fold) {
                               AUC_test = AUC_test,
                               N_SNPs=ncol(Z))
       
+      prediction_sum=data.frame(Index = index,
+                              Fold = i,
+                              Model = model,
+                              covariate=NA,
+                              trait_metric = trait_metric,
+                              Group = Group,
+                              GQ = GQ,
+                              Phenotype=Y[test_idx],
+                              Predicted_Proba=p_hat[test_idx])
+      
       accuracy_results=rbind(accuracy_results,accuracy_sum)
+      prediction_results=rbind(prediction_results,prediction_sum)
       
     } else if (model=="geno_covar"){
       
@@ -180,12 +192,30 @@ for (i in 1:fold) {
                               AUC_test = AUC_test,
                               N_SNPs=ncol(Z))
       
+      prediction_sum=data.frame(Index = index,
+                              Fold = i,
+                              Model = model,
+                              covariate=covar,
+                              trait_metric = trait_metric,
+                              Group = Group,
+                              GQ = GQ,
+                              Phenotype=Y[test_idx],
+                              Predicted_Proba=p_hat[test_idx])
+      
       accuracy_results=rbind(accuracy_results,accuracy_sum)
+      prediction_results=rbind(prediction_results,prediction_sum)
+      
     }
     
 }
 
-write.table(accuracy_results,paste0(outpath,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_",model,"_model_index",index,".txt"),quote=F,row.names=F)
+if(model %in% c("geno_covar","geno")){
+  write.table(accuracy_results,paste0(outpath,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_",model,"_model_index",index,".txt"),quote=F,row.names=F)
+  
+  write.table(prediction_results,paste0(outpath,"predictions/aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_",model,"_model_index",index,".txt"),quote=F,row.names=F)
+  
+}
+
 
 ```
 

@@ -1,0 +1,126 @@
+---
+title: "GO_terms_permutations"
+author: "Hugo DENIS"
+date: "2025-10-09"
+output: html_document
+params: 
+  Group: "1"
+  minboot: 1
+  maxboot: 20
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+#Load packages
+```{r}
+library(dplyr)
+library(tidyr)
+library(IRanges)
+```
+
+#Convert input parameters to be read in the script 
+```{r}
+Group=as.character(params$Group)
+minboot=as.numeric(params$minboot)
+maxboot=as.numeric(params$maxboot)
+```
+
+#Alternative version using only intragenic SNPs
+```{r}
+path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_outputs/RDA/"
+outpath="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_outputs/GO_results/"
+  
+amil_v3=readRDS(paste0("/home/hdenis/","Annot_V3.3.rds"))
+cds_mapping=read.table(paste0("/home/hdenis/","NCBI_REFseq_assemblyID_mapping.txt"),header=T)
+newcds_mapping=read.table(paste0("/home/hdenis/","newgenes_amilv2_NCBI.txt"),header=T)
+  
+type="RDA"
+#type="pRDA_host_pcs"
+GQ="15"
+r="0.2"
+rda1=read.table(paste0(path,"RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,".txt"),header=T) %>% mutate(pos=as.numeric(sub(".*:","",sub("\\[.*","",locus))),chr=sub(":.*","",locus))
+
+
+
+boot_list=seq(minboot,maxboot)
+
+for(b in boot_list){
+  
+  rda=rda1
+  rda$p.values=sample(rda$p.values)
+  rda=rda  %>% arrange(p.values) %>% slice_head(n=10000)
+  
+  #Annotate SNPs with genes in their proximity 
+  r="0.2"
+  SIZE=10000
+  
+  #First for each SNP find the genes located within +/- 10kb of their position
+  genes_significance=data.frame()
+  for(i in 1:nrow(rda)){
+    close_genes=amil_v3 %>% filter(seqid==rda$chr[i],end>rda$pos[i]-SIZE,start<rda$pos[i]+SIZE) %>% mutate(size=end-start)
+    
+    #If a gene is known in this region 
+    if(nrow(close_genes)>0){
+        #Test whether SNP is in a gene
+      inGene=any(close_genes$start <= rda$pos[i] & close_genes$end >= rda$pos[i])
+      
+      #To avoid introducing a bias we retain all genes within this window, even if the SNP is intragenic 
+      
+      #If there are overlaps : multiple annotations of the same gene only keep the longest 
+      ir <- IRanges(start = close_genes$start, end = close_genes$end)
+      red <- reduce(ir, with.revmap = TRUE)
+      grp <- mcols(red)$revmap
+      
+      #Prioritize cds that were annotated in the v2 if there is an overlap
+      priority <- ifelse(!is.na(close_genes$ID_V2), 1, 0)
+      
+      keep <- sapply(grp, function(idx) {
+    idx[which.max(priority[idx] * 1e6 + width(ir[idx]))] 
+    # multiplying priority ensures it outweighs width
+  })
+      #keep <- sapply(grp, function(idx) idx[which.max(width(ir[idx]))])
+      collapsed_genes <- close_genes[keep, ]
+      
+      #Remove CDS that completely lack annotation from either helixer or mogsa
+      collapsed_genes=collapsed_genes %>% filter(!is.na(helix_UniKB) | !is.na(mogsa_UniKB) | !is.na(ID_V2))
+      
+      #If they are not all missing
+      if(nrow(collapsed_genes)>0){
+         #1.Get the corresponding NCBI GeneID for genes in the v2
+        amil_v2genes=collapsed_genes %>% subset(!is.na(ID_V2)) %>% merge(cds_mapping %>% dplyr::select(RefSeq,GeneID) %>% distinct(RefSeq,GeneID),by.x="ID_V2",by.y="RefSeq")
+        
+        #If multiple CDS are present from the same locus, retain only one version of the GeneID
+        amil_v2genes=amil_v2genes %>% distinct(GeneID,.keep_all = T)
+        
+        #2.For genes not in the v2 get their GeneID from the custom file 
+        newgenes=collapsed_genes %>% subset(is.na(ID_V2)) %>%   
+        mutate(
+          UniKB = coalesce(mogsa_UniKB, helix_UniKB)
+        ) %>% merge(newcds_mapping,by="UniKB") %>% distinct(GeneID,.keep_all = T)
+        
+        #3. Merge everything together, with the information necessary for SetRank
+        if(nrow(amil_v2genes)>0 | nrow(newgenes)>0){
+          gene_info=data.frame(locus=rda$locus[i],q.values=rda$q.values[i],GeneID=c(amil_v2genes$GeneID,newgenes$GeneID))
+        }
+        
+        
+        #Add to the rest of the data
+        genes_significance=rbind(genes_significance,gene_info)
+        
+        
+        
+      }
+      
+     
+    }
+}
+
+saveRDS(genes_significance,paste0(outpath,"Top_Genes_Group",Group,"_GQ",GQ,"_",type,"_boot_",b,".rds"))
+  
+}
+
+```
+```
+

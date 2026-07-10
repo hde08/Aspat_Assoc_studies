@@ -25,7 +25,7 @@
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
 #SBATCH --cpus-per-task=1		# number of cores per job
 
-#SBATCH --array=1       	# job array
+#SBATCH --array=1      	# job array
 
 ### Ressources
 
@@ -98,9 +98,9 @@ METRIC="ED25_raw"
 #METRIC="ED25_sitecentered_raw"
 #METRIC="6C_sitecentered_raw"
 
-TRAIT="In_situ_MIG"
-METRIC="raw"
-##
+#TRAIT="In_situ_MIG"
+#METRIC="raw"
+###
 #TRAIT="In_situ_mortality"
 #METRIC="binary"
 
@@ -151,9 +151,6 @@ else
   plink --vcf "${GENO_DIR}${VCF}.vcf.gz" --allow-extra-chr --const-fid --recode --out "${OUTDIR}${VCF}"
   
 fi
-
-rm "${OUTDIR}${VCF}.log"
-rm "${OUTDIR}${VCF}.nosex"
 
 #2. Insert phenotype values in the ped file 
 

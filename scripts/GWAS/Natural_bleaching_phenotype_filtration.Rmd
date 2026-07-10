@@ -41,7 +41,27 @@ meta_colony=read.xlsx(paste0(path,"RECOVER_ECT1_Aspat_GEOME.xlsx"),sheet = "Samp
 
 #In-situ bleaching and mortality data from A. spathulata 
 #Subset from https://doi.org/10.21203/rs.3.rs-7863661/v1
+# pheno_data=read.csv(paste0(path,"Phenotypic_data/Mortality_2025_ahya_aspat_aken.csv")) %>% subset(Species=="A. spathulata")
+# 
+# pheno_data$locationID[pheno_data$locationID=="Pelorus"]="PAPE"
+# pheno_data$locationID[pheno_data$locationID=="Moore"]="ONMO"
+# pheno_data$locationID[pheno_data$locationID=="North Direction"]="NDIR"
+# pheno_data$locationID[pheno_data$locationID=="Martin"]="MART"
+# pheno_data$locationID[pheno_data$locationID=="Mackay"]="MACK"
+# pheno_data$locationID[pheno_data$locationID=="Fitzroy"]="FITI"
+# pheno_data$locationID[pheno_data$locationID=="Davies"]="OCDA"
+# pheno_data$locationID[pheno_data$locationID=="Chicken"]="OCCH"
+# pheno_data$locationID[pheno_data$locationID=="Kelso"]="KELS"
+# pheno_data$locationID[pheno_data$locationID=="St Crispin"]="STCR"
+# pheno_data$locationID[pheno_data$locationID=="Hick"]="HICK"
+# pheno_data$locationID[pheno_data$locationID=="No Name"]="NONA"
+
+#write.csv(pheno_data,paste0(path,"Phenotypic_data/Mortality_Bleaching_2023_2024_aspat.csv"),row.names=F)
+
 pheno_data=read.csv(paste0(path,"Phenotypic_data/Mortality_Bleaching_2023_2024_aspat.csv"))
+pheno_data$MIG=pheno_data$MIG_standardised....
+
+pheno_data$dateSampled=as.Date(pheno_data$dateSampled,format="%Y-%m-%d")
 
 #SST data during the 2023-2024 bleaching event
 sst=read.csv(paste0(path,"Env_data/Coralwatch_v3.1_sst_2023_2024_bleaching.csv"),header=T)
@@ -51,12 +71,12 @@ dhw=read.csv(paste0(path,"Env_data/Coralwatch_daily_DHW_2023_2024_bleaching.csv"
 dhw$Date=as.Date(dhw$Date)
 
 #Correspondance old vs recent nomenclature
-site_id=data.frame(locality_short=c("Pelorus East","Moore","North Direction","Martin","Mackay","Fitzroy Island","Davies","Chicken","Kelso","St Crispin","Hicks","No Name"),locationID=c("PAPE","ONMO","NDIR","MART","MACK","FITI","OCDA","OCCH","KELS","STCR","HICK","NONA"))
+# site_id=data.frame(locality_short=c("Pelorus East","Moore","North Direction","Martin","Mackay","Fitzroy Island","Davies","Chicken","Kelso","St Crispin","Hicks","No Name"),locationID=c("PAPE","ONMO","NDIR","MART","MACK","FITI","OCDA","OCCH","KELS","STCR","HICK","NONA"))
 
 #Thermal metrics summary from the bleaching event 
 thermal_summary=read.csv(paste0(path,"Env_data/Coralwatch_2023_2024_bleaching_summary.csv"),header=T)
 thermal_summary$locality[thermal_summary$locality=="Pelorus"]="Pelorus East"
-thermal_summary=thermal_summary %>% merge(site_id,by.x="locality",by.y="locality_short") %>% merge(meta_colony%>% dplyr::select(locationID,decimalLatitude) %>% distinct(locationID,.keep_all = T),by="locationID")%>% arrange(desc(decimalLatitude))
+thermal_summary=thermal_summary %>% merge(meta_colony%>% dplyr::select(locationID,decimalLatitude) %>% distinct(locationID,.keep_all = T),by="locationID")%>% arrange(desc(decimalLatitude))
 
 #Long term environmental data
 env_data=read.csv(paste0(path,"Env_data/RECOVER_ECT1_Aspat_env_metrics.csv"))
@@ -100,7 +120,8 @@ length(unique(pheno_data$individualID))
 #Visualize distribution of the raw data 
 ```{r}
 #Visualize distribution of bleaching and mortality data
-hist_bleaching=pheno_data %>% ggplot(aes(x=MIG)) + 
+hist_bleaching=pheno_data %>% 
+  ggplot(aes(x=MIG)) + 
   geom_histogram(colour="black",fill="lightblue",position="identity",bins=20) + 
   theme_classic()+ 
   theme(axis.text.x = element_text(size=20,color="black"),
@@ -117,7 +138,8 @@ hist_bleaching=pheno_data %>% ggplot(aes(x=MIG)) +
         strip.text = element_text(size=25)) +
   labs(x="Raw Mean Intensity Gray (MIG)",y="#")
 
-hist_mortality=pheno_data %>% ggplot(aes(x=Mortality)) + 
+hist_mortality=pheno_data %>% 
+  ggplot(aes(x=Mortality)) + 
   geom_histogram(colour="black",fill="lightyellow",position="identity",bins=20) + 
   theme_classic()+ 
   theme(axis.text.x = element_text(size=20,color="black"),
@@ -147,6 +169,7 @@ field_date=data.frame(Fieldtrip=c("February","March","September","November"),mea
 dhw$time=as.POSIXct(dhw$Date)
 sst$time=as.POSIXct(sst$Date)
 
+site_subset_short=c("Chicken","Davies","Fitzroy Island" ,"Hicks","Kelso" ,"Mackay",   "Martin","Moore" ,"No Name"   ,      "North Direction" ,"Pelorus East"   , "St Crispin" )
 
 
 coeff=2
@@ -188,14 +211,14 @@ sst_dhw_plot=sst_plot=ggplot()+
                                            size=0.8,
                                            linetype="solid",
                                            data=dhw %>% subset(locality %in% site_subset_short)) + 
-  geom_hline(yintercept =mean(meta_colony$MMM_5km[meta_colony$locationID %in% site_subset_short])+1,
+  geom_hline(yintercept =mean(meta_colony$MMM_5km[meta_colony$locationID %in% unique(pheno_data$locationID)])+1,
              size=1,
              linetype="dashed",
              colour="black") + 
   scale_color_brewer(palette = "Set3")
 
 
-bleaching_prop=pheno_data %>% merge(meta_colony %>% dplyr::select(locality,locationID,decimalLatitude) %>% distinct(locationID,.keep_all = T),by="locality") %>% arrange(desc(decimalLatitude))
+bleaching_prop=pheno_data %>% merge(meta_colony %>% dplyr::select(locationID,decimalLatitude) %>% distinct(locationID,.keep_all = T),by="locationID") %>% arrange(desc(decimalLatitude))
 bleaching_prop$locationID=factor(bleaching_prop$locationID,levels=unique(bleaching_prop$locationID))
 
 
@@ -228,11 +251,11 @@ bleaching_plot=bleaching_prop %>% subset(dateSampled<as.Date("2024-06-01")) %>% 
 mortality_prop <- pheno_data %>%
   mutate(Mortality_cat = if_else(Mortality < 0.05, "A",
                                  if_else(Mortality > 0.95, "D", NA_character_))) %>%
-  filter(!is.na(Mortality_cat)) %>% subset(Mortality_cat!="A" | dateSampled>as.Date("2024-06-01")) %>% count(locality, Mortality_cat) %>%
-  group_by(locality) %>%
-  mutate(proportion = n / sum(n)) %>% merge(meta_colony %>% dplyr::select(locationID,decimalLatitude,locality) %>% distinct(locationID,.keep_all = T),by="locality") %>% arrange(desc(decimalLatitude))
+  filter(!is.na(Mortality_cat)) %>% subset(Mortality_cat!="A" | dateSampled>as.Date("2024-06-01")) %>% count(locationID, Mortality_cat) %>%
+  group_by(locationID) %>%
+  mutate(proportion = n / sum(n)) %>% merge(meta_colony %>% dplyr::select(decimalLatitude,locationID) %>% distinct(locationID,.keep_all = T),by="locationID") %>% arrange(desc(decimalLatitude))
 
-mortality_prop=rbind(mortality_prop,data.frame(locality="Davies",Mortality_cat="A",n=0,proportion=0,locationID="OCDA",decimalLatitude=-18.825987))
+mortality_prop=rbind(mortality_prop,data.frame(locationID="OCDA",Mortality_cat="A",n=0,proportion=0,decimalLatitude=-18.825987))
 mortality_prop$locationID=factor(mortality_prop$locationID,levels=unique(bleaching_prop$locationID))
 
   
@@ -305,7 +328,7 @@ thermal_plot <- ggplot() +
   
   # DHW tiles with magma
   geom_tile(data = lines_dhw, aes(x = locationID, y = type, fill = value), color = "white") +
-  scale_fill_viridis_c(option = "magma", name = "DHW") +
+  scale_fill_viridis_c(option = "magma", name = "DHW",guide=guide_colorbar(order=2)) +
   
   facet_wrap(~ measure, ncol = 1, scales = "free_y") +
   theme_classic() +
@@ -323,7 +346,7 @@ thermal_plot <- ggplot() +
 
 #Arrange plots using patchwork
 library(patchwork)
-pheno_data=pheno_data %>% merge(meta_colony %>% dplyr::select(locality,locationID) %>% distinct(locationID,.keep_all = T),by="locality")
+
 
 x_levels <- unique(thermal_summary$locationID)
 mortality_plot <- mortality_plot + scale_x_discrete(limits = x_levels)+ theme(axis.text.x = element_blank(), axis.title.x = element_blank(),axis.ticks.x=element_blank())
@@ -363,6 +386,8 @@ mortality_data %>% subset(individualID %in% duplicates)
 #Remove duplicated data
 mortality_data <- mortality_data[!duplicated(mortality_data$individualID), ]
 
+mortality_data_filtered=mortality_data %>% subset(!locationID %in% flooded_sites)
+
 #Check number of colonies in each mortality category 
 sum(mortality_data$Mortality_cat=="A") #ALive
 sum(mortality_data$Mortality_cat=="D") #Dead
@@ -388,15 +413,15 @@ duplicates=bleaching_data$individualID[duplicated(bleaching_data$individualID)]
 dup=bleaching_data %>% subset(individualID %in% duplicates) %>% arrange(individualID)
 
 #Some colonies were surveyed twice at North Direction
-boxplot(
-  MIG ~ dateSampled,
-  data = dup,
-  subset = dateSampled %in% c("2024-03-07", "2024-03-19"),
-  names = c("Time1", "Time2"),
-  main = "MIG by Sampling Date",
-  xlab = "Sampling Time",
-  ylab = "MIG"
-)
+# boxplot(
+#   MIG ~ dateSampled,
+#   data = dup,
+#   subset = dateSampled %in% c("2024-03-07", "2024-03-19"),
+#   names = c("Time1", "Time2"),
+#   main = "MIG by Sampling Date",
+#   xlab = "Sampling Time",
+#   ylab = "MIG"
+# )
 #MIG has increased significantly at time 2 (e.g. colonies more bleached thus we will retain the second point data )
 bleaching_data=bleaching_data %>% subset(!individualID %in% dup$individualID | dateSampled=="2024-03-19")
 
@@ -404,7 +429,7 @@ bleaching_data=bleaching_data %>% subset(!individualID %in% dup$individualID | d
 bleaching_data %>% group_by(locationID) %>% dplyr::summarise(n_distinct(individualID))
 
 #Check distribution of the MIG
-hist(bleaching_data$MIG,breaks=20)
+#hist(bleaching_data$MIG,breaks=20)
 shapiro.test(bleaching_data$MIG) #Almost normally distributed 
 
 print("Final sample size:")
@@ -419,9 +444,19 @@ bleaching_data$Invert_MIG=100-bleaching_data$MIG
 genomic_path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
 
 indivs=intersect(list.files(genomic_path,"aspat_clean_filtered_2_relat0.2_",full.names=T),
-                 list.files(genomic_path,".filelist.txt",full.names=T)) %>% lapply(function(x)read.table(x,col.names=c("IID")) %>% mutate(r=sub(".*relat","",sub("_Group.*","",basename(x))),Group=sub(".*relat0.2_","",sub(".filelist.*","",basename(x))))) %>% bind_rows()
+                 list.files(genomic_path,".filelist.txt",full.names=T))
+
+indivs=indivs[!grepl("plink",indivs)] %>% lapply(function(x)read.table(x,col.names=c("IID")) %>% mutate(r=sub(".*relat","",sub("_Group.*","",basename(x))),Group=sub(".*relat0.2_","",sub(".filelist.*","",basename(x))))) %>% bind_rows()
 
 mortality_GWAS=indivs %>% subset(Group=="Group1") %>% mutate(wgsID_short=sub(".*Aspat_","",IID)) %>% merge(meta_colony %>% mutate(wgsID_short=sub(".*Aspat_","",materialSampleID)),by="wgsID_short") %>% merge(meta_id,by="wgsID_short")%>% merge(mortality_data  %>% subset(!locationID %in% flooded_sites) %>% dplyr::select(individualID,Mortality_cat),by.x="eventID",by.y="individualID",all.x=T) %>% mutate(FID=0)
+
+mortality_GWAS_observation_dates=mortality_GWAS=indivs %>% subset(Group=="Group1") %>% mutate(wgsID_short=sub(".*Aspat_","",IID)) %>% merge(meta_colony %>% mutate(wgsID_short=sub(".*Aspat_","",materialSampleID)),by="wgsID_short") %>% merge(mortality_data  %>% mutate(wgsID_short=paste0(locationID,sub("Aspat","",individualID))) %>% subset(!locationID %in% flooded_sites) %>% dplyr::select(wgsID_short,Mortality_cat,dateSampled),by="wgsID_short",all.x=T) %>% mutate(FID=0)
+
+mortality_GWAS_observation_dates=mortality_GWAS_observation_dates %>% mutate(Phenotype=if_else(Mortality_cat=="A",1,if_else(is.na(Mortality_cat),-9,2)))
+mortality_GWAS_observation_dates$Phenotype[is.na(mortality_GWAS$Phenotype)]=-9
+
+mortality_GWAS_observation_dates=mortality_GWAS_observation_dates%>% dplyr::select(FID,IID,Phenotype,dateSampled)
+write.table(mortality_GWAS_observation_dates,paste0(path,"Phenotypic_data/","Sampling_dates_In_situ_mortality_binary_Group1.txt"),quote=F,row.names=F)
 
 #Convert mortality to binary trait
 #1=dead (cases)
@@ -434,13 +469,70 @@ mortality_GWAS$Phenotype[is.na(mortality_GWAS$Phenotype)]=-9
 mortality_GWAS=mortality_GWAS %>% dplyr::select(FID,IID,Phenotype)
 write.table(mortality_GWAS,paste0(path,"Phenotypic_data/","In_situ_mortality_binary_Group1.txt"),quote=F,row.names=F)
 
+bleaching_GWAS=indivs %>% subset(Group=="Group1") %>% mutate(wgsID_short=sub(".*Aspat_","",IID)) %>% merge(meta_colony %>% mutate(wgsID_short=sub(".*Aspat_","",materialSampleID)),by="wgsID_short") %>% merge(bleaching_data %>% mutate(wgsID_short=paste0(locationID,sub("Aspat_","",individualID))) %>% subset(!locationID %in% flooded_sites) %>% dplyr::select(wgsID_short,MIG),by="wgsID_short",all.x=T) %>% mutate(FID=0,Phenotype=MIG) 
 
-bleaching_GWAS=indivs %>% subset(Group=="Group1") %>% mutate(wgsID_short=sub(".*Aspat_","",IID)) %>% merge(meta_colony %>% mutate(wgsID_short=sub(".*Aspat_","",materialSampleID)),by="wgsID_short") %>% merge(meta_id,by="wgsID_short")%>% merge(bleaching_data %>% subset(!locationID %in% flooded_sites) %>% dplyr::select(individualID,MIG),by.x="eventID",by.y="individualID",all.x=T) %>% mutate(FID=0,Phenotype=MIG) 
+bleaching_GWAS_observation_dates=indivs %>% subset(Group=="Group1") %>% mutate(wgsID_short=sub(".*Aspat_","",IID)) %>% merge(meta_colony %>% mutate(wgsID_short=sub(".*Aspat_","",materialSampleID)),by="wgsID_short") %>% merge(bleaching_data %>% mutate(wgsID_short=paste0(locationID,sub("Aspat","",individualID))) %>% subset(!locationID %in% flooded_sites) %>% dplyr::select(wgsID_short,MIG,dateSampled),by="wgsID_short",all.x=T) %>% mutate(FID=0,Phenotype=MIG) 
 
 bleaching_GWAS$Phenotype[is.na(bleaching_GWAS$Phenotype)]=-9
+bleaching_GWAS_observation_dates$Phenotype[is.na(bleaching_GWAS_observation_dates$Phenotype)]=-9
 
 bleaching_GWAS=bleaching_GWAS %>% dplyr::select(FID,IID,Phenotype)
 write.table(bleaching_GWAS,paste0(path,"Phenotypic_data/","In_situ_MIG_raw_Group1.txt"),quote=F,row.names=F)
+
+bleaching_GWAS_observation_dates=bleaching_GWAS_observation_dates %>% dplyr::select(FID,IID,Phenotype,dateSampled)
+write.table(bleaching_GWAS_observation_dates,paste0(path,"Phenotypic_data/","Sampling_dates_In_situ_MIG_raw_Group1.txt"),quote=F,row.names=F)
+```
+
+
+#Visualize distribution of the filtered data 
+```{r}
+MIG=read.table(paste0(path,"Phenotypic_data/","In_situ_MIG_raw_Group1.txt"),header=T) %>% subset(Phenotype!=-9)
+
+#Visualize distribution of bleaching and mortality data
+hist_bleaching=MIG %>% 
+  ggplot(aes(x=Phenotype)) + 
+  geom_histogram(colour="black",fill="lightblue",position="identity",bins=20) + 
+  theme_classic()+ 
+  theme(axis.text.x = element_text(size=20,color="black"),
+        axis.text.y = element_text(size=20,color="black"),
+        axis.title.y = element_text(size=20,color="black"),
+        axis.title.x = element_text(size=20,color="black"),
+        legend.text=element_text(size=20,color="black"),
+        legend.title=element_text(size=20,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),
+        panel.border=element_rect(colour="black",fill=NA,linewidth =0.5),
+        legend.key.width = unit(5,"mm"),
+        legend.key.height=unit(15,"mm"),
+        strip.text = element_text(size=25)) +
+  labs(x="Pigmentation (MIG)",y="#")
+
+hist_mortality=mortality_data_filtered %>% 
+  ggplot(aes(x=Mortality)) + 
+  geom_histogram(colour="black",fill="lightyellow",position="identity",bins=20) + 
+  theme_classic()+ 
+  theme(axis.text.x = element_text(size=20,color="black"),
+        axis.text.y = element_text(size=20,color="black"),
+        axis.title.y = element_text(size=20,color="black"),
+        axis.title.x = element_text(size=20,color="black"),
+        legend.text=element_text(size=20,color="black"),
+        legend.title=element_text(size=20,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),
+        panel.border=element_rect(colour="black",fill=NA,linewidth =0.5),
+        legend.key.width = unit(5,"mm"),
+        legend.key.height=unit(15,"mm"),
+        strip.text = element_text(size=25)) +
+  labs(x="Percentage Mortality (%)",y="#")
+
+#Combine plots and save
+in_situ_plot=cowplot::ggdraw() +draw_plot(hist_bleaching,x=0,y=0,width=0.45,height=1) +draw_plot(hist_mortality,x=0.5,y=0,width=0.5,height=1) + theme(plot.background = element_rect("white",color="transparent")) +draw_plot_label(label=c("A","B"),x=c(0,0.49),y=c(1,1),size=35)
+
+ggsave(in_situ_plot ,filename=paste0(figpath,"Filtered_In_situ_Mortality_MIG_Aspat_2023_2024.png"),width=20,height=12,dpi=320)
+```
+
+```{r}
+
 ```
 
 

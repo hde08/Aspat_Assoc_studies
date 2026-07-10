@@ -150,6 +150,12 @@ OUTPUT_BED="${REFDIR}${REF}_windows_${SIZE}bp.bed"
 
 ### For each of the SNPs, assign its window and add it to the csv under the window_names column
 
+#Make sure the file is correctly ordered
+{
+    head -n 1 "${INDIR}${RDA_OUTPUT}"
+    tail -n +2 "${INDIR}${RDA_OUTPUT}" | sort -t $'\t' -k1,1V -k3,3n
+} > "${INDIR}${RDA_OUTPUT}.sorted"
+
 # Read the BED file and store window info in the array
 awk '
 BEGIN{OFS=","}
@@ -160,7 +166,11 @@ NR==FNR{
     # skip header
     if($1 ~ /^#/) next
 
-    chr[++n]=$1
+    if(!($1 in scaf_id))
+        scaf_id[$1]=++nscaf
+
+    chr[++n]=scaf_id[$1]
+    chrname[n]=$1
     start[n]=$2+0
     end[n]=$3+0
     win[n]=$4
@@ -175,22 +185,24 @@ NR==FNR{
 
     split(a[2],b,"\\[")
     pos=b[1]+0
+    
+    sid=scaf_id[scaf]
 
     # move window pointer forward
     while(i<n &&
-         (chr[i]<scaf ||
-         (chr[i]==scaf && pos>=end[i])))
+         (chr[i]<sid ||
+         (chr[i]==sid && pos>=end[i])))
         i++
 
     # match
-    if(chr[i]==scaf &&
+    if(chr[i]==sid &&
        pos>=start[i] &&
        pos<end[i])
         print $1,$2,$3,win[i]
 }
 ' "$OUTPUT_BED" "${INDIR}${RDA_OUTPUT}" > "${OUTDIR}${WZA_FILE}"
 
-
+rm "${INDIR}${RDA_OUTPUT}.sorted"
 
 #Change the header name 
 sed -i '1i p.values,q.values,locus,window_name' "${OUTDIR}${WZA_FILE}"
@@ -237,43 +249,56 @@ NR==FNR{
 # Save header
 FNR==1{
     header=$0
+    keepLine[1]=header
     next
 }
 
 {
     w=$4
 
+    # Keep all SNPs from windows not in top 5%
     if (!(w in top)) {
-        out[++nout]=$0
+        keepLine[FNR]=$0
         next
     }
 
+    # Store SNPs from dense windows
     n[w]++
-    randval[w,n[w]]=rand()
     line[w,n[w]]=$0
+    lineno[w,n[w]]=FNR
 }
 
 END{
-    print header
 
-    # print unchanged windows
-    for(i=1;i<=nout;i++)
-        print out[i]
-
-    # downsample top windows
-    PROCINFO["sorted_in"]="@val_num_asc"
-
+    # Downsample top windows
     for (w in n) {
-    for (i=1; i<=n[w]; i++) idx[i]=i
-    for (i=n[w]; i>1; i--) {
-        j=int(rand()*i)+1
-        t=idx[i]; idx[i]=idx[j]; idx[j]=t
-    }
-    m=(n[w]<keep?n[w]:keep)
-    for (i=1; i<=m; i++) print line[w,idx[i]]
-    delete idx
-}
 
+        # create index vector
+        for (i=1; i<=n[w]; i++)
+            idx[i]=i
+
+        # shuffle indices
+        for (i=n[w]; i>1; i--) {
+            j=int(rand()*i)+1
+            t=idx[i]
+            idx[i]=idx[j]
+            idx[j]=t
+        }
+
+        # number to keep
+        m=(n[w]<keep ? n[w] : keep)
+
+        # store selected SNPs using original line numbers
+        for (i=1; i<=m; i++)
+            keepLine[lineno[w,idx[i]]] = line[w,idx[i]]
+
+        delete idx
+    }
+
+    # Print in original order
+    for(i=1; i<=FNR; i++)
+        if(i in keepLine)
+            print keepLine[i]
 }
 ' "${OUTDIR}${WZA_FILE}.top5_windows.txt" \
 "${OUTDIR}${WZA_FILE}" \

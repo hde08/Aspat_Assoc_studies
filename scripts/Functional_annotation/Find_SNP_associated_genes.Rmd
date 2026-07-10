@@ -1,0 +1,212 @@
+---
+title: "Get_SNP_linked_gene"
+author: "Hugo DENIS"
+date: "2025-10-02"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+#Load packages 
+```{r}
+library(IRanges)
+library(dplyr)
+library(tidyr)
+```
+
+
+```{r}
+path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_outputs/RDA/"
+outpath="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/"
+  
+amil_v3=readRDS(paste0("/home/hdenis/Github/Aspat_Assoc_studies/data/Ref_genomes/Annot_V3.3.rds"))
+
+#1. Get the list of all genes found within 10kb of thermal predictors associated SNPs
+type="RDA"
+size=10000
+GQ="15"
+r="0.2"
+
+for(Group in c("1","3","4")){
+  rda1=read.table(paste0(path,"RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,".txt"),header=T) %>% mutate(Group=Group,GQ=GQ,type=type,relat=r)
+  rda1=rda1 %>% mutate(locus_short=sub("\\:","_",sub("\\[Aspat.*","",locus)))
+  outlier_snps=rda1 %>% mutate(pos=as.numeric(sub(".*_", "", locus_short)),chr=sub("\\:.*","",locus))
+  N=nrow(outlier_snps)
+  list_genes=data.frame()
+  for(i in 1:N){
+    close_genes=amil_v3 %>% filter(seqid==outlier_snps$chr[i],end>outlier_snps$pos[i]-size,start<outlier_snps$pos[i]+size) %>% mutate(size=end-start)
+  
+  #If a gene is known in this region 
+  if(nrow(close_genes)>0){
+    #If there are overlaps : multiple annotations of the same gene only keep the longest 
+    ir <- IRanges(start = close_genes$start, end = close_genes$end)
+    red <- reduce(ir, with.revmap = TRUE)
+    grp <- mcols(red)$revmap
+    
+    #Prioritize cds that were annotated in the v2 if there is an overlap
+    priority <- ifelse(!is.na(close_genes$ID_V2), 1, 0)
+    
+    keep <- sapply(grp, function(idx) {
+  idx[which.max(priority[idx] * 1e6 + width(ir[idx]))] 
+  # multiplying priority ensures it outweighs width
+})
+    #keep <- sapply(grp, function(idx) idx[which.max(width(ir[idx]))])
+    collapsed_genes <- close_genes[keep, ]
+    
+    #Save the GeneID grom the amil_v2 or otherwise
+    #If they are not all missing
+    if(nrow(collapsed_genes)>0){
+       #1.Get the corresponding NCBI GeneID for genes in the v2
+      
+      #Associate the genes with known gene names
+      annotation_genes=collapsed_genes%>%   
+      mutate(
+        UniKB = coalesce(mogsa_UniKB, helix_UniKB)
+      ) %>% filter(!is.na(UniKB)) %>% mutate(Gene_name=sub("_.*","",UniKB))
+      
+      #3. Merge everything together, with the information necessary for SetRank
+      if(nrow(annotation_genes)>0){
+        gene_info=data.frame(Group=Group,type=type,GQ=GQ,locus=outlier_snps$locus[i],Gene_name=annotation_genes$Gene_name,Gene_start=annotation_genes$start,Gene_end=annotation_genes$end)
+        #Add to the rest of the data
+        list_genes=rbind(list_genes,gene_info)
+      }
+  }
+  }
+  }
+  
+  #Remove redundant information from the same Gene in same position but different SNPs
+  library(dplyr)
+summarize_genes<-function(x){
+  summary_df <- x %>%
+  group_by(Gene_name) %>%
+  arrange(Gene_start, Gene_end, .by_group = TRUE) %>%
+  mutate(cluster_id = cumsum(c(1, diff(Gene_start) > 20000))) %>%  # define clusters separated by >10kb
+  group_by(Gene_name, cluster_id) %>%
+  summarise(
+    Group = dplyr::first(Group),
+    type = dplyr::first(type),
+    GQ = dplyr::first(GQ),
+    Gene_start = min(Gene_start),
+    Gene_end = max(Gene_end),
+    n_SNPs = n(),                       # count SNPs per cluster
+    locus = paste(locus, collapse = ";") # optional: keep loci info
+  ) %>%
+  ungroup() %>%
+  group_by(Gene_name) %>%
+  slice_max(order_by = n_SNPs, n = 1) %>%   # keep cluster with most SNPs per gene
+  ungroup()
+
+  return(summary_df)
+}
+
+  non_redundant_list_genes=summarize_genes(list_genes)
+  
+  saveRDS(non_redundant_list_genes,paste0(outpath,"Group",Group,"_SNPs_associated_genes_GQ",GQ,".rds"))
+    
+}
+  
+```
+
+#Other method, perhaps quicker 
+```{r}
+
+for(Group in c("1","3","4")){
+  rda1=read.table(paste0(path,"RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,".txt"),header=T) %>% mutate(Group=Group,GQ=GQ,type=type,relat=r)
+  rda1=rda1 %>% mutate(locus_short=sub("\\:","_",sub("\\[Aspat.*","",locus)))
+  outlier_snps=rda1 %>% mutate(pos=as.numeric(sub(".*_", "", locus_short)),chr=sub("\\:.*","",locus))
+  
+  #Directly subset the annotaion file to retain only locus that have SNPs
+  
+  #Conversion to data.table
+  snps_dt=outlier_snps
+  data.table::setDT(snps_dt)
+  
+  amil_v3_dt=amil_v3
+  data.table::setDT(amil_v3_dt)
+  
+  snps_dt[, `:=`(start = pos - 10000L,
+                    end   = pos + 10000L)]
+
+  # Ensure keys for foverlaps
+  data.table::setkey(amil_v3_dt, seqid, start, end)
+  data.table::setkey(snps_dt, chr, start, end)
+
+  # Fast overlap join
+  hits <- data.table::foverlaps(amil_v3_dt, snps_dt,
+                    by.x = c("seqid", "start", "end"),
+                    by.y = c("chr", "start", "end"),
+                    nomatch = 0L)
+
+  # Keep only rows from amil_v3 that overlap SNP windows
+  result <- unique(hits[, .SD, .SDcols = names(amil_v3_dt)])
+  
+  genes_SNP=data.frame(result)
+  genes_SNP=genes_SNP %>% distinct(seqid,start,.keep_all = T)%>%   
+      mutate(
+        UniKB = coalesce(mogsa_UniKB, helix_UniKB)
+      ) %>% filter(!is.na(UniKB))
+  
+  #Remove overlapping
+  non_overlapping_genes_SNP=data.frame()
+  for(c in unique(genes_SNP$seqid)){
+    subset=genes_SNP %>% filter(seqid==c)
+    
+    ir <- IRanges(start = subset$start, end = subset$end)
+    red <- reduce(ir, with.revmap = TRUE)
+    grp <- mcols(red)$revmap
+    
+    #Prioritize cds that were annotated in the v2 if there is an overlap
+    priority <- ifelse(!is.na(subset$ID_V2), 1, 0)
+    
+    keep <- sapply(grp, function(idx) {
+  idx[which.max(priority[idx] * 1e6 + width(ir[idx]))] 
+  # multiplying priority ensures it outweighs width
+})
+    #keep <- sapply(grp, function(idx) idx[which.max(width(ir[idx]))])
+    collapsed_genes <- subset[keep, ]
+    
+    non_overlapping_genes_SNP=rbind(non_overlapping_genes_SNP,collapsed_genes)
+    
+  }
+  
+  non_overlapping_genes_SNP=non_overlapping_genes_SNP %>% mutate(Gene_name=sub("_.*","",UniKB)) %>% mutate(Group=Group,type=type,GQ=GQ,Gene_start=start,Gene_end=end)
+  
+  
+  }
+
+  
+  #Remove redundant information from the same Gene in same position but different SNPs
+  library(dplyr)
+summarize_genes<-function(x){
+  summary_df <- x %>%
+  group_by(Gene_name) %>%
+  arrange(Gene_start, Gene_end, .by_group = TRUE) %>%
+  mutate(cluster_id = cumsum(c(1, diff(Gene_start) > 20000))) %>%  # define clusters separated by >10kb
+  group_by(Gene_name, cluster_id) %>%
+  summarise(
+    Group = dplyr::first(Group),
+    type = dplyr::first(type),
+    GQ = dplyr::first(GQ),
+    Gene_start = min(Gene_start),
+    Gene_end = max(Gene_end),
+    n_SNPs = n(),                       # count SNPs per cluster
+    locus = paste(locus, collapse = ";") # optional: keep loci info
+  ) %>%
+  ungroup() %>%
+  group_by(Gene_name) %>%
+  slice_max(order_by = n_SNPs, n = 1) %>%   # keep cluster with most SNPs per gene
+  ungroup()
+
+  return(summary_df)
+}
+
+  non_redundant_list_genes=summarize_genes(list_genes)
+  
+  saveRDS(non_redundant_list_genes,paste0(outpath,"Group",Group,"_SNPs_associated_genes_GQ",GQ,".rds"))
+    
+}
+  
+```
+
