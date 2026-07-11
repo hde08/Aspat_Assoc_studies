@@ -25,7 +25,7 @@
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
 #SBATCH --cpus-per-task=1		# number of cores per job
 
-#SBATCH --array=1-100%2  	# job array 1-6%2      
+#SBATCH --array=1  	# job array 1-6%2      
 
 ### Ressources
 
@@ -210,8 +210,6 @@ INPUT_FILE_HWE="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G
 #3. Compute genome-wide significance
 
 #3.1 Compute the number of independent SNPs per population
-
-#
 #LD=0.1
 #plink --bfile "${INDIR}${INPUT_FILE_HWE}" --allow-extra-chr --indep-pairwise 200 20 $LD --out "${INDIR}${INPUT_FILE_HWE}_LD$LD" --const-fid --keep-allele-order --set-missing-var-ids @:#[Aspat]
 #
@@ -221,6 +219,55 @@ INPUT_FILE_HWE="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G
 #
 ##echo -e "Group\tGQ\tLD_correlation_threshold\tTrait_metric\tNumber_indep_SNPs" > "${OUTDIR}/Independent_SNPs_number.txt"
 #echo -e "Group${G}\t${GQ}\t$LD\t${TRAIT}_${METRIC}\t${num_snps}" >> "${OUTDIR}/Independent_SNPs_number.txt"
+
+#3.2 Compute genome-wide significance from the permutation approach 
+PERMUTATION_DIR="/home/hdenis/Github/Aspat_Assoc_studies/results/gwas/permutations/"
+SIGNIFICANCE_DIR="/home/hdenis/Github/Aspat_Assoc_studies/results/gwas/significance/"
+
+G=${SLURM_ARRAY_TASK_ID}
+MISS=30
+GQ=15
+FILT="_relat0.2"
+
+TRAIT="Chlorophyll"
+METRIC="ED25_raw"
+MODEL="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"
+
+TRAIT="In_situ_MIG"
+METRIC="raw"
+MODEL="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"
+
+TRAIT="In_situ_mortality"
+METRIC="binary"
+MODEL="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"
+
+OUTFILE="${SIGNIFICANCE_DIR}Group${G}_GQ${GQ}_${TRAIT}_${METRIC}_${MODEL}_minpvalues.txt"
+
+#Initialize file 
+> "${OUTFILE}"
+
+for FILE in ${PERMUTATION_DIR}aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_hwe1e10_${TRAIT}_${METRIC}_permut*_${MODEL}.assoc.txt
+do
+
+    echo "Processing ${FILE}"
+
+    awk '
+    NR == 1 { next }
+    $12 ~ /^[0-9.eE+-]+$/ && $12+0 > 0 {
+        if (min == "" || $12+0 < min)
+            min = $12+0
+    }
+    END {
+        if (min == "")
+            print "NA"
+        else
+            print min
+    }
+    ' "${FILE}" >> "${OUTFILE}"
+
+done
+
+echo "Results written to ${OUTFILE}"
 
 
 #4. Aggregate GWAS results by windows using the WZA method (see GEA script)
@@ -233,15 +280,17 @@ INPUT_FILE_HWE="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G
 #
 #TRAIT="Chlorophyll"
 #METRIC="ED25_raw"
-##METRIC="6C_BLUE"
-#
-##TRAIT="In_situ_MIG"
-##METRIC="raw"
-##
-##TRAIT="In_situ_mortality"
-##METRIC="binary"
-#
 #MODEL="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"
+#
+#TRAIT="In_situ_MIG"
+#METRIC="raw"
+#MODEL="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"
+#
+#TRAIT="In_situ_mortality"
+#METRIC="binary"
+#MODEL="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"
+#
+#
 #
 #VCF="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_hwe1e10_${TRAIT}_${METRIC}"
 #
@@ -292,28 +341,28 @@ INPUT_FILE_HWE="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G
 #  "$PERMUT"
 
 #5.2 Permutation for in-situ MIG 
-PERMUT=${SLURM_ARRAY_TASK_ID}
-
-G=1
-MISS=30
-GQ=15
-
-TRAIT="In_situ_MIG"
-METRIC="raw"
-
-INPUT_FILE="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_${TRAIT}_${METRIC}"
-INPUT_FILE_HWE="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_hwe1e10_${TRAIT}_${METRIC}"
-
-COVAR_FILE="${COVAR_DIR}${TRAIT}_${METRIC}_Group${G}_Depth_Symb_PCo2_Symb_PCo3_GEMMA_locationID.txt"
-MODEL="lmm_covar"
-
-bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/GEMMA_permutations.sh \
-  "$TRAIT" \
-  "$METRIC" \
-  "$INPUT_FILE_HWE" \
-  "$COVAR_FILE" \
-  "$MODEL" \
-  "$PERMUT"
+#PERMUT=${SLURM_ARRAY_TASK_ID}
+#
+#G=1
+#MISS=30
+#GQ=15
+#
+#TRAIT="In_situ_MIG"
+#METRIC="raw"
+#
+#INPUT_FILE="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_${TRAIT}_${METRIC}"
+#INPUT_FILE_HWE="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_hwe1e10_${TRAIT}_${METRIC}"
+#
+#COVAR_FILE="${COVAR_DIR}${TRAIT}_${METRIC}_Group${G}_Depth_Symb_PCo2_Symb_PCo3_GEMMA_locationID.txt"
+#MODEL="lmm_covar"
+#
+#bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/GEMMA_permutations.sh \
+#  "$TRAIT" \
+#  "$METRIC" \
+#  "$INPUT_FILE_HWE" \
+#  "$COVAR_FILE" \
+#  "$MODEL" \
+#  "$PERMUT"
   
 
 #5.3 Permutation for in-situ Mortality
@@ -343,3 +392,43 @@ bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/GEMMA_permutations.sh 
 #  "$PERMUT"
 
 
+#5. Apply the WZA method to permutations 
+#G=1
+#PERMUT=${SLURM_ARRAY_TASK_ID}
+#
+#MISS=30
+#GQ=15
+#FILT="_relat0.2"
+#
+#TRAIT="Chlorophyll"
+#METRIC="ED25_raw"
+#MODEL="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"
+#
+#TRAIT="In_situ_MIG"
+#METRIC="raw"
+#MODEL="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"
+#
+#TRAIT="In_situ_mortality"
+#METRIC="binary"
+#MODEL="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"
+#
+#VCF="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_hwe1e10_${TRAIT}_${METRIC}"
+#
+#GWAS_OUTPUT="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_hwe1e10_${TRAIT}_${METRIC}_permut${PERMUT}_${MODEL}.assoc.txt"
+#
+#WINDOW_SIZES=(5000 10000 20000)
+#
+#for SIZE in "${WINDOW_SIZES[@]}"; do
+#  WZA_FILE="GWAS_Group${G}_GQ${GQ}_${TRAIT}_${METRIC}_${MODEL}_permut${PERMUT}_locus_pvalues_WZA_format_${SIZE}bp.csv"
+#  
+#  WZA_OUTPUT="GWAS_Group${G}_GQ${GQ}_${TRAIT}_${METRIC}_${MODEL}_permut${PERMUT}_WZA_${SIZE}bp.csv"
+#
+#  bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/WZA_slurm.sh \
+#  $SIZE \
+#  $VCF \
+#  $WZA_FILE \
+#  $GWAS_OUTPUT \
+#  $WZA_OUTPUT \
+#  T
+#  
+#done

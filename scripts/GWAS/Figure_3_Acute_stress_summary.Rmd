@@ -16,11 +16,15 @@ library(cowplot)
 library(tidyr)
 library(ggpubr)
 library(ggpmisc)
+library(BEDMatrix)
+library(hexbin)
 ```
 
 #Import data to make the figure 
 ```{r}
 meta_path="/home/hdenis/Github/Aspat_Assoc_studies/data/"
+pheno_path="/home/hdenis/Github/Aspat_Assoc_studies/data/Phenotypic_data/"
+geno_path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Geno_pheno_data/"
 path="/home/hdenis/Github/Aspat_Assoc_studies/results/gwas/"
 figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/GWAS/"
 
@@ -31,56 +35,6 @@ chr_size=read.table(paste0(meta_path,"Ref_genomes/Amil_scaffolds_final_v3_chr_si
 chr_size=chr_size %>% subset(scaffold %in% paste0("scaffold_",seq(1,14)))  %>% mutate(chr_num=as.numeric(sub("scaffold_","",scaffold))) %>% arrange(chr_num) %>% mutate(cumsize=cumsum(size)) %>% mutate(mid_point=round(cumsize-size/2))
 chr_size$cumsize_prev=c(0,chr_size$cumsize[1:13])
 ```
-
-#Make subplot distribution of ED50s -> Need to EDIT 
-```{r}
-site_labels=c("Bellona Ouest"="BELO","Bellona Sud"="BELS","Chesterfields NE"="CHNE","Chesterfields NO"="CHNO","Chesterfields SO"="CHSO",  "Chicken"="OCCH","Davies"="OCDA","Fitzroy Island"="FITI","Fitzroy Reef"="FITR","Heron"="CBHE","Hicks"="HICK","Ile Verte"="ILVE",         
-"Ilot Contrariete"="ILCO","Ilot Deverd"="ILDE","Ilot Loop"="ILLO","Kelso"="KELS","Lady Musgrave"="CBLM","Mackay"="MACK","Martin"="MART"   ,"Moore"="ONMO","No Name"="NONA","North Direction"="NDIR","Pelorus"="PAPE","Plateau de Koniene"="KONI","Pointe de Poum"="POUM","Recif Mara"="MARA","Recif Snark"="SNAR","Recif du Prony"="PRON","St Crispin"="STCR")
-
-ED50_standar=list.files(path=paste0(path,"Phenotype_data/"),pattern = "_quantile_normalized.txt",full.names = T) %>% lapply(function(x)read.table(x,header=T) %>% mutate(Group=sub(".*ED50_","",sub("_relat.*","",basename(x))))) %>% bind_rows() %>% subset(Group %in% c("Group1","Group2","Group3")) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% merge(metadata %>% dplyr::select(locationID,wgsID_short,MMM_5km,Lat),by="wgsID_short") %>% mutate(MMM_5km=as.numeric(MMM_5km)) %>% arrange(Group,MMM_5km) %>% subset(Phenotype!=-9)
-ED50_standar$locationID=factor(ED50_standar$locationID,levels=unique(ED50_standar$locationID))
-
-for(G in unique(ED50_standar$Group)){
-  #Plot the distribution of standardized ED50 
-ED50_plot = ED50_standar %>%
-  subset(Group==G) %>% 
-  ggplot(aes(x = locationID, y = Phenotype, color = Phenotype)) +
-  stat_boxplot(geom = 'errorbar', position = position_dodge(width = 0.75), width = 0.2,size=1.5) +
-  geom_boxplot(position = position_dodge(width = 0.75), outlier.shape = NA, color = "black", fill = "lightgrey",size=1.5) +
-  geom_jitter(size = 5, show.legend = FALSE, width = 0.1) +
-  theme_linedraw() +
-  theme(
-    plot.background = element_rect(fill = "white", color = "transparent"),
-    panel.background = element_rect(fill = "white", size = 1),
-    axis.text.x = element_text(color = "black", size = 30, angle = 45, hjust = 0.95),
-    axis.text.y = element_text(color = "black", size = 30),
-    axis.title.x = element_text(color = "black", size = 40),
-    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
-    axis.line=element_line(size=2),
-    axis.ticks.length = unit(0.3, "cm"),
-    axis.ticks = element_line(size = 2),
-    legend.position = "none",
-    legend.text = element_text(color = "black", size = 20),
-    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
-    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
-    strip.text = element_text(size = 25, color = "black")
-  ) +
-  labs(
-    y = "RINT ED50",
-    x = "Reef site"
-  ) +
-  scale_color_gradient(low = "blue", high = "red") +
-  guides(fill = guide_colorbar(barwidth = 3, barheight = 10)) +
-  scale_x_discrete(labels = as_labeller(site_labels)) +
-  coord_flip()
-
-  ggsave(ED50_plot,filename=paste0(figpath,"RINT_ED50_distribution_",G,".png"),width=10,height=10,dpi=320)
-  
-  
-}
-
-```
-
 
 #Make GWAS Manhatan plots 
 ```{r}
@@ -183,6 +137,358 @@ for(Group in c("Group1","Group2","Group3")){
   
   
 
+
+```
+
+#Plot distribution of effect sizes & effect sizes x allele frequency 
+```{r}
+chr_colors <- rep(c("grey60", "lightgrey"), length.out = length(unique(chr_size$chr_num)))
+chr_colors=c(chr_colors,"orange","red","darkred")
+names(chr_colors)=seq(1,17)
+
+signif_colors=c("lightgrey","red")
+names(signif_colors)=c("no","yes")
+
+target_p=0.05
+target_q=0.05
+target_Zq=0.01
+
+GQ="15"
+
+#Number of independent SNPs (r2<0.1) in each dataset
+indep_snps=read.table(paste0(path,"Independent_SNPs_number.txt"),header=T)
+
+model_outputs=intersect(list.files(path,pattern="assoc.txt",full.names=T),list.files(path,pattern=GQ,full.names=T))
+
+trait_metric="Chlorophyll_ED25_raw"
+model="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"
+
+# model="lmm_covar_Symb_PCo2_Symb_PCo3"
+# 
+# trait_metric="In_situ_mortality_binary"
+# model="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"
+# 
+# trait_metric="In_situ_MIG_raw"
+# model="lmm_covar_Depth_Symb_PCo2_Symb_PCo3_locationID"
+
+for(Group in c("Group1","Group2","Group3")){
+  group_outputs=model_outputs[grepl(Group,model_outputs)]
+  
+  trait_model_outputs=group_outputs[grepl(trait_metric,group_outputs)]
+  trait_model_outputs=trait_model_outputs[grepl(paste0(model,".assoc"),trait_model_outputs)]
+  
+  gemma=trait_model_outputs %>% 
+      lapply(function(x)data.table::fread(x,header=T) %>% mutate(model=sub(".assoc.txt","",paste0("lm",sub(".*_lm","",basename(x)))))) %>% 
+      bind_rows()
+  
+  print(sum(is.na(gemma$p_wald)))
+  
+  gemma=gemma %>% subset(!is.na(p_wald))
+  
+  #Convert relative position within chromosomes to absolute position along the genome 
+  gemma=gemma %>% mutate(pos=as.numeric(sub(".*:","",sub("\\[.*","",rs)))) %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>%
+        arrange(chr_num, pos) %>%
+        left_join(chr_size, by = "chr_num") %>%
+        mutate(
+          cumpos =pos+cumsize_prev) %>%
+        ungroup()
+  
+  #Convert effect sizes to % of variance explained 
+  phenotype=read.table(paste0(pheno_path,trait_metric,"_",Group,".txt"),header=T) %>% subset(Phenotype!=-9)
+  var_phenotype=var(phenotype$Phenotype)
+  
+  gemma=gemma %>% 
+    mutate(pve=2*af*(1-af)*beta^2/var_phenotype) %>%
+    mutate(CI_low=beta-1.96*se,CI_high=beta+1.96*se,signif=if_else(CI_low>0 | CI_high<0,"yes","no"))
+  
+
+      
+  #Plot the distribution of the effect sizes 
+  beta_plot=gemma %>%  ggplot(aes(x=100*pve,fill=signif))  + 
+    theme_linedraw()+
+    geom_histogram(bins=50,color="black",position="identity",alpha=0.7)+
+    geom_vline(xintercept = 1, linetype = "dashed", color = "black",linewidth=1) +
+    geom_vline(xintercept = 0.5, linetype = "dashed", color = "black",linewidth=1)  +
+    scale_fill_manual(values = signif_colors) +
+  theme(plot.background = element_rect(fill = "white", color = "transparent"),
+        panel.background = element_rect(fill = "white", size = 1),
+        panel.border=element_rect(color="black",fill=NA,linewidth=1.5),
+        plot.margin = margin(t = 0, r = 5, b = 0, l = 5, unit = "pt"),
+        panel.grid.major.x=element_blank(),
+        panel.grid.minor.x = element_blank(),
+        axis.text.x = element_text(color = "black", size = 35),
+        axis.text.y = element_text(color = "black", size = 30),
+        axis.title.x = element_text(color = "black", size = 40),
+        axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 15,unit="pt")),
+        axis.line=element_line(size=1,color="black"),
+        axis.ticks.length = unit(0.2, "cm"),
+        axis.ticks = element_line(size = 1.5,color="black"),
+        legend.position = "none",
+        legend.text = element_text(color = "black", size = 20),
+        legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+        strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+        strip.text = element_text(size = 25, color = "black")) + 
+    labs(x="Percentage of variance explained (%)",y ="Number of loci",title="")+
+    scale_y_log10(
+    expand = c(0,0),
+    labels = function(x) {
+        parse(text = gsub(
+            "e\\+",
+            " %*% 10^",
+            format(x, scientific = TRUE)
+        ))
+    }
+)
+  
+  ggsave(beta_plot,filename=paste0(figpath,"effect_size_plots/",trait_metric,"_",Group,"_GQ",GQ,"_",model,"_SNP_pve_hist_plot.png"),width=15,height=10,dpi=320)
+  
+  #Plot effect sizes against af 
+  beta_af_plot=gemma %>%  ggplot(aes(x=af,y=beta,color=signif))  + 
+    theme_linedraw()+
+    geom_point(alpha = 0.8, size = 4,show.legend = F)+
+    scale_color_manual(values = signif_colors) +
+  theme(plot.background = element_rect(fill = "white", color = "transparent"),
+        panel.background = element_rect(fill = "white", size = 1),
+        panel.border=element_rect(color="black",fill=NA,linewidth=1.5),
+        plot.margin = margin(t = 0, r = 5, b = 0, l = 5, unit = "pt"),
+        axis.text.x = element_text(color = "black", size = 35),
+        axis.text.y = element_text(color = "black", size = 30),
+        axis.title.x = element_text(color = "black", size = 40),
+        axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 15,unit="pt")),
+        axis.line=element_line(size=1,color="black"),
+        axis.ticks.length = unit(0.2, "cm"),
+        axis.ticks = element_line(size = 1.5,color="black"),
+        legend.position = "none",
+        legend.text = element_text(color = "black", size = 20),
+        legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+        strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+        strip.text = element_text(size = 25, color = "black")) + 
+    labs(x="Allele frequency",y =expression("Effect size " * italic(beta) * ""),title="")
+  
+  ggsave(beta_af_plot,filename=paste0(figpath,"effect_size_plots/",trait_metric,"_",Group,"_GQ",GQ,"_",model,"_SNP_beta_af_plot.png"),width=15,height=10,dpi=320)
+  
+  #Plot distribution of phenotypes across genotypes for top SNP 
+  genotype=BEDMatrix(paste0(geno_path,sub("_lm.*","",basename(trait_model_outputs))))
+  
+  genotype_top=data.frame(genotype[,paste0(gemma$rs[gemma$pve==max(gemma$pve)],"_",gemma$allele1[gemma$pve==max(gemma$pve)])])
+  locus=paste0(gemma$rs[gemma$pve==max(gemma$pve)],"_",gemma$allele1[gemma$pve==max(gemma$pve)])
+  colnames(genotype_top)="locus"
+  genotype_top$IID=sub("0_","",rownames(genotype_top))
+  genotype_top=genotype_top %>% merge(phenotype,by="IID")
+  genotype_top$locus=factor(genotype_top$locus,levels=c(0,1,2))
+  
+  #Plot distribution of phenotypes by genotype
+  genotype_colors=c("#424a53","#7b9ed9","#2f7351")
+  names(genotype_colors)=c(0,1,2)
+  
+  phenotype_boxplot=genotype_top %>%  ggplot(aes(x=locus,y=Phenotype,fill=locus))  + 
+    theme_linedraw()+
+    stat_boxplot(geom='errorbar',position=position_dodge(width=0.75),width=0.2,color="black",show.legend = F)+
+    geom_boxplot(position=position_dodge(width=0.75),outliers=FALSE,color="black")+
+    geom_point(size=6,alpha=0.7,show.legend = F)+
+    scale_color_manual(values = signif_colors) +
+  theme(plot.background = element_rect(fill = "white", color = "transparent"),
+        panel.background = element_rect(fill = "white", size = 1),
+        panel.border=element_rect(color="black",fill=NA,linewidth=1.5),
+        plot.margin = margin(t = 15, r = 5, b = 15, l = 5, unit = "pt"),
+        axis.text.x = element_text(color = "black", size = 35),
+        axis.text.y = element_text(color = "black", size = 30),
+        axis.title.x = element_text(color = "black", size = 40),
+        title = element_text(color = "black", size = 25),
+        axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 15,unit="pt")),
+        axis.line=element_line(size=1,color="black"),
+        axis.ticks.length = unit(0.2, "cm"),
+        axis.ticks = element_line(size = 1.5,color="black"),
+        legend.position = "none",
+        legend.text = element_text(color = "black", size = 20),
+        legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+        strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+        strip.text = element_text(size = 25, color = "black")) + 
+    labs(x="Genotype",y =trait_metric,title=locus)+
+    scale_fill_manual(values=genotype_colors)
+  
+  ggsave(phenotype_boxplot,filename=paste0(figpath,"effect_size_plots/",trait_metric,"_",Group,"_GQ",GQ,"_",model,"_top_SNP_pve_phenotype_plot.png"),width=15,height=10,dpi=320)
+  
+  #Check whether the effect is significant
+  anova=aov(Phenotype~locus,data=genotype_top)
+  summary(anova)
+  lm=lm(Phenotype~as.numeric(locus),data=genotype_top)
+  summary(lm)
+  #Remove the most influential points 
+  anova=aov(Phenotype~locus,data=genotype_top %>% subset(Phenotype>35))
+  summary(anova)
+  lm=lm(Phenotype~as.numeric(locus),data=genotype_top %>% subset(Phenotype>35))
+  summary(lm)
+}
+```
+
+#Plot correlation between effect sizes for different populations & traits 
+#Plot the correlation between effect sizes across populations
+#With insets showing the number of repeated windows for each population pair 
+```{r}
+GQ="15"
+
+model_outputs=intersect(list.files(path,pattern="assoc.txt",full.names=T),list.files(path,pattern=GQ,full.names=T))
+
+trait_metric="Chlorophyll_ED25_raw"
+model="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"
+
+Group_names=c("Central/Northern GBR","Southern GBR","New Caledonia")
+names(Group_names)=c("Group1","Group2","Group3")
+
+i=0
+beta_plot_list=list()
+text_size=25
+for(Group1 in c("Group1","Group2")){
+  for(Group2 in c("Group2","Group3")){
+    if(Group1!=Group2){
+      i=i+1
+      
+      files=model_outputs[grepl(trait_metric,model_outputs)]
+      files=files[grepl(model,files)]
+      file1=files[grepl(Group1,files)]
+      file2=files[grepl(Group2,files)]
+      
+      gemma1=data.table::fread(file1)
+      gemma2=data.table::fread(file2)
+      common_snps=intersect(gemma1$rs,gemma2$rs)
+      gemma1=gemma1 %>% subset(rs %in% common_snps)
+      gemma2=gemma2 %>% subset(rs %in% common_snps)
+      
+      #Re-encode alleles that have switched between populations due to independent filtering
+      gemma2 = gemma2[match(gemma1$rs, gemma2$rs), ]
+
+      ## Flip beta if allele coding is reversed
+      flip = gemma1$allele1 == gemma2$allele0 &
+          gemma1$allele0 == gemma2$allele1
+      
+      gemma2$beta[flip] = -gemma2$beta[flip]
+      
+      ## Remove SNPs with incompatible allele coding
+      keep = (gemma1$allele1 == gemma2$allele1 &
+                  gemma1$allele0 == gemma2$allele0) | flip
+      
+      gemma1 = gemma1[keep, ]
+      gemma2 = gemma2[keep, ]
+      
+      
+      xlabel <- bquote(beta ~ .(Group_names[Group1]))
+      ylabel <- bquote(beta ~ .(Group_names[Group2]))
+      
+      
+      cor_plot=data.frame(beta1=gemma1$beta,beta2=gemma2$beta) %>% 
+        ggplot(aes(x=beta1,y=beta2))+
+        geom_hex(bins=100)+ 
+        labs(x=xlabel,y=ylabel)+
+        scale_fill_viridis_c(option = "magma",
+                             name = "SNP density",
+                             trans="log10",
+                             guide = guide_colorbar(title.position="top",
+                             direction="horizontal",
+                             barwidth=10,
+                             barheight=1,
+                             label=F))+
+        geom_vline(xintercept = 0, linetype = "dashed", color = "black",linewidth=0.8) +
+        geom_hline(yintercept = 0, linetype = "dashed", color = "black",linewidth=0.8) +
+        theme_linedraw() +
+        theme(
+          plot.background = element_rect(fill = "white", color = "transparent"),
+          panel.background = element_rect(fill = "white", size = 1),
+          plot.margin = margin(t = 15, r = 5, b = 15, l = 5, unit = "pt"),
+          panel.border=element_rect(color="black",fill=NA,linewidth=1.5),
+          axis.text.x = element_text(color = "black", size = 30),
+          axis.text.y = element_text(color = "black", size = 30),
+          axis.title.x = element_text(color = "black", size = 40),
+          axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+          axis.line=element_line(size=1),
+          axis.ticks.length = unit(0.3, "cm"),
+          axis.ticks = element_line(size = 2),
+          legend.position = c(0.85,0.1),
+          legend.text = element_text(color = "black", size = 20),
+          legend.title = element_text(color = "black", size = 25, margin = margin(b = 5)),
+          strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+          strip.text = element_text(size = 25, color = "black"))+
+        stat_cor(method="pearson",
+                 label.x.npc="left",
+                 color="black",
+                 size=12,
+                 digits=3,
+                 aes(label = ..r.label..),
+                 label.y.npc="top")+ 
+        geom_smooth(method='lm', formula= y~x,size=4,colour="white",)+ 
+        geom_smooth(method='lm', formula= y~x,size=2.5,colour="black")
+      
+      ggsave(cor_plot,filename=paste0(figpath,"repeatability/",trait_metric,"_",Group1,"_",Group2,"_GQ",GQ,"_",model,"_beta_cor.png"),width=12,height=10,dpi=320)
+      
+      beta_plot_list[[i]]=cor_plot
+      
+      
+    }
+  }
+}
+```
+
+#Plot MAF as most significant SNPs in other populations 
+```{r}
+
+```
+
+
+
+
+
+########### Old script version 
+
+#Make subplot distribution of ED50s -> Need to EDIT 
+```{r}
+site_labels=c("Bellona Ouest"="BELO","Bellona Sud"="BELS","Chesterfields NE"="CHNE","Chesterfields NO"="CHNO","Chesterfields SO"="CHSO",  "Chicken"="OCCH","Davies"="OCDA","Fitzroy Island"="FITI","Fitzroy Reef"="FITR","Heron"="CBHE","Hicks"="HICK","Ile Verte"="ILVE",         
+"Ilot Contrariete"="ILCO","Ilot Deverd"="ILDE","Ilot Loop"="ILLO","Kelso"="KELS","Lady Musgrave"="CBLM","Mackay"="MACK","Martin"="MART"   ,"Moore"="ONMO","No Name"="NONA","North Direction"="NDIR","Pelorus"="PAPE","Plateau de Koniene"="KONI","Pointe de Poum"="POUM","Recif Mara"="MARA","Recif Snark"="SNAR","Recif du Prony"="PRON","St Crispin"="STCR")
+
+ED50_standar=list.files(path=paste0(path,"Phenotype_data/"),pattern = "_quantile_normalized.txt",full.names = T) %>% lapply(function(x)read.table(x,header=T) %>% mutate(Group=sub(".*ED50_","",sub("_relat.*","",basename(x))))) %>% bind_rows() %>% subset(Group %in% c("Group1","Group2","Group3")) %>% mutate(wgsID_short=sub(".*Aspat-","",sub("_.*","",IID))) %>% merge(metadata %>% dplyr::select(locationID,wgsID_short,MMM_5km,Lat),by="wgsID_short") %>% mutate(MMM_5km=as.numeric(MMM_5km)) %>% arrange(Group,MMM_5km) %>% subset(Phenotype!=-9)
+ED50_standar$locationID=factor(ED50_standar$locationID,levels=unique(ED50_standar$locationID))
+
+for(G in unique(ED50_standar$Group)){
+  #Plot the distribution of standardized ED50 
+ED50_plot = ED50_standar %>%
+  subset(Group==G) %>% 
+  ggplot(aes(x = locationID, y = Phenotype, color = Phenotype)) +
+  stat_boxplot(geom = 'errorbar', position = position_dodge(width = 0.75), width = 0.2,size=1.5) +
+  geom_boxplot(position = position_dodge(width = 0.75), outlier.shape = NA, color = "black", fill = "lightgrey",size=1.5) +
+  geom_jitter(size = 5, show.legend = FALSE, width = 0.1) +
+  theme_linedraw() +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 30, angle = 45, hjust = 0.95),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=2),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 2),
+    legend.position = "none",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  ) +
+  labs(
+    y = "RINT ED50",
+    x = "Reef site"
+  ) +
+  scale_color_gradient(low = "blue", high = "red") +
+  guides(fill = guide_colorbar(barwidth = 3, barheight = 10)) +
+  scale_x_discrete(labels = as_labeller(site_labels)) +
+  coord_flip()
+
+  ggsave(ED50_plot,filename=paste0(figpath,"RINT_ED50_distribution_",G,".png"),width=10,height=10,dpi=320)
+  
+  
+}
+
+```
+
+```{r}
 
 plot_list=list()
 for(Group in c("Group1","Group2","Group3")){
@@ -350,67 +656,8 @@ for(Group in c("Group1","Group2","Group3")){
 
 ```
 
-#Plot the correlation between effect sizes across populations
-#With insets showing the number of repeated windows for each population pair 
-```{r}
-GQ="15"
-trait="Chl_ED50_quantile_normalized"
-trait_short="Chl_ED50"
-model="lmm_covar"
-r="0.2"
 
-Group_names=c("Central/Northern GBR","Southern GBR","New Caledonia")
-names(Group_names)=c("Group1","Group2","Group3")
 
-i=0
-beta_plot_list=list()
-text_size=25
-for(Group1 in c("Group1","Group2")){
-  for(Group2 in c("Group2","Group3")){
-    if(Group1!=Group2){
-      i=i+1
-      
-      gemma1=data.table::fread(paste0(path,"GWAS_results/",Group1,"_GQ",GQ,"_relat",r,"_",trait,"_",model,".assoc.txt"))
-      gemma2=data.table::fread(paste0(path,"GWAS_results/",Group2,"_GQ",GQ,"_relat",r,"_",trait,"_",model,".assoc.txt"))
-      common_snps=intersect(gemma1$rs,gemma2$rs)
-      gemma1=gemma1 %>% subset(rs %in% common_snps)
-      gemma2=gemma2 %>% subset(rs %in% common_snps)
-      
-      
-      xlabel <- bquote(beta ~ .(Group_names[Group1]))
-      ylabel <- bquote(beta ~ .(Group_names[Group2]))
-      
-      
-      cor_plot=data.frame(beta1=gemma1$beta,beta2=gemma2$beta) %>% ggplot(aes(x=beta1,y=beta2))+ geom_point(alpha=1,size=4,color="darkgrey")+ theme_classic()+labs(x=xlabel,y=ylabel)+
-  theme_linedraw() +
-  theme(
-    plot.background = element_rect(fill = "white", color = "transparent"),
-    panel.background = element_rect(fill = "white", size = 1),
-    axis.text.x = element_text(color = "black", size = 30),
-    axis.text.y = element_text(color = "black", size = 30),
-    axis.title.x = element_text(color = "black", size = 40),
-    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
-    axis.line=element_line(size=2),
-    axis.ticks.length = unit(0.3, "cm"),
-    axis.ticks = element_line(size = 2),
-    legend.position = "none",
-    legend.text = element_text(color = "black", size = 20),
-    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
-    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
-    strip.text = element_text(size = 25, color = "black")
-  )  + stat_cor(method="pearson",label.x.npc="left",color="black",size=15,digits=3,aes(label = ..r.label..),label.y.npc="top")+ theme(title = element_text(size=25)) + 
-  geom_smooth(method='lm', formula= y~x,size=2.5,colour="#FF00FF")
-      
-      ggsave(cor_plot,filename=paste0(figpath,"GWAS_",Group1,"_",Group2,"betacor_relat",r,"_",trait_short,"_",model,".png"),width=7.5,height=10,dpi=320)
-      
-      beta_plot_list[[i]]=cor_plot
-      
-      
-    }
-  }
-}
-
-```
 
 #Save violin plots of repeated windows 
 #Make separate plots per comparisons 
