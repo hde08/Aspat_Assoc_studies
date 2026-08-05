@@ -25,7 +25,7 @@
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
 #SBATCH --cpus-per-task=1		# number of cores per job
 
-#SBATCH --array=1-20%3  	# job array 1-6%2      
+#SBATCH --array=1-20%5 	# job array 1-6%2      
 
 ### Ressources
 
@@ -70,7 +70,7 @@ G=1
 INDEX=${SLURM_ARRAY_TASK_ID}
 
 MISS=30
-GQ=15
+GQ=20
 FILT="_relat0.2"
 
 TRAIT="Chlorophyll"
@@ -86,10 +86,10 @@ METRIC="raw"
 INPUT_FILE_HWE="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_hwe1e10_${TRAIT}_${METRIC}"
 
 #1. Convert bim,fam,bed files to raw format to import in R 
-plink --bfile "${INDIR}${INPUT_FILE_HWE}" --allow-extra-chr --recode A --const-fid --out "${INDIR}${INPUT_FILE_HWE}"
-
-rm "${INDIR}${INPUT_FILE_HWE}.nosex"
-rm "${INDIR}${INPUT_FILE_HWE}.log"
+#plink --bfile "${INDIR}${INPUT_FILE_HWE}" --allow-extra-chr --recode A --const-fid --out "${INDIR}${INPUT_FILE_HWE}"
+#
+#rm "${INDIR}${INPUT_FILE_HWE}.nosex"
+#rm "${INDIR}${INPUT_FILE_HWE}.log"
 
 #2. Perform prediction using rrBLUP
 K=5 #Number of K-fold cross validation 
@@ -97,29 +97,23 @@ K=5 #Number of K-fold cross validation
 TRAIT_METRIC="${TRAIT}_${METRIC}"
 
 #2.1 Fit one model with only the random effect of phenotypes 
-MODEL="geno"
-COVAR="locationID"
-Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/rrBLUP.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',model='$MODEL',covar='$COVAR'))"
+#MODEL="geno"
+#COVAR="locationID"
+#Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/rrBLUP.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',model='$MODEL',covar='$COVAR'))"
 
 #2.1 Fit one model with random effect of phenotypes + Reef site as fixed effect 
 #MODEL="geno_covar"
 #COVAR="locationID"
 #Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/rrBLUP.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',model='$MODEL',covar='$COVAR'))"
 
-#2.3 Fit models including only fixed effect covariates of increasing complexity
-MODEL="env"
-COVAR="locationID"
-Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/rrBLUP.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',model='$MODEL',covar='$COVAR'))"
-
-#2.4 Fit full covariate model + GEBV
-
+#2.3 Fit models including only fixed effect covariates of increasing complexity + all covariates and GEBV 
 if [ "$TRAIT_METRIC" == "Chlorophyll_ED25_raw" ]; then
-  MODEL="geno_covar"
+  MODEL="env"
   COVAR="Env_PC1+Env_PC2+Depth_corrected+DHW_collection+Symb_PCo2+Symb_PCo3"
   Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/rrBLUP.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',model='$MODEL',covar='$COVAR'))"
   
 elif [ "$TRAIT_METRIC" == "In_situ_MIG_raw" ]; then
-  MODEL="geno_covar"
+  MODEL="env"
   COVAR="SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"
   Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/rrBLUP.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',model='$MODEL',covar='$COVAR'))"
 

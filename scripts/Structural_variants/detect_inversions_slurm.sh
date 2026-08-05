@@ -63,37 +63,33 @@ cd $PBS_O_WORKDIR
 
 ulimit -s unlimited
 
-#1. Prefilter VCF files to test for the presence of inversion
+#1. Prefilter VCF files to investigate local population structure along the genome 
 #Retain sites with <20% missingness and MAF>0.05
-#Exclude technical replicates, clones, related individuals and admixed individuals 
 
-INDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/"
-OUTDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/Inversions_files/"
+INDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
+OUTDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Local_structure_data/"
 BASE="aspat_clean"
 
 G=${SLURM_ARRAY_TASK_ID}
 
-#Reformat file with sample names to retain to plink format 
-FILTER_FILE="${OUTDIR}${BASE}_filtered2_Group${G}_relat0.2_noadmix.filelist.txt"
-FILTER_FILE_PLINK="${OUTDIR}${BASE}_filtered2_Group${G}_relat0.2_noadmix_plink.filelist.txt"
-
-awk '{for(i=1; i<=NF; i++) $i="0\t"$i}1' "${FILTER_FILE}" > "${FILTER_FILE_PLINK}"
+#Remove related individuals and perform MAF filtering
+KEEP_SAMPLES="${INDIR}${BASE}_filtered_2_relat0.2_Group${G}.plinkformat.filelist.txt"
 
 #Filter VCF files using plink 
-plink --vcf "${INDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_nomaf_Group${G}.vcf.gz" --keep "${FILTER_FILE_PLINK}"  --allow-extra-chr --maf 0.05 --out "${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group${G}" --const-fid --keep-allele-order --make-bed --recode vcf-iid bgz --set-missing-var-ids @:#[Aspat] 
+plink --vcf "${INDIR}${BASE}_all_chr_SNP_GQ20_20mis_imiss_Group${G}.vcf.gz" --keep "${KEEP_SAMPLES}"  --allow-extra-chr --maf 0.05 --out "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}" --const-fid --keep-allele-order --make-bed --recode vcf-iid bgz --set-missing-var-ids @:#[Aspat] 
 
 #Recode to tped for import with lostruct
-plink --vcf "${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group${G}.vcf.gz" --recode transpose --const-fid --keep-allele-order --allow-extra-chr --out "${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group${G}" --set-missing-var-ids @:#[Aspat] 
+plink --vcf "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}.vcf.gz" --recode transpose --const-fid --keep-allele-order --allow-extra-chr --out "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}" --set-missing-var-ids @:#[Aspat] 
 
 #Remove unecessary files
-rm "${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group${G}.nosex"
-rm "${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group${G}.log"
+rm "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}.nosex"
+rm "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}.log"
 
 
-#2. Create subset of the SNP data for each inversion delineated using pcadapt 
-tail -n +2 "${OUTDIR}inversion_coordinates_Group${G}_pcadapt.txt" | \
-while read inv chr start end size; do
-  plink --bfile "${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group${G}" \
+#2. Create subset of the SNP data for each region delineated using pcadapt 
+tail -n +2 "${OUTDIR}region_coordinates_Group${G}_pcadapt.txt" | \
+while read region chr start end size; do
+  plink --bfile "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}" \
         --chr $chr \
         --from-bp $start \
         --to-bp $end \
@@ -101,12 +97,178 @@ while read inv chr start end size; do
         --keep-allele-order \
         --allow-extra-chr \
         --make-bed \
-        --out "${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}" \
+        --out "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_region_${region}" \
         --set-missing-var-ids @:#[Aspat] 
         
-  rm "${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}.nosex"
-  rm "${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}.log"
+  rm "${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group${G}_region_${region}.nosex"
+  rm "${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group${G}_region_${region}.log"
 done
+
+#3. Compute heterosigosity within the region R9 which is a putative inversion
+plink --bfile "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_region_R9" \
+        --const-fid \
+        --keep-allele-order \
+        --allow-extra-chr \
+        --het \
+        --out "${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group${G}_region_R9" 
+  
+rm "${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group${G}_region_R9.nosex"
+rm "${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group${G}_region_R9.log"
+
+#4.1 Separate individuals from the different haplotypes in distinct files to compute LD decay separately
+inv="R9"
+cat "${OUTDIR}Group${G}_${inv}_haplotypes_k3.txt" | grep "A/B" | awk '{print 0, $1}' > "${OUTDIR}AB_individuals_${inv}_Group${G}.txt" #List of heterozygotes
+
+cat "${OUTDIR}Group${G}_${inv}_haplotypes_k3.txt" | grep "B/B" | awk '{print 0, $1}' > "${OUTDIR}BB_individuals_${inv}_Group${G}.txt" #List of most frequent homozygotes
+
+#Same thing for K=9
+cat "${OUTDIR}Group${G}_${inv}_haplotypes_k9.txt" | grep "A/B-F/F" | awk '{print 0, $1}' > "${OUTDIR}AB_FF_individuals_${inv}_Group${G}.txt" #List of heterozygotes
+cat "${OUTDIR}Group${G}_${inv}_haplotypes_k9.txt" | grep "B/B-F/F" | awk '{print 0, $1}' > "${OUTDIR}BB_FF_individuals_${inv}_Group${G}.txt" #List of heterozygotes
+cat "${OUTDIR}Group${G}_${inv}_haplotypes_k9.txt" | grep "A/B-R/F" | awk '{print 0, $1}' > "${OUTDIR}AB_RF_individuals_${inv}_Group${G}.txt" #List of heterozygotes
+cat "${OUTDIR}Group${G}_${inv}_haplotypes_k9.txt" | grep "B/B-R/F" | awk '{print 0, $1}' > "${OUTDIR}BB_RF_individuals_${inv}_Group${G}.txt" #List of heterozygotes
+
+
+#4.2 Extend the ped file limit to visualize LD outside the inversion (200kb flanking the inversion)
+REFDIR="/nvme/disk0/lecellier_data/WGS_GBR_data/Ref_genomes/"
+REF="Amil_scaffolds_final_v3"
+cut -f1,2 "${REFDIR}${REF}.fa.fai" > "${REFDIR}${REF}_chr_sizes.txt"
+
+DELTA=500000
+DELTA_SHORT="0.5"
+
+tail -n +2 "${OUTDIR}region_coordinates_Group${G}_pcadapt.txt" | grep "R9" | \
+while read region chr start end size; do
+
+  # Expand region by ±1 Mb
+  new_start=$((start - DELTA))
+  new_end=$((end + DELTA))
+
+  # Ensure start is not negative
+  if [ "$new_start" -lt 0 ]; then
+    new_start=0
+  fi
+
+  # Use last chromosome position if the new_end exceeds the chromosome length 
+  chr_len=$(awk -v c="$chr" '$1==c {print $2}' "${REFDIR}${REF}_chr_sizes.txt")
+  if [ "$new_end" -gt "$chr_len" ]; then
+    new_end=$chr_len
+  fi
+
+  plink --bfile "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}" \
+        --chr $chr \
+        --from-bp $new_start \
+        --to-bp $new_end \
+        --const-fid \
+        --keep-allele-order \
+        --allow-extra-chr \
+        --make-bed \
+        --out "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb" \
+        --set-missing-var-ids @:#[Aspat]
+
+  rm "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb.nosex"
+  rm "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb.log"
+
+done
+
+
+
+#4.3 Compute pairwise LD across all sites in these regions for homozygous and heterozygotes 
+plink --bfile "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb" \
+      --keep "${OUTDIR}AB_individuals_${inv}_Group${G}.txt" \
+      --r2 \
+      --ld-window-kb 999999 \
+      --ld-window 999999 \
+      --ld-window-r2 0\
+      --threads 2 \
+      --keep-allele-order \
+      --allow-extra-chr \
+      --const-fid \
+      --out "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb_AB"
+      
+rm "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb_AB.log"
+rm "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb_AB.nosex"
+      
+plink --bfile "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb" \
+      --keep "${OUTDIR}BB_individuals_${inv}_Group${G}.txt" \
+      --r2 \
+      --ld-window-kb 999999 \
+      --ld-window 999999 \
+      --ld-window-r2 0 \
+      --threads 2 \
+      --keep-allele-order \
+      --allow-extra-chr \
+      --const-fid \
+      --out "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb_BB"
+      
+rm "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb_BB.log"
+rm "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb_BB.nosex"
+
+#Same for K=9
+
+plink --bfile "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb" \
+      --keep "${OUTDIR}AB_FF_individuals_${inv}_Group${G}.txt" \
+      --r2 \
+      --ld-window-kb 999999 \
+      --ld-window 999999 \
+      --ld-window-r2 0\
+      --threads 2 \
+      --keep-allele-order \
+      --allow-extra-chr \
+      --const-fid \
+      --out "${OUTDIR}haplotypes_ld/${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb_AB_FF"
+      
+rm "${OUTDIR}haplotypes_ld/${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb_AB_FF.log"
+rm "${OUTDIR}haplotypes_ld/${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb_AB_FF.nosex"
+
+plink --bfile "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb" \
+      --keep "${OUTDIR}BB_FF_individuals_${inv}_Group${G}.txt" \
+      --r2 \
+      --ld-window-kb 999999 \
+      --ld-window 999999 \
+      --ld-window-r2 0\
+      --threads 2 \
+      --keep-allele-order \
+      --allow-extra-chr \
+      --const-fid \
+      --out "${OUTDIR}haplotypes_ld/${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb_BB_FF"
+      
+rm "${OUTDIR}haplotypes_ld/${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb_BB_FF.log"
+rm "${OUTDIR}haplotypes_ld/${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb_BB_FF.nosex"
+
+plink --bfile "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb" \
+      --keep "${OUTDIR}BB_RF_individuals_${inv}_Group${G}.txt" \
+      --r2 \
+      --ld-window-kb 999999 \
+      --ld-window 999999 \
+      --ld-window-r2 0\
+      --threads 2 \
+      --keep-allele-order \
+      --allow-extra-chr \
+      --const-fid \
+      --out "${OUTDIR}haplotypes_ld/${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb_BB_RF"
+      
+rm "${OUTDIR}haplotypes_ld/${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb_BB_RF.log"
+rm "${OUTDIR}haplotypes_ld/${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb_BB_RF.nosex"
+
+plink --bfile "${OUTDIR}${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb" \
+      --keep "${OUTDIR}AB_RF_individuals_${inv}_Group${G}.txt" \
+      --r2 \
+      --ld-window-kb 999999 \
+      --ld-window 999999 \
+      --ld-window-r2 0\
+      --threads 2 \
+      --keep-allele-order \
+      --allow-extra-chr \
+      --const-fid \
+      --out "${OUTDIR}haplotypes_ld/${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb_AB_RF"
+      
+rm "${OUTDIR}haplotypes_ld/${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb_AB_RF.log"
+rm "${OUTDIR}haplotypes_ld/${BASE}_all_chr_SNP_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb_AB_RF.nosex"
+
+
+
+
+####### TRASH 
 
 #Same thing for the file not MAF filtered
 tail -n +2 "${OUTDIR}inversion_coordinates_Group${G}_pcadapt.txt" | \
@@ -128,20 +290,6 @@ done
 
 
 plink --bfile inv_region --distance square --out ibs
-
-#3. Compute heterosigosity within the inversions
-tail -n +2 "${OUTDIR}inversion_coordinates_Group${G}_pcadapt.txt" | \
-while read inv chr start end size; do
-  plink --bfile "${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}" \
-        --const-fid \
-        --keep-allele-order \
-        --allow-extra-chr \
-        --het \
-        --out "${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}" \
-  
-  rm "${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}.nosex"
-  rm "${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}.log"
-done
 
 #Compute heterosigosity without applying the MAF filter 
 tail -n +2 "${OUTDIR}inversion_coordinates_Group${G}_pcadapt.txt" | \
@@ -188,59 +336,12 @@ plink --bfile "${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group$
 #4. Compute pairwise LD within the inversion and in surrounding regions 
 #Do it separately for homozygotes of the most common haplotype and heterosigotes 
 
-#4.1 Extend the ped file limit to visualize LD outside the inversion (200kb flanking the inversion)
-REFDIR="/nvme/disk0/lecellier_data/WGS_GBR_data/Ref_genomes/"
-REF="Amil_scaffolds_final_v3"
-cut -f1,2 "${REFDIR}${REF}.fa.fai" > "${REFDIR}${REF}_chr_sizes.txt"
 
-DELTA=200000
-DELTA_SHORT="0.2"
-
-tail -n +2 "${OUTDIR}inversion_coordinates_Group${G}_pcadapt.txt" | \
-while read inv chr start end size; do
-
-  # Expand region by ±1 Mb
-  new_start=$((start - DELTA))
-  new_end=$((end + DELTA))
-
-  # Ensure start is not negative
-  if [ "$new_start" -lt 0 ]; then
-    new_start=0
-  fi
-
-  # Use last chromosome position if the new_end exceeds the chromosome length 
-  chr_len=$(awk -v c="$chr" '$1==c {print $2}' "${REFDIR}${REF}_chr_sizes.txt")
-  if [ "$new_end" -gt "$chr_len" ]; then
-    new_end=$chr_len
-  fi
-
-  plink --bfile "${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group${G}" \
-        --chr $chr \
-        --from-bp $new_start \
-        --to-bp $new_end \
-        --const-fid \
-        --keep-allele-order \
-        --allow-extra-chr \
-        --make-bed \
-        --out "${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb" \
-        --set-missing-var-ids @:#[Aspat]
-
-  rm "${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb.nosex"
-  rm "${OUTDIR}${BASE}_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_Group${G}_inversion_${inv}_flanked_${DELTA_SHORT}Mb.log"
-
-done
 
 #4.2 Separate individuals between heterozygotes and homozygotes for the majority haplotype 
 
 #Create txt file with list of individuals
-inv="L6"
-inv="L3"
-cat "${OUTDIR}inversion_genotypes_${inv}_Group${G}_pcadapt.txt" | grep "A/B" | awk '{print 0, $NF}' > "${OUTDIR}AB_individuals_${inv}_Group${G}_pcadapt.txt" #List of heterozygotes
 
-HOM_MFREQ=$(awk 'NR>1{if($(NF-1)=="A/A")a++; else if($(NF-1)=="B/B")b++} END{print (a>b?"A/A":"B/B")}' "${OUTDIR}inversion_genotypes_${inv}_Group${G}_pcadapt.txt") #Find most frequent homozigous haplotype
-HOM_MFREQ_NO_SLASH="${HOM_MFREQ//\//}"
-
-cat "${OUTDIR}inversion_genotypes_${inv}_Group${G}_pcadapt.txt" | grep "${HOM_MFREQ}" | awk '{print 0, $NF}' > "${OUTDIR}${HOM_MFREQ_NO_SLASH}_individuals_${inv}_Group${G}_pcadapt.txt" #List of homozygous
 
 
 #4.3 Compute pairwise LD across all sites in these regions for homozygous and heterozygotes 

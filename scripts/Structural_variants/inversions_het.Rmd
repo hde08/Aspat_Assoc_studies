@@ -21,16 +21,17 @@ library(ggplot2)
 ```{r}
 Group="Group1"
 
-path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/Inversions_files/"
-figpath="/home/hdenis/Coral-Genomics/Figures/Inversions/"
+meta_path="/home/hdenis/Github/Aspat_Assoc_studies/data/"
+path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Local_structure_data/"
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/local_population_structure/"
 
 #Heterosigosity
-inversion_target="L6"
-het=read.table(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_",Group,"_inversion_",inversion_target,".het"),header=T)
+inversion_target="R9"
+het=read.table(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_",Group,"_region_",inversion_target,".het"),header=T)
 het$Ho=(het$N.NM.-het$O.HOM.)/het$N.NM.
 
 #Inversion genotypes 
-inversion_genotypes=read.table(paste0(path,"inversion_genotypes_",inversion_target,"_",Group,"_pcadapt.txt"),header=T)
+inversion_genotypes=read.table(paste0(path,Group,"_",inversion_target,"_","haplotypes_k3.txt"),header=T)
 
 #Merge dataframe
 inversion_genotypes_het=inversion_genotypes %>% merge(het %>% dplyr::select(IID,Ho,N.NM.),by="IID")
@@ -40,9 +41,9 @@ inversion_genotypes_het=inversion_genotypes %>% merge(het %>% dplyr::select(IID,
 ```{r}
 boxplot_plot=ggplot(inversion_genotypes_het,aes(x=Inversion_Genotype,y=Ho,color=Inversion_Genotype))+
   geom_boxplot(fill="white")+
-  geom_point(size=2,position=position_jitter(width=0.2,height = 0))+
+  geom_point(size=3,position=position_jitter(width=0.2,height = 0))+
   theme_minimal()+
-  labs(x="Inversion Genotype",y="Observed Heterosigosity")+
+  labs(x="Haplotype",y="Observed Heterozygosity")+
   theme(
     plot.background = element_rect(fill = "white", color = "transparent"),
     panel.background = element_rect(fill = "white", size = 1),
@@ -60,8 +61,44 @@ boxplot_plot=ggplot(inversion_genotypes_het,aes(x=Inversion_Genotype,y=Ho,color=
     strip.text = element_text(size = 25, color = "black")
   )
 
-ggsave(boxplot_plot,filename=paste0(figpath,"inversion_het_",Group,"_inversion",inversion_target,".png"),width=13,height=10,dpi=320)
+ggsave(boxplot_plot,filename=paste0(figpath,"inversion_het_",Group,"_inversion",inversion_target,"_K3.png"),width=13,height=10,dpi=320)
 ```
+
+
+#Same with K=9 clustering 
+```{r}
+inversion_genotypes=read.table(paste0(path,Group,"_",inversion_target,"_","haplotypes_k9.txt"),header=T)
+inversion_genotypes$Inversion_Genotype=sub(" ","",inversion_genotypes$Inversion_Genotype)
+
+inversion_genotypes_het=inversion_genotypes %>% merge(het %>% dplyr::select(IID,Ho,N.NM.),by="IID")
+
+boxplot_plot=ggplot(inversion_genotypes_het,aes(x=Inversion_Genotype,y=Ho,color=Inversion_Genotype))+
+  geom_boxplot(fill="white")+
+  geom_point(size=2,position=position_jitter(width=0.2,height = 0))+
+  theme_minimal()+
+  labs(x="Haplotype",y="Observed Heterozygosity")+
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 25,angle=45,vjust=0.6),
+    axis.text.y = element_text(color = "black", size = 25),
+    axis.title.x = element_text(color = "black", size = 30),
+    axis.title.y = element_text(color = "black", size = 30, margin = margin(r = 2)),
+    axis.line=element_line(size=1),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1),
+    legend.position = "none",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  )
+
+ggsave(boxplot_plot,filename=paste0(figpath,"inversion_het_",Group,"_inversion",inversion_target,"_K9.png"),width=13,height=10,dpi=320)
+```
+
+######## TRASH ########"
+
 
 #Same without the maf filter
 #Doesn't change the results 
@@ -109,40 +146,6 @@ boxplot_plot=ggplot(inversion_genotypes_het,aes(x=Inversion_Genotype,y=Ho,color=
 
 ggsave(boxplot_plot,filename=paste0(figpath,"inversion_het_",Group,"_inversion",inversion_target,"_nomaf.png"),width=13,height=10,dpi=320)
 ```
-
-#Same with K=9 clustering 
-```{r}
-inversion_genotypes=read.table(paste0(path,"Group1_Chr9_L6_Inversion_genotypes_k9.txt"),header=T,sep="\t")
-inversion_genotypes$Inversion_Genotype=sub(" ","",inversion_genotypes$Inversion_Genotype)
-
-inversion_genotypes_het=inversion_genotypes %>% merge(het %>% dplyr::select(IID,Ho,N.NM.),by="IID")
-
-boxplot_plot=ggplot(inversion_genotypes_het,aes(x=Inversion_Genotype,y=Ho,color=Inversion_Genotype))+
-  geom_boxplot(fill="white")+
-  geom_point(size=2,position=position_jitter(width=0.2,height = 0))+
-  theme_minimal()+
-  labs(x="Inversion Genotype",y="Observed Heterosigosity")+
-  theme(
-    plot.background = element_rect(fill = "white", color = "transparent"),
-    panel.background = element_rect(fill = "white", size = 1),
-    axis.text.x = element_text(color = "black", size = 25,angle=90),
-    axis.text.y = element_text(color = "black", size = 25),
-    axis.title.x = element_text(color = "black", size = 30),
-    axis.title.y = element_text(color = "black", size = 30, margin = margin(r = 2)),
-    axis.line=element_line(size=1),
-    axis.ticks.length = unit(0.3, "cm"),
-    axis.ticks = element_line(size = 1),
-    legend.position = "right",
-    legend.text = element_text(color = "black", size = 20),
-    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
-    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
-    strip.text = element_text(size = 25, color = "black")
-  )
-
-ggsave(boxplot_plot,filename=paste0(figpath,"inversion_het_",Group,"_inversion",inversion_target,"_nomaf_K9.png"),width=13,height=10,dpi=320)
-```
-
-
 
 #Confirm whether high het in homozygous is a technical artifact by looking at different quality metrics
 ```{r}

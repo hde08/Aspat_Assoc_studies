@@ -77,7 +77,8 @@ GQ=20
 
 TRAIT="Chlorophyll"
 #METRIC="ED25_raw"
-METRIC="6C_BLUE"
+METRIC="ED50_raw"
+#METRIC="6C_BLUE"
 
 #TRAIT="In_situ_MIG"
 #METRIC="raw"

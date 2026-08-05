@@ -130,7 +130,6 @@ if [ "$PERMUTATION" == "T" ]; then
 fi
 
 echo $PERMUTATION
-echo $METHOD
 echo $INDIR
 echo $OUTDIR
 
@@ -143,11 +142,18 @@ OUTPUT_BED="${REFDIR}${REF}_windows_${SIZE}bp.bed"
 
 ### For each of the SNPs, assign its window and add it to the csv under the window_names column
 
-#Sort GWAS output by chromosome order 1->14
+#Order BED file to lexicographic order to make sure it matches the SNP file order
+awk '
+BEGIN{
+    split("1 10 11 12 13 14 2 3 4 5 6 7 8 9",a)
+    for(i=1;i<=length(a);i++)
+        ord["scaffold_" a[i]]=i
+}
 {
-    head -n 1 "${INDIR}${GWAS_OUTPUT}"
-    tail -n +2 "${INDIR}${GWAS_OUTPUT}" | sort -t $'\t' -k1,1V -k3,3n
-} > "${INDIR}${GWAS_OUTPUT}.sorted"
+    print ord[$1], $0
+}' OFS="\t" $OUTPUT_BED \
+| sort -k1,1n -k3,3n \
+| cut -f2- > $OUTPUT_BED.sorted
 
 # Read the BED file and store window info in the array
 awk '
@@ -193,9 +199,9 @@ NR==FNR{
        pos<end[i])
         print $12,"",$2,win[i]
 }
-' "$OUTPUT_BED" "${INDIR}${GWAS_OUTPUT}.sorted" > "${OUTDIR}${WZA_FILE}"
+' "$OUTPUT_BED.sorted" "${INDIR}${GWAS_OUTPUT}" > "${OUTDIR}${WZA_FILE}"
 
-rm "${INDIR}${GWAS_OUTPUT}.sorted"
+rm "$OUTPUT_BED.sorted"
 
 
 #Change the header name 

@@ -19,6 +19,7 @@ library(tibble)
 library(corrplot)
 library(ggpubr)
 library(ggpmisc)
+library(data.table)
 ```
 
 #Load data 
@@ -29,15 +30,73 @@ figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/GEAs/"
 
 metadata=openxlsx::read.xlsx(paste0(meta_path,"RECOVER_ECT1_Aspat_GEOME.xlsx"),sheet = "Samples")
 
-#Size of chromosomes to convert SNPs position within chrosomes to a global position along the genome 
-bed=read.table(paste0(path,"Reference_genome/Amil_scaffolds_final_v3_windows_10000bp.bed"),col.names=c("chr","start","end","windows_name"))
-chr_size=bed  %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>% arrange(chr_num) %>% group_by(chr_num) %>% summarise(size=max(end)-min(start)) %>% mutate(cumsize=cumsum(size)) %>% mutate(mid_point=round(cumsize-size/2))
+#Chromosome sizes to convert relative positions 
+chr_size=read.table(paste0(meta_path,"Ref_genomes/Amil_scaffolds_final_v3_chr_sizes.txt"),col.names=c("scaffold","size"))
+chr_size=chr_size %>% subset(scaffold %in% paste0("scaffold_",seq(1,14)))  %>% mutate(chr_num=as.numeric(sub("scaffold_","",scaffold))) %>% arrange(chr_num) %>% mutate(cumsize=cumsum(size)) %>% mutate(mid_point=round(cumsize-size/2))
 chr_size$cumsize_prev=c(0,chr_size$cumsize[1:13])
-
-#Metadata
-metadata=read.table(paste0(path,"Colony_metadata_Aspat_GBR_NC.txt"),header=T,sep="\t")
-site_metadata=metadata %>% group_by(locationID) %>% dplyr::summarize(Lon=mean(as.numeric(Lon),na.rm=T),Lat=mean(as.numeric(Lat),na.rm=T),N=n(),MMM=mean(MMM_5km),Geographic_cluster=unique(Geographic_cluster))
 ```
+
+#1. Load data 
+```{r}
+GQ="15"
+model="RDA_fullmodel_"
+model="RDA_univariatemodel_SST_mean_"
+Group="Group1"
+
+rda_files=intersect(list.files(path,pattern=model,full.names=T),
+              list.files(path,pattern="locus_pvalues.txt",full.names=T))
+rda_files=rda_files[grepl(GQ,rda_files)]
+
+rda=fread(rda_files[2],header=T)
+
+#Make manhattan plot
+rda=rda %>% mutate(pos=as.numeric(sub(".*:","",sub("\\[.*","",locus)))) %>% 
+  mutate(chr_num=as.numeric(sub(".*_","",sub("\\:.*","",locus)))) %>%
+        arrange(chr_num, pos) %>%
+        left_join(chr_size, by = "chr_num") %>%
+        mutate(
+          cumpos =pos+cumsize_prev) %>%
+        ungroup()
+
+chr_colors <- rep(c("grey60", "lightgrey"), length.out = length(unique(chr_size$chr_num)))
+  
+  
+#Make Manhatan plot and save
+manhattan_plot=rda %>%  ggplot(aes(y=-log10(p.values),x=cumpos,color=factor(chr_num)))  + 
+    theme_classic()+
+    geom_point(alpha = 0.8, size = 4,show.legend = F)+
+    scale_color_manual(values = chr_colors) +
+    scale_x_continuous(breaks=chr_size$mid_point,labels=chr_size$chr_num,expand=c(0.01,0)) +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    panel.grid.major.x=element_blank(),
+    panel.grid.minor.x = element_blank(),
+    axis.text.x = element_text(color = "black", size = 35),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1,color="black"),
+    axis.ticks.length = unit(0.2, "cm"),
+    axis.ticks = element_line(size = 1.5,color="black"),
+    legend.position = "none",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  ) + labs(x="Chromosome #",y = expression(-log[10](P)),title="") +theme(legend.position="none",plot.background = element_rect(fill="white",color="transparent")) + scale_y_continuous(expand=c(0,0),limits = c(0,max_y))+ 
+  theme(plot.margin = margin(t = 0, r = 5, b = 0, l = 5, unit = "pt"))
+    
+  ggsave(manhattan_plot,filename=paste0(figpath,"mahattan_plots/",model,Group,"_GQ",GQ,"_manhatan_plot_allSNPs.png"),width=20,height=10,dpi=320)
+  
+   # geom_hline(yintercept = -log10(1e-5), linetype = "dashed", color = "lightgrey",linewidth=1.5) +
+   #  geom_hline(yintercept = -log10(thres_bonff_indep), linetype = "dashed", color = "grey60",linewidth=1.5)  +
+   #  geom_hline(yintercept = -log10(permut_treshold), linetype = "dashed", color = "black",linewidth=1.5)  +
+   # geom_point(size = 8,show.legend = F,shape=18,data=gemma %>% subset(p_wald<1e-5))+
+
+```
+
+
 
 #1. Plot distribution of observed vs enviromental permutation p-values
 ```{r}
@@ -118,7 +177,9 @@ for(Group in c("1","3","4")){
   
   #Read RDA model
   #Plot outliers loci in RDA space (both correction)
-  rda_model=readRDS(paste0(path,"RDA_results/RDA_finalmodel_Group",Group,"_GQ",GQ,"_relat",r,"_",type,".rds"))
+  rda_models=intersect(list.files(path,pattern=model,full.names=T),
+              list.files(path,pattern=".rds",full.names=T))
+  rda_model=readRDS(rda_models[1])
   
   #Define FWER
   thres_bonff <- target_p/length(rda$p.values)
@@ -176,6 +237,9 @@ for(Group in c("1","3","4")){
   TAB_var$nudgex=if_else(TAB_var$RDA1>=0,nudgex,-nudgex)
   TAB_var$nudgey=if_else(TAB_var$RDA2>=0,nudgey,-nudgey)
   
+  a=rda %>% subset(p.values==0)
+  TAB_loci=TAB_loci %>% subset(!names %in% a$locus)
+  
   #Plot loci distribution 
   rda_biplot=ggplot()+
     geom_point(data = TAB_loci %>% subset(type=="neutral"), aes(x=RDA1*20, y=RDA2*20), size = 4,alpha=0.8,colour="gray90") +
@@ -184,13 +248,13 @@ for(Group in c("1","3","4")){
     geom_vline(xintercept=0, linetype="dashed", color = "black", size=0.6) +
     scale_color_manual(values = c("orange", "red"),labels=as_labeller(c("outlier1"=paste0("FDR<",target_q),"outlier2"=paste0("FWER<",target_p))),name="") +
     geom_segment(data = TAB_var, aes(xend=coeff*RDA1, yend=coeff*RDA2, x=0, y=0), colour="black", size=1.2, linetype=1, arrow=arrow(length = unit(0.04, "npc"))) +
-    geom_label(data = TAB_var, aes(x=(coeff*RDA1)+nudgex, y=(coeff*RDA2)+nudgey, label = row.names(TAB_var)), size = 7) +
     xlab(paste0("RDA1 (",as.character(RDA1_percent),"%)")) + ylab(paste0("RDA2 (",as.character(RDA2_percent),"%)")) +theme_minimal()+ theme(title=element_text(size=25,colour="black"),axis.text.x = element_text(size=25,colour="black"),axis.text.y = element_text(size=25,colour="black"),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30,margin = unit(c(1,0,0,0),"cm")),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),plot.background =element_rect(fill="white",color="transparent")) + theme(legend.position=c(0.1,0.1)) + coord_cartesian(clip = "off") +
     scale_x_continuous(limits = ggpmisc::symmetric_limits) +
     scale_y_continuous(limits = ggpmisc::symmetric_limits)+ guides(color = guide_legend(override.aes = list(size = 5))) 
   
-  ggsave(rda_biplot,filename=paste0(figpath,type,"_Group",Group,"_GQ",GQ,"_r",r,"_loci_biplot.png"),width=12,height=10,dpi=320)
+  ggsave(rda_biplot,filename=paste0(figpath,model,"_",Group,"_GQ",GQ,"_loci_biplot_noSNPs_extreme.png"),width=12,height=10,dpi=320)
   
+#geom_label(data = TAB_var, aes(x=(coeff*RDA1)+nudgex, y=(coeff*RDA2)+nudgey, label = row.names(TAB_var)), size = 7) +
   
   #Plot individuals distribution 
   individual_scores <- data.frame(vegan::scores(rda_model, display = "sites"))

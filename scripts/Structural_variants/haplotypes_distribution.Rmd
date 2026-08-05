@@ -23,50 +23,45 @@ library(scatterpie)
 
 #1. Plot haplotypes distributions for chr9 region using K=3
 ```{r}
-Group="Group1"
+Group="Group2"
 
-path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/Inversions_files/"
-figpath="/home/hdenis/Coral-Genomics/Figures/Inversions/"
+meta_path="/home/hdenis/Github/Aspat_Assoc_studies/data/"
+path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Local_structure_data/"
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/local_population_structure/"
 
-inversion_target="L6"
+#Heterosigosity
+inversion_target="R9"
 
 #Inversion genotypes 
-inversion_genotypes=read.table(paste0(path,"inversion_genotypes_",inversion_target,"_",Group,"_pcadapt.txt"),header=T)
-inversion_genotypes$wgsID_short=sub(".*Aspat-","",sub("_L.*","",inversion_genotypes$IID))
-inversion_genotypes$locationID=sub("-.*","",inversion_genotypes$wgsID_short)
-inversion_genotypes$Colony=as.numeric(sub(".*-","",inversion_genotypes$wgsID_short))
+inversion_genotypes=read.table(paste0(path,Group,"_",inversion_target,"_","haplotypes_k3.txt"),header=T)
 
-inversion_genotypes=inversion_genotypes %>% mutate(locationID=if_else(locationID=="FITZ" & Colony>1000,"FITR",if_else(locationID=="FITZ" & Colony<1000,"FITI",locationID)))
-
-inversion_genotypes$Haplotype1=sub("-.*","",inversion_genotypes$Inversion_Genotype)
-
-#Metadata
-path2="/home/hdenis/Github/Aspat_Assoc_studies/data/"
-
-#Coral sampling metadata
-metadata=openxlsx::read.xlsx(paste0(path2,"RECOVER_ECT1_Aspat_GEOME.xlsx"),sheet = "Samples")
+metadata=openxlsx::read.xlsx(paste0(meta_path,"RECOVER_ECT1_Aspat_GEOME.xlsx"),sheet = "Samples")
 metadata$Lat=as.numeric(metadata$decimalLatitude)
 metadata$Lon=as.numeric(metadata$decimalLongitude)
 
 #Merge datasets
-inversion_genotypes=inversion_genotypes %>% merge(metadata %>% dplyr::select(Lon,Lat,locationID) %>% distinct(locationID,.keep_all = T),by="locationID") %>% subset(locationID!="FITR")
+inversion_genotypes=inversion_genotypes %>% merge(metadata %>% dplyr::select(Lon,Lat,materialSampleID,locationID),by.x="IID",by.y="materialSampleID")
 
 #Millenium project reef shapefile 
-unep_reef<-sf::st_read(paste0(path2,"Geospatial_data/WCMC008_CoralReef2018_Py_v4_1.shp"))
+unep_reef<-sf::st_read(paste0(meta_path,"Geospatial_data/WCMC008_CoralReef2018_Py_v4_1.shp"))
 
 #Countries border 
 australia_border<-sf::st_as_sf(geodata::gadm(country="AUS",level=0,path=paste0(path,"Spatial_data/")))
+
+xmin=min(inversion_genotypes$Lon,na.rm=T)-1.5
+xmax=max(inversion_genotypes$Lon,na.rm=T)+1.5
+ymin=min(inversion_genotypes$Lat,na.rm=T)-1
+ymax=max(inversion_genotypes$Lat,na.rm=T)+1
 ```
 
 #Make map 
 ```{r}
 site_map=ggplot()+ 
   geom_sf(data=australia_border, fill="grey",colour="grey40",size=0.3)+
-  geom_sf(data = unep_reef['LAYER_NAME'],fill="grey",color="grey40",xlim=c(144,148),ylim=c(-20,-14),size=0.3)+
-  coord_sf(xlim=c(144,148),ylim=c(-20,-13),expand=F,crs="+proj=longlat +datum=WGS84 +no_defs")+
-  theme(axis.text.x = element_text(size=20,color="black",vjust = 0.5,hjust=-0.2,
-                                 margin = margin( t = -30)),
-        axis.text.y=element_text(size=20,color="black",hjust = -0.9,vjust=-0.3,margin=margin(l=0,r=-50,b=0,t=0)),
+  geom_sf(data = unep_reef['LAYER_NAME'],fill="grey",color="grey40",xlim=c(xmin,xmax),ylim=c(ymin,ymax),size=0.3)+
+  coord_sf(xlim=c(xmin,xmax),ylim=c(ymin,ymax),expand=F,crs="+proj=longlat +datum=WGS84 +no_defs")+
+  theme(axis.text.x = element_text(size=15,color="black"),
+        axis.text.y=element_text(size=15,color="black"),
         plot.background= element_rect(fill="white", colour="white"),
         panel.background = element_rect(fill="transparent", colour="black",linewidth=0.5),
         axis.ticks =element_blank(),panel.grid.major = element_blank(),
@@ -94,12 +89,12 @@ site_map=ggplot()+
 
 #Add Haplotype proportion to the map 
 #Adjust sites positions for better visualization 
-haplotype_prop=inversion_genotypes %>% group_by(locationID,Lon,Lat) %>% mutate(N=n()) %>% ungroup() %>% group_by(locationID,Lon,Lat,Haplotype1) %>% dplyr::summarize(meanProp=n()/N) %>% distinct(locationID,Haplotype1,.keep_all = T) %>% pivot_wider(names_from = "Haplotype1",values_from = "meanProp")
+haplotype_prop=inversion_genotypes %>% group_by(locationID) %>% mutate(N=n(),Lat=mean(Lat,na.rm=T),Lon=mean(Lon,na.rm=T)) %>% ungroup() %>% group_by(locationID,Lon,Lat,Inversion_Genotype) %>% dplyr::summarize(meanProp=n()/N) %>% distinct(locationID,Inversion_Genotype,.keep_all = T) %>% pivot_wider(names_from = "Inversion_Genotype",values_from = "meanProp")
 
 #Add the ADMIXTURE pie charts to the base plot
-site_map_pie=site_map + geom_scatterpie(data=haplotype_prop,aes(x=Lon,y=Lat),cols=c("A/A","A/B","B/B"),pie_scale = 2,colour=NA) + coord_sf(xlim=c(144,148),ylim=c(-20,-14),expand=F,crs="+proj=longlat +datum=WGS84 +no_defs")
+site_map_pie=site_map + geom_scatterpie(data=haplotype_prop,aes(x=Lon,y=Lat),cols=c("A/A","A/B","B/B"),pie_scale = 10,colour=NA) + coord_sf(xlim=c(xmin,xmax),ylim=c(ymin,ymax),expand=F,crs="+proj=longlat +datum=WGS84 +no_defs")
 
-ggsave(site_map_pie,filename=paste0(figpath,"Group1_L6_haplotypes_distribution_K3.png"),width=22,height=10,dpi=500)
+ggsave(site_map_pie,filename=paste0(figpath,Group,"_",inversion_target,"_haplotypes_distribution_K3.png"),width=22,height=10,dpi=500)
 ```
 
 #2. Same map for K=9

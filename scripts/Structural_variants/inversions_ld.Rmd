@@ -30,13 +30,13 @@ read_plink_ld <- function(file, genotype) {
 #Load LD in inversions regions computed from plink 
 ```{r}
 Group="Group1"
-Group="Group2"
+#Group="Group2"
 
-path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/Inversions_files/"
-figpath="/home/hdenis/Coral-Genomics/Figures/Inversions/"
+meta_path="/home/hdenis/Github/Aspat_Assoc_studies/data/"
+path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Local_structure_data/"
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/local_population_structure/"
 
-inversion_target="L3"
-inversion_target="L6"
+inversion_target="R9"
 het="AB"
 hom="BB"
 
@@ -44,13 +44,13 @@ delta="0.2"
 
 #Read r2 values
 ld_all <- bind_rows(
-  read_plink_ld(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_",Group,"_inversion_",inversion_target,"_flanked_",delta,"Mb_",het,".ld"), het),
-  read_plink_ld(paste0(path,"aspat_clean_all_chr_SNP_filtered_2_GQ20_20mis_maf0.05_",Group,"_inversion_",inversion_target,"_flanked_",delta,"Mb_",hom,".ld"), hom)
+  read_plink_ld(paste0(path,"aspat_clean_all_chr_SNP_GQ20_20mis_maf0.05_",Group,"_inversion_",inversion_target,"_flanked_",delta,"Mb_",het,".ld"), het),
+  read_plink_ld(paste0(path,"aspat_clean_all_chr_SNP_GQ20_20mis_maf0.05_",Group,"_inversion_",inversion_target,"_flanked_",delta,"Mb_",hom,".ld"), hom)
 )
 ld_all=ld_all %>% dplyr::select(-c(X8))
 
 #Read inversion interval coordinates
-inv_coord<- read.table(paste0(path,"inversion_coordinates_",Group,"_pcadapt.txt"),header=T) %>% subset(inversion==inversion_target) %>%
+inv_coord<- read.table(paste0(path,"region_coordinates_",Group,"_pcadapt.txt"),header=T) %>% subset(region==inversion_target) %>%
   rowwise() %>%
   mutate(corners=list(tibble(x=c(start,start,end,end),
                              y=c(start,end,end,start)))) %>%
@@ -82,9 +82,8 @@ ld_summary <- bin_ld(ld_all)%>% as.data.frame()
 
 ```
 
-
+#Plot LD for thz herozygotes and the homozygotes haplotypes
 ```{r}
-# --- Plotting function ---
 plot_ld <- function(ld_df){
   ggplot(ld_df, aes(x = p1_plot/1e6, y = p2_plot/1e6)) +
     geom_tile(aes(fill = R2_plot)) +
@@ -92,14 +91,14 @@ plot_ld <- function(ld_df){
     geom_polygon(data = inv_coord, aes(x = x/1e6, y = y/1e6), color = "purple", fill = NA,size=1.5) +
     scale_fill_viridis_c(name = expression(r^2), option = "H", limits = c(0,max(ld_summary$R2_plot))) +
     theme_linedraw() +
-    labs(x="",y="") +
+    labs(x="Homozygotes (B/B)",y="Heterozygotes (A/B)") +
     theme(
     plot.background = element_rect(fill = "white", color = "transparent"),
     panel.background = element_rect(fill = "white", size = 1),
     axis.text.x = element_text(color = "black", size = 30),
     axis.text.y = element_text(color = "black", size = 30),
-    axis.title.x = element_text(color = "black", size = 40),
-    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.title.x = element_text(color = "black", size = 35),
+    axis.title.y = element_text(color = "black", size = 35, margin = margin(r = 2)),
     axis.line=element_line(size=1),
     axis.ticks.length = unit(0.3, "cm"),
     axis.ticks = element_line(size = 1),
@@ -123,23 +122,97 @@ Load LD in inversions regions computed from plink
 ```{r}
 Group="Group1"
 
-path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/Inversions_files/karyotype_ld/"
-
-inversion_target="L6"
+inversion_target="R9"
 
 
 #Read r2 values
-ld_all <-list.files(path,pattern=".ld",full.names = T) %>% lapply(function(x)read_plink_ld(x,sub(".ld","",basename(x)))) %>% bind_rows()
+ld_all <-list.files(paste0(path,"haplotypes_ld/"),pattern=".ld",full.names = T) %>% lapply(function(x)read_plink_ld(x,sub(".ld","",basename(x)))) %>% bind_rows()
 
-ld_all=ld_all %>% dplyr::select(-c(X8))
-
-#Read inversion interval coordinates
-inv_coord<- read.table(paste0("/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/Inversions_files/","inversion_coordinates_",Group,"_pcadapt.txt"),header=T) %>% subset(inversion==inversion_target) %>%
-  rowwise() %>%
-  mutate(corners=list(tibble(x=c(start,start,end,end),
-                             y=c(start,end,end,start)))) %>%
-  unnest(corners)
+ld_all=ld_all %>% dplyr::select(-c(X8)) %>% mutate(genotype=sub(".*0.2Mb_","",genotype))
 ```
+
+#Bin positions for plotting in 30x30 grid 
+```{r}
+plot_comparisons=list(c("BB_FF","AB_FF"),c("BB_RF","AB_RF"),c("AB_FF","AB_RF"),c("BB_RF","BB_FF"))
+
+bin_ld <- function(ld) {
+  ld %>% rowwise() %>%
+    mutate(p1_bin = findInterval(BP_A, breaks),
+           p2_bin = findInterval(BP_B, breaks),
+           p1_mid = breaks[p1_bin],
+           p2_mid = breaks[p2_bin]) %>%
+    group_by(CHR_A, p1_bin, p2_bin, genotype) %>%
+    summarise(R2 = mean(R2, na.rm = TRUE),
+              p1_mid=mean(p1_mid,na.rm=TRUE),
+              p2_mid=mean(p2_mid,na.rm=TRUE), .groups = "drop") %>%
+    mutate(p1_plot=ifelse(genotype==geno1,p1_mid,p2_mid),
+           p2_plot=ifelse(genotype==geno1,p2_mid,p1_mid),
+           R2_plot=ifelse(p1_plot==p2_plot,0,R2))
+}
+
+plot_ld <- function(ld_df,geno1,geno2){
+  ggplot(ld_df, aes(x = p1_plot/1e6, y = p2_plot/1e6)) +
+    geom_tile(aes(fill = R2_plot)) +
+    geom_abline(slope = 1, color = "purple", size = 1) +
+    geom_polygon(data = inv_coord, aes(x = x/1e6, y = y/1e6), color = "purple", fill = NA,size=1.5) +
+    scale_fill_viridis_c(name = expression(r^2), option = "H", limits = c(0,max(ld_summary$R2_plot))) +
+    theme_linedraw() +
+    labs(x=geno2,y=geno1) +
+    theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    axis.text.x = element_text(color = "black", size = 15),
+    axis.text.y = element_text(color = "black", size = 15),
+    axis.title.x = element_text(color = "black", size = 30),
+    axis.title.y = element_text(color = "black", size = 30, margin = margin(r = 2)),
+    axis.line=element_line(size=1),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1),
+    legend.position = "right",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black"))
+  }
+
+plots=list()
+for(i in 1:length(plot_comparisons)){
+  #Find global breaks
+  n_bins = 30
+  breaks=seq(min(c(ld_all$BP_A,ld_all$BP_B)), max(c(ld_all$BP_A,ld_all$BP_B)), length.out = n_bins)
+  
+  ld_sub=ld_all %>% subset(genotype %in% plot_comparisons[[i]])
+  
+  geno1=plot_comparisons[[i]][1]
+  geno2=plot_comparisons[[i]][2]
+  
+  ld_summary <- bin_ld(ld_sub) %>% as.data.frame()
+  
+  geno1_name=sub("_","-",geno1)
+  geno1_name=sub("_","-",geno1_name)
+  geno2_name=sub("_","-",geno2)
+  geno2_name=sub("_","-",geno2_name)
+  
+  ldp <- plot_ld(ld_summary,geno1_name,geno2_name)
+  
+  plots[[i]]=ldp
+}
+
+#Arrange plots on a single page
+final_plot=ggdraw() + 
+  draw_plot(plots[[1]],x=0,y=0.5,width=0.47,height=0.47)+
+  draw_plot(plots[[2]],x=0.5,y=0.5,width=0.47,height=0.47)+
+  draw_plot(plots[[3]],x=0,y=0,width=0.47,height=0.47)+
+  draw_plot(plots[[4]],x=0.5,y=0,width=0.47,height=0.47)+
+  draw_plot_label(label=c("A","B","C","D"),x=c(0,0.5,0,0.5),y=c(1,1,0.5,0.5),size=35)+ 
+  theme(plot.background = element_rect(fill="white"))
+
+ggsave(final_plot,filename=paste0(figpath,"inversion_ld_",Group,"_inversion_",inversion_target,"_9karyotypes.png"),width=22,height=18,dpi=320)
+
+
+```
+
+
 
 #Bin positions for plotting in 30x30 grid 
 ```{r}

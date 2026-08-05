@@ -151,10 +151,19 @@ OUTPUT_BED="${REFDIR}${REF}_windows_${SIZE}bp.bed"
 ### For each of the SNPs, assign its window and add it to the csv under the window_names column
 
 #Make sure the file is correctly ordered
+
+#Order BED file to lexicographic order to make sure it matches the SNP file order
+awk '
+BEGIN{
+    split("1 10 11 12 13 14 2 3 4 5 6 7 8 9",a)
+    for(i=1;i<=length(a);i++)
+        ord["scaffold_" a[i]]=i
+}
 {
-    head -n 1 "${INDIR}${RDA_OUTPUT}"
-    tail -n +2 "${INDIR}${RDA_OUTPUT}" | sort -t $'\t' -k1,1V -k3,3n
-} > "${INDIR}${RDA_OUTPUT}.sorted"
+    print ord[$1], $0
+}' OFS="\t" $OUTPUT_BED \
+| sort -k1,1n -k3,3n \
+| cut -f2- > $OUTPUT_BED.sorted
 
 # Read the BED file and store window info in the array
 awk '
@@ -200,9 +209,9 @@ NR==FNR{
        pos<end[i])
         print $1,$2,$3,win[i]
 }
-' "$OUTPUT_BED" "${INDIR}${RDA_OUTPUT}" > "${OUTDIR}${WZA_FILE}"
+' "$OUTPUT_BED.sorted" "${INDIR}${RDA_OUTPUT}" > "${OUTDIR}${WZA_FILE}"
 
-rm "${INDIR}${RDA_OUTPUT}.sorted"
+rm "$OUTPUT_BED.sorted"
 
 #Change the header name 
 sed -i '1i p.values,q.values,locus,window_name' "${OUTDIR}${WZA_FILE}"

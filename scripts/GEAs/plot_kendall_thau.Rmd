@@ -1,0 +1,248 @@
+---
+title: "Popgen_Assoc_studies"
+author: "Hugo DENIS"
+date: "2025-02-18"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# R script to perform sensitivity analyses prior to running final models 
+
+```{r}
+library(ggplot2)
+library(dplyr)
+library(vegan)
+library(tibble)
+library(corrplot)
+library(ggpubr)
+library(ggpmisc)
+```
+
+#Plot GEA results obtained with Kendall thau across populations 
+
+#ADD NOTE
+
+#Load the data 
+```{r}
+meta_path="/home/hdenis/Github/Aspat_Assoc_studies/data/"
+path="/home/hdenis/Github/Aspat_Assoc_studies/results/geas/"
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/GEAs/"
+
+metadata=openxlsx::read.xlsx(paste0(meta_path,"RECOVER_ECT1_Aspat_GEOME.xlsx"),sheet = "Samples")
+
+#Add the chr size thing 
+chr_size=read.table(paste0(meta_path,"Ref_genomes/Amil_scaffolds_final_v3_chr_sizes.txt"),col.names=c("scaffold","size"))
+chr_size=chr_size %>% subset(scaffold %in% paste0("scaffold_",seq(1,14)))  %>% mutate(chr_num=as.numeric(sub("scaffold_","",scaffold))) %>% arrange(chr_num) %>% mutate(cumsize=cumsum(size)) %>% mutate(mid_point=round(cumsize-size/2))
+chr_size$cumsize_prev=c(0,chr_size$cumsize[1:13])
+```
+
+#Plot distribution of SNP and WZA p-values
+```{r}
+var="SST_mean"
+#var="DHW_max"
+GQ="15"
+MISS="30"
+
+for(Group in c("Group1","Group3","Group4")){
+  
+  #Read RDA-derived p-values 
+  snp=read.table(paste0(path,"kendall_thau/Kendall_thau_correlation_",var,"_",Group,"_GQ",GQ,"_",MISS,"miss_sp_bg_imputed_maf0.05_gf95.txt"),header=T)
+  
+  p <- ggplot() +
+  geom_histogram(data = snp,aes(x =p.values), 
+                 fill = "grey80", color = "black", alpha = 0.7,
+                 binwidth = 0.05) +
+    geom_vline(xintercept =0.05,linewidth=0.8,color="black",linetype="dashed")+
+  theme_classic()+
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    panel.grid.major.x=element_blank(),
+    panel.grid.minor.x = element_blank(),
+    axis.text.x = element_text(color = "black", size = 35),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1,color="black"),
+    axis.ticks.length = unit(0.2, "cm"),
+    axis.ticks = element_line(size = 1.5,color="black"),
+    legend.position = "none",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  ) + labs(y="#",x = expression(-log[10](P)),title="")+
+    scale_y_continuous(expand=c(0,0))
+
+  ggsave(p,filename=paste0(figpath,"Kendall_thau_correlation_",var,"_",Group,"_GQ",GQ,"_",MISS,"_pvalues_hist.png"),width=20,height=10,dpi=320)
+  
+   wza=read.csv(paste0(path,"WZA/kendall_thau/Kendall_thau_correlation_",var,"_",Group,"_GQ",GQ,"_",MISS,"miss_sp_bg_imputed_maf0.05_gf95_WZA_",SIZE,"bp.csv"),header=T)
+   
+   p <- ggplot() +
+  geom_histogram(data = wza,aes(x =Z_pVal), 
+                 fill = "grey80", color = "black", alpha = 0.7,
+                 binwidth = 0.025) +
+    geom_vline(xintercept =0.05,linewidth=0.8,color="black",linetype="dashed")+
+  theme_classic()+
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    panel.grid.major.x=element_blank(),
+    panel.grid.minor.x = element_blank(),
+    axis.text.x = element_text(color = "black", size = 35),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1,color="black"),
+    axis.ticks.length = unit(0.2, "cm"),
+    axis.ticks = element_line(size = 1.5,color="black"),
+    legend.position = "none",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  ) + labs(y="#",x = expression(-log[10](P)),title="")+
+    scale_y_continuous(expand=c(0,0))
+   
+   ggsave(p,filename=paste0(figpath,"Kendall_thau_correlation_",var,"_",Group,"_GQ",GQ,"_",MISS,"_Z_pVal_hist.png"),width=20,height=10,dpi=320)
+}
+
+
+```
+
+
+
+#Plot Manhatan plots across populations
+#Overlay WZA results on top 
+#Annotate with genomic function
+#On the side show the distrubution of number of windows found in common depending on significant thresholds 
+```{r}
+var="SST_mean"
+GQ="15"
+MISS="30"
+SIZE="10000"
+
+window_bed=read.table(paste0("/home/hdenis/Github/Aspat_Assoc_studies/data/Ref_genomes/","Amil_scaffolds_final_v3_windows_",SIZE,"bp.bed"),col.names=c("chr","start","end","windows_name"))
+
+chr_colors <- rep(c("grey60", "lightblue"), length.out = length(unique(chr_size$chr_num)))
+chr_colors=c(chr_colors,"red","orange")
+
+for(Group in c("Group1","Group3","Group4")){
+  
+  #Read RDA-derived p-values 
+  snp=read.table(paste0(path,"kendall_thau/Kendall_thau_correlation_",var,"_",Group,"_GQ",GQ,"_",MISS,"miss_sp_bg_imputed_maf0.05_gf95.txt"),header=T)
+  
+  wza=read.csv(paste0(path,"WZA/kendall_thau/Kendall_thau_correlation_",var,"_",Group,"_GQ",GQ,"_",MISS,"miss_sp_bg_imputed_maf0.05_gf95_WZA_",SIZE,"bp.csv"),header=T)
+  
+  
+  snp$chr_num=as.numeric(sub(".*_","",sub("\\:.*","",snp$locus)))
+  snp$pos=as.numeric(sub(".*:","",sub("\\[.*","",snp$locus)))
+  
+  #Compute cumulative SNPs position for plotting 
+  snp <- snp %>%
+  arrange(chr_num, pos) %>%
+  left_join(chr_size, by = "chr_num") %>%
+  mutate(
+    cumpos =pos+cumsize_prev) %>%
+  ungroup()
+  
+  #Compute windows cumulative positions
+  wza=wza %>% 
+    merge(window_bed,by.x="gene",by.y="windows_name") %>% 
+    mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>%
+    arrange(chr_num, end) %>%
+    left_join(chr_size, by = "chr_num") %>%
+    mutate(
+    cumpos =end+cumsize_prev) %>%
+    ungroup()
+  
+  #Make Manhatan plot and save ADD HLINE LATER 
+  manhattan_plot=wza %>%  ggplot(aes(y=-log10(Z_pVal),x=cumpos))  + 
+    theme_classic()+
+    geom_point(alpha = 0.8, size = 4,show.legend = F,color="black")+
+    geom_point(aes(y=-log10(p.values),x=cumpos),alpha = 0.8, size = 4,show.legend = F,color="grey",data=snp)+
+    scale_x_continuous(breaks=chr_size$mid_point,labels=chr_size$chr_num,expand=c(0.01,0)) +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    panel.grid.major.x=element_blank(),
+    panel.grid.minor.x = element_blank(),
+    axis.text.x = element_text(color = "black", size = 35),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1,color="black"),
+    axis.ticks.length = unit(0.2, "cm"),
+    axis.ticks = element_line(size = 1.5,color="black"),
+    legend.position = "none",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  ) + labs(x="Chromosome #",y = expression(-log[10](P)),title="") +theme(legend.position="none",plot.background = element_rect(fill="white",color="transparent")) + scale_y_continuous(expand=c(0,0),limits = c(0,max_y))+ 
+  theme(plot.margin = margin(t = 0, r = 5, b = 0, l = 5, unit = "pt"))
+  
+  ggsave(manhattan_plot,filename=paste0(figpath,"mahattan_plots/Kendall_thau_correlation_",var,"_",Group,"_GQ",GQ,"_",MISS,"_SNP_WZA.png"),width=20,height=10,dpi=320)
+  
+  # geom_hline(yintercept = -log10(p_corresponding), linetype = "dashed", color = "grey60",linewidth=1.5) +
+  #   geom_hline(yintercept = -log10(pbonff), linetype = "dashed", color = "black",linewidth=1.5)  +
+  #   geom_point(size = 8,show.legend = F,shape=18,data=wza %>% subset(Z_pVal<pbonff))+
+  #   scale_color_manual(values = chr_colors) +
+    
+  #Assign different color to SNPs with q-value below target
+  rda$chr_num=ifelse(rda$q.values <target_q, 16, rda$chr_num)
+    
+  #Get the p-value from this dataset corresponding to a q-value 
+  if(sum(rda$q.values < target_q)>0){
+    p_corresponding=max(rda$p.values[rda$q.values< target_q])
+  }else{
+    p_corresponding=NA
+  }
+  
+  #Define FWER
+  thres_bonff <- target_p/length(rda$p.values)
+  rda$chr_num=ifelse(rda$p.values < thres_bonff, 15, rda$chr_num)
+  
+}
+```
+
+#Save most significant SNPs from RDA for genomic prediction models 
+```{r}
+#1. Save top 10,000 SNPs identified in each population 
+SNP_summary=data.frame()
+
+GQ="15"
+type="RDA"
+r="0.2"
+
+chr_colors <- rep(c("grey60", "lightblue"), length.out = length(unique(chr_size$chr_num)))
+chr_colors=c(chr_colors,"red","orange")
+
+for(Group in c("1","3","4")){
+  rda=read.table(paste0(path,"RDA_results/RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,".txt"),header=T) %>% mutate(Group=Group,GQ=GQ,type=type,relat=r)
+  rda$chr_num=as.numeric(sub(".*_","",sub("\\:.*","",rda$locus)))
+  rda$pos=as.numeric(sub(".*:","",sub("\\[.*","",rda$locus)))
+  rda <- rda %>% arrange(chr_num, pos) %>% left_join(chr_size, by = "chr_num") %>% mutate(
+      cumpos =pos+cumsize_prev) %>%
+    ungroup()
+  
+  top_snps=rda %>% arrange(p.values) %>% slice_head(n=10000)
+  write.table(top_snps,paste0(path,"RDA_results//RDA_top10k_SNPs_Group",Group,"_GQ",GQ,"_relat",r,".txt"),row.names=F,quote=F)
+}
+
+for(Group in c("1","3","4")){
+  rda=read.table(paste0(path,"RDA_results/RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,"_MMMonly.txt"),header=T) %>% mutate(Group=Group,GQ=GQ,type=type,relat=r)
+  rda$chr_num=as.numeric(sub(".*_","",sub("\\:.*","",rda$locus)))
+  rda$pos=as.numeric(sub(".*:","",sub("\\[.*","",rda$locus)))
+  rda <- rda %>% arrange(chr_num, pos) %>% left_join(chr_size, by = "chr_num") %>% mutate(
+      cumpos =pos+cumsize_prev) %>%
+    ungroup()
+  
+  top_snps=rda %>% arrange(p.values) %>% slice_head(n=10000)
+  write.table(top_snps,paste0(path,"RDA_results//RDA_MMMonly_top10k_SNPs_Group",Group,"_GQ",GQ,"_relat",r,".txt"),row.names=F,quote=F)
+}
+```
+

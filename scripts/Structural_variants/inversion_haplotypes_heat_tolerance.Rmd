@@ -23,42 +23,38 @@ library(scatterpie)
 
 #1. Plot haplotypes distributions for chr9 region using K=3
 ```{r}
-Group="Group1"
+Group="Group2"
 
-path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/Inversions_files/"
-figpath="/home/hdenis/Coral-Genomics/Figures/Inversions/"
+meta_path="/home/hdenis/Github/Aspat_Assoc_studies/data/"
+path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Local_structure_data/"
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/local_population_structure/"
 
-inversion_target="L6"
+#Heterosigosity
+inversion_target="R9"
 
 #Inversion genotypes 
-inversion_genotypes=read.table(paste0(path,"inversion_genotypes_",inversion_target,"_",Group,"_pcadapt.txt"),header=T)
-inversion_genotypes$IID=sub("-","_",sub("_L.*","",inversion_genotypes$IID))
-inversion_genotypes$IID=sub("-","_",sub("_L.*","",inversion_genotypes$IID))
-inversion_genotypes$IID=sub("-","_",sub("_L.*","",inversion_genotypes$IID))
-inversion_genotypes$IID=sub("-","_",sub("_L.*","",inversion_genotypes$IID))
-inversion_genotypes$IID=sub("-","_",sub("_L.*","",inversion_genotypes$IID))
-inversion_genotypes$wgsID_short=sub(".*Aspat-","",sub("_L.*","",inversion_genotypes$IID))
-inversion_genotypes$locationID=sub("-.*","",inversion_genotypes$wgsID_short)
-inversion_genotypes$Colony=as.numeric(sub(".*-","",inversion_genotypes$wgsID_short))
+inversion_genotypes=read.table(paste0(path,Group,"_",inversion_target,"_","haplotypes_k3.txt"),header=T)
 
-inversion_genotypes=inversion_genotypes %>% mutate(locationID=if_else(locationID=="FITZ" & Colony>1000,"FITR",if_else(locationID=="FITZ" & Colony<1000,"FITI",locationID)))
-inversion_genotypes$IID=sub("FITZ","FITI",inversion_genotypes$IID)
+metadata=openxlsx::read.xlsx(paste0(meta_path,"RECOVER_ECT1_Aspat_GEOME.xlsx"),sheet = "Samples")
+metadata$Lat=as.numeric(metadata$decimalLatitude)
+metadata$Lon=as.numeric(metadata$decimalLongitude)
 
-inversion_genotypes$Haplotype1=sub("-.*","",inversion_genotypes$Inversion_Genotype)
-
-#Phenotypic data
-path2="/home/hdenis/Github/Aspat_Assoc_studies/data/Phenotypic_data/"
+#Merge datasets
+inversion_genotypes=inversion_genotypes %>% merge(metadata %>% dplyr::select(Lon,Lat,materialSampleID,locationID),by.x="IID",by.y="materialSampleID")
 
 trait="Chlorophyll"
-metric="6C_raw"
+metric="6C_BLUE"
 
-trait="In_situ_MIG"
-metric="raw"
+trait="Chlorophyll"
+metric="ED25_raw"
+# 
+# trait="In_situ_MIG"
+# metric="raw"
+# # 
+# trait="In_situ_mortality"
+# metric="binary"
 
-trait="In_situ_mortality"
-metric="binary"
-
-pheno=read.table(paste0(path2,trait,"_",metric,"_",Group,".txt"),header=T)
+pheno=read.table(paste0(meta_path,"Phenotypic_data/",trait,"_",metric,"_",Group,".txt"),header=T)
 
 inversion_genotypes=inversion_genotypes %>% merge(pheno,by="IID") %>% subset(Phenotype!=-9)
 
@@ -85,9 +81,9 @@ boxplot=inversion_genotypes %>%
         panel.border=element_rect(colour="black",fill=NA,size=0.5),
         plot.background = element_rect(fill="white",color="transparent"),
         legend.position = "none")+
-  labs(y=paste0(trait," ",metric),x="Haplotype",fill="")
+  labs(y=paste0(trait," ",sub("_raw","",metric)),x="Haplotype",fill="")
 
-ggsave(boxplot,filename=paste0(figpath,"Group1_L6_haplotype_",trait,"_",metric,"_",".png"),width=18,height=14,dpi=320)
+ggsave(boxplot,filename=paste0(figpath,Group,"_",inversion_target,"_haplotype_",trait,"_",metric,".png"),width=18,height=14,dpi=320)
 ```
 
 #Barplot of proportion for binary traits 

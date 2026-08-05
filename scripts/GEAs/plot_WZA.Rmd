@@ -113,7 +113,7 @@ density_plot=wza  %>%
     labs(color="") + 
     scale_fill_manual(values=host_colors)
 
-#ggsave(density_plot ,filename=paste0(figpath,paste0("WZA_SNP_density_distribution_allpops_",SIZE,"bp.png")),height=12,width=25,dpi=500)
+ggsave(density_plot ,filename=paste0(figpath,paste0("WZA_SNP_density_distribution_allpops_",SIZE,"bp.png")),height=12,width=25,dpi=500)
 ```
 
 #2. Plot distribution of Z-score with the real data vs null distribution generated from environmental permutations
@@ -233,7 +233,8 @@ meta_path="/home/hdenis/Github/Aspat_Assoc_studies/data/"
 path="/home/hdenis/Github/Aspat_Assoc_studies/results/geas/WZA/kendall_thau/"
 figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/GEAs/"
 vars="DHW_max"
-#vars="SST_mean"
+vars="SST_mean"
+GQ="15"
 ```
 
 
@@ -242,10 +243,11 @@ vars="DHW_max"
 host_colors=c("#724b5e","#ed6b5e","#bfbff1","#feaf88")
 names(host_colors)=c("Group1","Group2","Group3","Group4")
 
-SIZE="20000"
+SIZE="10000"
 
-wza=intersect(list.files(path,paste0("WZA_",SIZE,"bp"),full.names=T),
-              list.files(path,pattern=vars,full.names=T)) %>% 
+wza=intersect(intersect(list.files(path,paste0("WZA_",SIZE,"bp"),full.names=T),
+              list.files(path,pattern=vars,full.names=T)),
+              list.files(path,pattern=GQ,full.names=T)) %>% 
   lapply(function(x)read.csv(x,header=T) %>% mutate(Group=paste0("Group",sub(".*Group","",sub("_GQ.*","",basename(x)))),
                                                     window_size=SIZE)) %>%
   bind_rows()
@@ -290,25 +292,29 @@ cor_plot=wza  %>%
     labs(color="") + 
     scale_color_manual(values=host_colors)
 
-ggsave(cor_plot ,filename=paste0(figpath,paste0("Kendall_thau_",vars,"_WZA_SNP_density_pVal_correlation_allpops_after_downsampling_",SIZE,"bp.png")),height=12,width=25,dpi=500)
+ggsave(cor_plot ,filename=paste0(figpath,paste0("Kendall_thau_",vars,"_WZA_SNP_density_pVal_correlation_allpops_after_downsampling_GQ",GQ,"_",SIZE,"bp.png")),height=12,width=25,dpi=500)
 ```
 
 #2. Plot distribution of Z-score with the real data vs null distribution generated from environmental permutations
 ```{r}
-SIZE="20000"
+SIZE="10000"
 
-wza=intersect(list.files(path,paste0("WZA_",SIZE,"bp"),full.names=T),
-              list.files(path,pattern=vars,full.names=T)) %>% 
+wza=intersect(intersect(list.files(path,paste0("WZA_",SIZE,"bp"),full.names=T),
+              list.files(path,pattern=vars,full.names=T)),list.files(path,pattern=GQ,full.names=T)) %>% 
   lapply(function(x)read.csv(x,header=T) %>% mutate(Group=paste0("Group",sub(".*Group","",sub("_GQ.*","",basename(x)))),
                                                     window_size=SIZE)) %>%
   bind_rows()
 
-wza_permuted=intersect(list.files(paste0(path,"permutations"),paste0(SIZE,"bp"),full.names=T),
-                       list.files(paste0(path,"permutations"),vars,full.names=T)) %>% 
+wza_permuted=intersect(intersect(list.files(paste0(path,"permutations"),paste0(SIZE,"bp"),full.names=T),
+                       list.files(paste0(path,"permutations"),vars,full.names=T)),
+                       list.files(paste0(path,"permutations"),GQ,full.names=T))
+
+wza_permuted=wza_permuted[!grepl("format",wza_permuted)] %>% 
   lapply(function(x)read.csv(x,header=T) %>% mutate(Group=paste0("Group",sub(".*Group","",sub("_GQ.*","",basename(x)))),
                                                     Permutation=sub("_.*","",sub(".*permut","",basename(x))),
                                                     window_size=SIZE)) %>%
   bind_rows()
+wza_permuted=wza_permuted %>% subset(SNPs>=3 & !is.na(Z_pVal))
 
 #Combine data type
 wza_all=rbind(wza %>% dplyr::select(Z,Group) %>% mutate(Permutation=0,Type="Observed"),
@@ -344,7 +350,7 @@ density_plot=wza_all  %>%
                        guide=guide_legend(override.aes = list(fill="grey50",title="Dataset")))
   
 
-ggsave(density_plot ,filename=paste0(figpath,paste0("Kendall_thau_",vars,"_WZA_Zscore_Observed_vs_Null_distribution_allpops_",SIZE,"bp.png")),height=12,width=25,dpi=500)
+ggsave(density_plot ,filename=paste0(figpath,paste0("Kendall_thau_",vars,"_WZA_Zscore_Observed_vs_Null_distribution_allpops_GQ",GQ,"_",SIZE,"bp.png")),height=12,width=25,dpi=500)
 ```
 
 #3. Compute empirical p-value 
@@ -364,6 +370,11 @@ wza2 <- wza %>%
     ungroup()
 ```
 
+```{r}
+a=read.table("/home/hdenis/Github/Aspat_Assoc_studies/results/geas/kendall_thau/permutations/Kendall_thau_correlation_SST_mean_Group1_GQ20_30miss_sp_bg_imputed_maf0.05_gf95_permut13.txt",header=T)
+
+b=read.table("/home/hdenis/Github/Aspat_Assoc_studies/results/geas/kendall_thau/Kendall_thau_correlation_SST_mean_Group1_GQ20_30miss_sp_bg_imputed_maf0.05_gf95.txt",header=T)
+```
 
 
 #4. Plot distribution of empirical p-values 

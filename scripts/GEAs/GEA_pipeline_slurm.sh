@@ -14,7 +14,7 @@
 #SBATCH -t 3-00:00:00
 
 #MEMORY
-#SBATCH --mem=5G # RAM per job given in megabytes (M), gigabytes (G), or terabytes (T)
+#SBATCH --mem=2G # RAM per job given in megabytes (M), gigabytes (G), or terabytes (T)
 
 
 #Output and error directory
@@ -23,9 +23,9 @@
 
 #SBATCH --nodes=1               # use 1 node
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
-#SBATCH --cpus-per-task=5		# number of cores per job
+#SBATCH --cpus-per-task=1		# number of cores per job
 
-#SBATCH --array=1-100%1  	# job array 1-6%2      
+#SBATCH --array=1-100%4  	# job array 1-6%2      
 
 ### Ressources
 
@@ -84,9 +84,9 @@ filt="sp_bg_imputed_maf0.05_gf95" #Post-imputation filter information
 #Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/kendall_thau.Rmd', params = list(Group = '${G}', GQ = '${GQ}', MISS = '${MISS}', vars = '${vars}',filt='${filt}'))"
 
 #Perform permutations with the Kendall thau method
-G=4
-permut=${SLURM_ARRAY_TASK_ID}
-Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/kendall_thau_permutation.Rmd', params = list(Group = '${G}', GQ = '${GQ}', MISS = '${MISS}', vars = '${vars}',filt='${filt}',permutation='${permut}'))"
+#G=4
+#permut=${SLURM_ARRAY_TASK_ID}
+#Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/kendall_thau_permutation.Rmd', params = list(Group = '${G}', GQ = '${GQ}', MISS = '${MISS}', vars = '${vars}',filt='${filt}',permutation='${permut}'))"
 
 ###############################################################################################
 ########### 2. Aggregate SNP scores using the WZA method                     ##################
@@ -158,7 +158,7 @@ Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/G
 
 #2.3 Apply the WZA method to the output of Kendall thau correlation
 #G=${SLURM_ARRAY_TASK_ID} #Group ID : to select appropriate genotype file
-#GQ=20 #Genotype quality filter
+#GQ=15 #Genotype quality filter
 #MISS=30 #Missingness filter before imputation
 #filt="sp_bg_imputed_maf0.05_gf95" #Post-imputation filter information
 #method="kendall"
@@ -191,7 +191,7 @@ Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/G
 G=4
 permut=${SLURM_ARRAY_TASK_ID}
 
-GQ=20 #Genotype quality filter
+GQ=15 #Genotype quality filter
 MISS=30 #Missingness filter before imputation
 filt="sp_bg_imputed_maf0.05_gf95" #Post-imputation filter information
 method="kendall"

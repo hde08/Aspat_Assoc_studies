@@ -24,9 +24,9 @@ library(ggpmisc)
 library(ggplot2)
 ```
 
-######################################
-1. Plots for genomic prediction using rrBLU
-######################################
+################################################
+1. Plots for genomic prediction using rrBLUP ###
+################################################
 
 #Load data 
 ```{r load data}
@@ -35,8 +35,8 @@ figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/genomic_prediction/"
 
 GQ="20"
 
-accuracy=intersect(list.files(path,pattern=".txt",full.names = T),list.files(path,pattern=GQ,full.names = T)) %>%
-  lapply(function(x)read.table(x,header=T)) %>% bind_rows
+accuracy=intersect(list.files(path,pattern=".txt",full.names = T),list.files(path,pattern=paste0("GQ",GQ),full.names = T)) %>%
+  lapply(function(x)read.table(x,header=T) %>% mutate(file=basename(x))) %>% bind_rows
 ```
 
 #Define general theme for plotting 
@@ -47,8 +47,8 @@ my_theme=theme_linedraw() +
     panel.background = element_rect(fill = "white", color = "black", size = 1),
     axis.text.x = element_text(color = "black", size = 30),
     axis.text.y = element_text(color = "black", size = 30),
-    axis.title.x = element_text(color = "black", size = 35,margin=margin(t=0)),
-    axis.title.y = element_text(color = "black", size = 35, margin = margin(r = 2)),
+    axis.title.x = element_text(color = "black", size = 35,margin=margin(t=15,unit="pt")),
+    axis.title.y = element_text(color = "black", size = 35, margin = margin(r = 15,unit="pt")),
     axis.ticks.length = unit(0.3, "cm"),
     axis.ticks = element_line(size = 1.2),
     strip.text = element_text(size = 25, color = "black"),
@@ -67,7 +67,7 @@ accuracy_ed$index_fold=paste0(accuracy_ed$Index,"_",accuracy_ed$Fold)
 colors=c("lightgrey","#B8A1C9","#7B5A9E","#3B2F4F","#A67C52")
 names(colors)=c("Env_PC1+Env_PC2","Env_PC1+Env_PC2+Depth_corrected","Env_PC1+Env_PC2+Depth_corrected+DHW_collection","Env_PC1+Env_PC2+Depth_corrected+DHW_collection+Symb_PCo2+Symb_PCo3","full_model")
 
-accuracy$covariate=factor(accuracy$covariate,levels=names(colors))
+accuracy_ed$covariate=factor(accuracy_ed$covariate,levels=names(colors))
 
 
 my_comparisons=list(c("Env_PC1+Env_PC2", "Env_PC1+Env_PC2+Depth_corrected"),
@@ -104,7 +104,7 @@ for(group in c("Group1","Group2","Group3")){
                               "Env_PC1+Env_PC2+Depth_corrected+DHW_collection+Symb_PCo2+Symb_PCo3"="+Symbiont\nPCs",
                               "full_model"="+GEBV"))
 
-  ggsave(ed_plot,filename=paste0(figpath,"Chlorophyll_ED25_raw_",group,"_multimodel_GEBV_GQ",GQ,".png"),width=12,height=10,dpi=320)
+  ggsave(ed_plot,filename=paste0(figpath,"Chlorophyll_ED25_raw_",group,"_multimodel_GEBV_GQ",GQ,".png"),width=15,height=10,dpi=320)
   
   #Plot predictive correlation of the GEBV alone
   ed_geno_plot <- accuracy_ed %>%
@@ -126,9 +126,77 @@ for(group in c("Group1","Group2","Group3")){
 }
 ```
 
+#Plot observations against GEBV 
+```{r}
+prediction_ed25=intersect(list.files(paste0(path,"predictions"),pattern=".txt",full.names = T),list.files(paste0(path,"predictions"),pattern=paste0("GQ",GQ),full.names = T)) %>%
+  lapply(function(x)read.table(x,header=T)) %>% bind_rows %>% subset(trait_metric=="Chlorophyll_ED25_raw") %>% subset(Group=="Group1")
+prediction_ed25$index_fold=paste0(prediction_ed25$Index,"_",prediction_ed25$Fold)
+
+
+#Plot the distirbution of predicted proba between observed phenotype classes 
+ed_pred_observed_plot <- prediction_ed25 %>%
+    subset(Model=="geno") %>%
+    group_by(index_fold) %>%
+    mutate(GEBV_decile = ntile(Predicted_GEBV, 10)) %>%
+    ungroup() %>%
+    group_by(index_fold, GEBV_decile) %>%
+    summarise(
+        mean_ED = mean(Phenotype, na.rm = TRUE),
+        .groups = "drop"
+    ) %>%
+  ungroup() %>%
+  group_by(GEBV_decile) %>%
+  mutate(Global_mean_ED=mean(mean_ED, na.rm = TRUE)) %>%
+    ggplot(aes(x = GEBV_decile, y = mean_ED, group = index_fold)) +
+  geom_line(color = "grey50", alpha = 0.2, linewidth = 0.8) +
+    geom_point(size = 4,color="grey50") +
+    geom_line(aes(x=GEBV_decile,y=Global_mean_ED),color="#3B2F4F",linewidth=2) +
+    geom_point(aes(x=GEBV_decile,y=Global_mean_ED),shape = 23,size = 8,fill = "white",stroke = 2,color="#3B2F4F") +
+    
+    labs(x = "Predicted GEBV decile",y = "Chlorophyll ED25") +
+    scale_x_continuous(
+        breaks = 1:10,
+        labels = paste0(1:10)) +
+    my_theme
+
+
+ggsave(ed_pred_observed_plot,filename=paste0(figpath,"Chlorophyll_ED25_raw_","Group1","_GEBV_GQ",GQ,"_pred_observed_GEBV_model.png"),width=15,height=10,dpi=320)
+
+#Same or the full model 
+ed_pred_observed_plot <- prediction_ed25 %>%
+    subset(Model=="geno_covar") %>%
+    group_by(index_fold) %>%
+    mutate(GEBV_decile = ntile(Predicted_Phenotype, 10)) %>%
+    ungroup() %>%
+    group_by(index_fold, GEBV_decile) %>%
+    summarise(
+        mean_ED = mean(Phenotype, na.rm = TRUE),
+        .groups = "drop"
+    ) %>%
+  ungroup() %>%
+  group_by(GEBV_decile) %>%
+  mutate(Global_mean_ED=mean(mean_ED, na.rm = TRUE)) %>%
+    ggplot(aes(x = GEBV_decile, y = mean_ED, group = index_fold)) +
+  geom_line(color = "grey50", alpha = 0.2, linewidth = 0.8) +
+    geom_point(size = 4,color="grey50") +
+    geom_line(aes(x=GEBV_decile,y=Global_mean_ED),color="#3B2F4F",linewidth=2) +
+    geom_point(aes(x=GEBV_decile,y=Global_mean_ED),shape = 23,size = 8,fill = "white",stroke = 2,color="#3B2F4F") +
+    
+    labs(x = "Predicted Phenotype decile",y = "Chlorophyll ED25") +
+    scale_x_continuous(
+        breaks = 1:10,
+        labels = paste0(1:10)) +
+    my_theme
+
+ggsave(ed_pred_observed_plot,filename=paste0(figpath,"Chlorophyll_ED25_raw_","Group1","_GEBV_GQ",GQ,"_pred_observed_full_model.png"),width=15,height=10,dpi=320)
+```
+
+
 #Plots for in-situ bleaching prediction 
 ```{r}
+
 accuracy_mig=accuracy %>% subset(trait_metric=="In_situ_MIG_raw")
+accuracy_mig$Model[grepl("geno_covar",accuracy_mig$file)]="geno_covar"
 accuracy_mig$covariate[accuracy_mig$Model=="geno_covar"]="full_model"
 accuracy_mig$index_fold=paste0(accuracy_mig$Index,"_",accuracy_mig$Fold)
 
@@ -173,7 +241,7 @@ mig_plot <- accuracy_mig %>%
                               "SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"="+Symbiont\nPCs",
                               "full_model"="+GEBV"))
 
-  ggsave(mig_plot,filename=paste0(figpath,"In_situ_MIG_raw_","Group1","_multimodel_GEBV_GQ",GQ,".png"),width=12,height=10,dpi=320)
+  ggsave(mig_plot,filename=paste0(figpath,"In_situ_MIG_raw_","Group1","_multimodel_GEBV_GQ",GQ,".png"),width=15,height=10,dpi=320)
   
 #Plot predictive correlation of the GEBV alone
 mig_geno_plot <- accuracy_mig %>%
@@ -193,10 +261,219 @@ ggsave(mig_geno_plot,filename=paste0(figpath,"In_situ_MIG_raw_","Group1","_GEBV_
   
 ```
 
-#Plots for in-situ mortality prediction 
+#Plot observations against GEBV 
 ```{r}
+prediction_mig=intersect(list.files(paste0(path,"predictions"),pattern=".txt",full.names = T),list.files(paste0(path,"predictions"),pattern=paste0("GQ",GQ),full.names = T)) %>%
+  lapply(function(x)read.table(x,header=T)) %>% bind_rows %>% subset(trait_metric=="In_situ_MIG_raw")
+prediction_mig$index_fold=paste0(prediction_mig$Index,"_",prediction_mig$Fold)
 
+
+#Plot the distirbution of predicted proba between observed phenotype classes 
+mig_pred_observed_plot <- prediction_mig %>%
+    subset(Model=="geno") %>%
+    group_by(index_fold) %>%
+    mutate(GEBV_decile = ntile(Predicted_GEBV, 10)) %>%
+    ungroup() %>%
+    group_by(index_fold, GEBV_decile) %>%
+    summarise(
+        mean_MIG = mean(Phenotype, na.rm = TRUE),
+        .groups = "drop"
+    ) %>%
+  ungroup() %>%
+  group_by(GEBV_decile) %>%
+  mutate(Global_mean_MIG=mean(mean_MIG, na.rm = TRUE)) %>%
+    ggplot(aes(x = GEBV_decile, y = mean_MIG, group = index_fold)) +
+  geom_line(color = "grey50", alpha = 0.2, linewidth = 0.8) +
+    geom_point(size = 4,color="grey50") +
+    geom_line(aes(x=GEBV_decile,y=Global_mean_MIG),color="#4E7B61",linewidth=2) +
+    geom_point(aes(x=GEBV_decile,y=Global_mean_MIG),shape = 23,size = 8,fill = "white",stroke = 2,color="#4E7B61") +
+    
+    labs(x = "Predicted GEBV decile",y = "Mean pigmentation (MIG)") +
+    scale_x_continuous(
+        breaks = 1:10,
+        labels = paste0(1:10)) +
+    my_theme
+
+
+ggsave(mig_pred_observed_plot,filename=paste0(figpath,"In_situ_MIG_raw_","Group1","_GEBV_GQ",GQ,"_pred_observed_GEBV_model.png"),width=15,height=10,dpi=320)
+
+#Same or the full model 
+mig_pred_observed_plot <- prediction_mig %>%
+    subset(Model=="geno_covar") %>%
+    group_by(index_fold) %>%
+    mutate(GEBV_decile = ntile(Predicted_Phenotype, 10)) %>%
+    ungroup() %>%
+    group_by(index_fold, GEBV_decile) %>%
+    summarise(
+        mean_MIG = mean(Phenotype, na.rm = TRUE),
+        .groups = "drop"
+    ) %>%
+  ungroup() %>%
+  group_by(GEBV_decile) %>%
+  mutate(Global_mean_MIG=mean(mean_MIG, na.rm = TRUE)) %>%
+    ggplot(aes(x = GEBV_decile, y = mean_MIG, group = index_fold)) +
+  geom_line(color = "grey50", alpha = 0.2, linewidth = 0.8) +
+    geom_point(size = 4,color="grey50") +
+    geom_line(aes(x=GEBV_decile,y=Global_mean_MIG),color="#4E7B61",linewidth=2) +
+    geom_point(aes(x=GEBV_decile,y=Global_mean_MIG),shape = 23,size = 8,fill = "white",stroke = 2,color="#4E7B61") +
+    
+    labs(x = "Predicted Phenotype decile",y = "Mean pigmentation (MIG)") +
+    scale_x_continuous(
+        breaks = 1:10,
+        labels = paste0(1:10)) +
+    my_theme
+
+ggsave(mig_pred_observed_plot,filename=paste0(figpath,"In_situ_MIG_raw_","Group1","_GEBV_GQ",GQ,"_pred_observed_full_model.png"),width=15,height=10,dpi=320)
 ```
+
+################################################
+1. Plots for genomic prediction using BGLR #####
+################################################
+
+```{r load data}
+path="/home/hdenis/Github/Aspat_Assoc_studies/results/genomic_prediction/BGLR/"
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/genomic_prediction/"
+
+GQ="20"
+
+accuracy_mortality=intersect(list.files(path,pattern=".txt",full.names = T),list.files(path,pattern=paste0("GQ",GQ),full.names = T)) %>%
+  lapply(function(x)read.table(x,header=T)) %>% bind_rows
+
+accuracy_mortality$covariate[accuracy_mortality$Model=="geno_covar"]="full_model"
+accuracy_mortality$index_fold=paste0(accuracy_mortality$Index,"_",accuracy_mortality$Fold)
+```
+
+#Make plot for mortality 
+```{r}
+colors=c("lightgrey","#6C8EBF", "#3E4F6E","#1B2E2E","#A67C52")
+names(colors)=c("SST_peak+DHW_peak",
+                "SST_peak+DHW_peak+Env_PC1+Env_PC2",
+                "SST_peak+DHW_peak+Env_PC1+Env_PC2+Depth_corrected",
+                "SST_peak+DHW_peak+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3",
+                "full_model")
+
+accuracy_mortality$covariate=factor(accuracy_mortality$covariate,levels=names(colors))
+
+
+my_comparisons=list(c("SST_peak+DHW_peak", "SST_peak+DHW_peak+Env_PC1+Env_PC2"),
+                    c("SST_peak+DHW_peak+Env_PC1+Env_PC2","SST_peak+DHW_peak+Env_PC1+Env_PC2+Depth_corrected"),
+                    c("SST_peak+DHW_peak+Env_PC1+Env_PC2+Depth_corrected","SST_peak+DHW_peak+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"),
+                    c("SST_peak+DHW_peak+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3","full_model"))
+
+
+mortality_plot <- accuracy_mortality %>%
+                subset(Model!="geno") %>%
+  ggplot(aes(x = covariate, y = AUC_test, fill = covariate)) +
+  geom_hline(yintercept = 0.5,linetype="dashed",linewidth=1,color="black")+
+  geom_line(aes(group = index_fold), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.9,0.93,0.97,1),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x = "", y = "AUC") +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) +
+  scale_y_continuous(breaks=c(0.5,0.6,0.7,0.8,0.9,1),limits=c(0.45,1.05)) +
+  scale_fill_manual(values = colors) +
+  scale_x_discrete(labels = c("SST_peak+DHW_peak" = "Heat stress\n(DHW & SST)",
+                              "SST_peak+DHW_peak+Env_PC1+Env_PC2" = "+Env\nPCs",
+                              "SST_peak+DHW_peak+Env_PC1+Env_PC2+Depth_corrected"="+Depth",
+                              "SST_peak+DHW_peak+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"="+Symbiont\nPCs",
+                              "full_model"="+GEBV"))
+
+  ggsave(mortality_plot,filename=paste0(figpath,"In_situ_mortality_binary_","Group1","_multimodel_GEBV_GQ",GQ,".png"),width=15,height=10,dpi=320)
+  
+#Plot predictive correlation of the GEBV alone
+mortality_geno_plot <- accuracy_mortality %>%
+                subset(Model=="geno") %>%
+  ggplot(aes(x = covariate, y = AUC_test)) +
+  geom_hline(yintercept = 0.5,linetype="dashed",linewidth=1,color="black")+
+    stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+    geom_boxplot(color = "black", outlier.shape = NA, size = 1,fill="#A67C52")+
+    geom_point(size=6,color="black",position = position_jitter(width = 0.05))+
+    labs(x = "", y = "AUC") +
+    my_theme +
+    theme(axis.text.x = element_text(size = 25, color = "black")) + 
+    ylim(c(0.4,1)) +
+  geom_hline(yintercept = 0,linetype="dashed",size=1,color="black")+
+    scale_x_discrete(labels = c("GEBV"))
+  
+ggsave(mortality_geno_plot,filename=paste0(figpath,"In_situ_mortality_binary_","Group1","_GEBV_GQ",GQ,".png"),width=12,height=10,dpi=320)
+```
+
+#Plot observations against GEBV 
+```{r}
+prediction_mortality=intersect(list.files(paste0(path,"predictions"),pattern=".txt",full.names = T),list.files(paste0(path,"predictions"),pattern=paste0("GQ",GQ),full.names = T)) %>%
+  lapply(function(x)read.table(x,header=T)) %>% bind_rows
+
+mort_classes=c("lightgrey", "#3E4F6E")
+names(mort_classes)=c(0,1)
+
+prediction_mortality$Phenotype=factor(prediction_mortality$Phenotype,levels=c(0,1))
+
+#Plot the distirbution of predicted proba between observed phenotype classes 
+mortality_pred_observed_plot <- prediction_mortality %>%
+                subset(Model=="geno") %>%
+  ggplot(aes(x = Phenotype, y = Predicted_Proba,fill=Phenotype)) +
+    stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+    geom_boxplot(color = "black", outlier.shape = T, size = 1,outlier.size = 5)+
+   stat_compare_means(
+    method = "wilcox.test",
+    comparisons=list(c("0","1")),
+    label = "p.format",           # formats as scientific
+    label.y = c(0.6),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  ) +
+    labs(x = "", y = "Mortality probability") +
+    my_theme +
+    theme(axis.text.x = element_text(size = 25, color = "black")) + 
+    ylim(c(0.35,0.65)) +
+  geom_hline(yintercept = 0,linetype="dashed",size=1,color="black")+
+  scale_x_discrete(labels = as_labeller(c("0"="Alive","1"="Dead")))+
+  scale_fill_manual(values = mort_classes)
+
+ggsave(mortality_pred_observed_plot,filename=paste0(figpath,"In_situ_mortality_binary_","Group1","_GEBV_GQ",GQ,"_pred_observed_GEBV_model.png"),width=12,height=10,dpi=320)
+
+#Plot the distirbution of predicted proba between observed phenotype classes for the full model
+mortality_pred_observed_plot <- prediction_mortality %>%
+                subset(Model=="geno_covar") %>%
+  ggplot(aes(x = Phenotype, y = Predicted_Proba,fill=Phenotype)) +
+    stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+    geom_boxplot(color = "black",  size = 1,outlier.size = 5)+
+   stat_compare_means(
+    method = "wilcox.test",
+    comparisons=list(c("0","1")),
+    label = "p.format",           # formats as scientific
+    label.y = c(0.9),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  ) +
+    labs(x = "", y = "Mortality probability") +
+    my_theme +
+    theme(axis.text.x = element_text(size = 25, color = "black")) + 
+    ylim(c(0.0,1)) +
+  scale_x_discrete(labels = as_labeller(c("0"="Alive","1"="Dead")))+
+  scale_fill_manual(values = mort_classes)
+
+ggsave(mortality_pred_observed_plot,filename=paste0(figpath,"In_situ_mortality_binary_","Group1","_GEBV_GQ",GQ,"_pred_observed_full_model.png"),width=12,height=10,dpi=320)
+```
+
+
+################ OLDER SCRIPT VERSIONS ##################
+
 
 
 #Distribution of individual values across PRS 
@@ -346,7 +623,7 @@ mortality_prs_plot_multi <- accuracy_multimodel %>%
   )  +
   labs(x = "", y = "AUC") +
   my_theme +
-  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0.5,1.1)) +scale_fill_manual(values = c("lightgrey","#6C8EBF", "#3E4F6E","#A67C52")) +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0.4,1.05)) +scale_fill_manual(values = c("lightgrey","#6C8EBF", "#3E4F6E","#A67C52")) +
   scale_x_discrete(labels = c("model1" = "peak SST\n& DHW", "model2" = "+Turbidity\n& Depth\n & MMM","model3"="+ Symbionts\nPCs","model4"="+PRS"))
 
 ggsave(mortality_prs_plot_multi,filename=paste0(figpath,"Mortality_PRS_plot_multimodel_lm_GQ20.png"),width=12,height=10,dpi=500)

@@ -162,7 +162,7 @@ for (i in 1:fold) {
       accuracy_results=rbind(accuracy_results,accuracy_sum)
       prediction_results=rbind(prediction_results,prediction_sum)
       
-    } else if (model=="geno_covar"){
+    } else if (model=="geno_covar" | model=="env"){
       #Fit the model 
       model_mixed <- mixed.solve(
       y = Y_train,
@@ -221,11 +221,15 @@ for (i in 1:fold) {
     
 }
 
-if(model %in% c("geno","geno_covar")){
+if(model %in% c("geno")){
   write.table(accuracy_results,paste0(outpath,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_",model,"_model_index",index,".txt"),quote=F,row.names=F)
   
    write.table(prediction_results,paste0(outpath,"predictions/aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_",model,"_model_index",index,".txt"),quote=F,row.names=F)
   
+}else if(model %in% c("geno_covar","env")){
+  write.table(accuracy_results,paste0(outpath,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_","geno_covar","_model_index",index,".txt"),quote=F,row.names=F)
+  
+   write.table(prediction_results,paste0(outpath,"predictions/aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_","geno_covar","_model_index",index,".txt"),quote=F,row.names=F)
 }
 
 

@@ -9,7 +9,7 @@ params:
   MISS: 30
   filt: "sp_bg_imputed_maf0.05_gf95"
   vars: "SST_mean"
-  permutation: 1
+  permutation: 5
 ---
 
 ```{r setup, include=FALSE}

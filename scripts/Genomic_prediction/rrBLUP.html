@@ -308,7 +308,7 @@ for (i in 1:fold) {
       accuracy_results=rbind(accuracy_results,accuracy_sum)
       prediction_results=rbind(prediction_results,prediction_sum)
       
-    } else if (model==&quot;geno_covar&quot;){
+    } else if (model==&quot;geno_covar&quot; | model==&quot;env&quot;){
       #Fit the model 
       model_mixed &lt;- mixed.solve(
       y = Y_train,
@@ -367,11 +367,15 @@ for (i in 1:fold) {
     
 }
 
-if(model %in% c(&quot;geno&quot;,&quot;geno_covar&quot;)){
+if(model %in% c(&quot;geno&quot;)){
   write.table(accuracy_results,paste0(outpath,&quot;aspat_clean_all_chr_SNP_GQ&quot;,GQ,&quot;_30mis_imiss_relat0.2_&quot;,Group,&quot;_sp_bg_imputed_maf0.05_gf95_hwe1e10_&quot;,trait_metric,&quot;_&quot;,model,&quot;_model_index&quot;,index,&quot;.txt&quot;),quote=F,row.names=F)
   
    write.table(prediction_results,paste0(outpath,&quot;predictions/aspat_clean_all_chr_SNP_GQ&quot;,GQ,&quot;_30mis_imiss_relat0.2_&quot;,Group,&quot;_sp_bg_imputed_maf0.05_gf95_hwe1e10_&quot;,trait_metric,&quot;_&quot;,model,&quot;_model_index&quot;,index,&quot;.txt&quot;),quote=F,row.names=F)
   
+}else if(model %in% c(&quot;geno_covar&quot;,&quot;env&quot;)){
+  write.table(accuracy_results,paste0(outpath,&quot;aspat_clean_all_chr_SNP_GQ&quot;,GQ,&quot;_30mis_imiss_relat0.2_&quot;,Group,&quot;_sp_bg_imputed_maf0.05_gf95_hwe1e10_&quot;,trait_metric,&quot;_&quot;,&quot;geno_covar&quot;,&quot;_model_index&quot;,index,&quot;.txt&quot;),quote=F,row.names=F)
+  
+   write.table(prediction_results,paste0(outpath,&quot;predictions/aspat_clean_all_chr_SNP_GQ&quot;,GQ,&quot;_30mis_imiss_relat0.2_&quot;,Group,&quot;_sp_bg_imputed_maf0.05_gf95_hwe1e10_&quot;,trait_metric,&quot;_&quot;,&quot;geno_covar&quot;,&quot;_model_index&quot;,index,&quot;.txt&quot;),quote=F,row.names=F)
 }</code></pre>
 <p>#Fit rrBLUP models with covariates as fixed effects and models of increasing complexity #NOTE : this is equivalent to ordinary least square regression</p>
 <p>#Covariates considered :</p>

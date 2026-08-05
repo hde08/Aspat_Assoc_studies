@@ -608,6 +608,39 @@ total_plot=total_hist_plot/total_box_plot
 ggsave(total_plot,filename=paste0(figpath,"Chl_ED25_filtration_steps.png"),width=32,height=18,dpi=320)
 ```
 
+#Plot filtered hist for C/N GBR alone 
+```{r}
+axis_text_size=35
+title_text_size=35
+
+filtered_hist=ED_Chl %>% 
+  subset(qc==0 & Metric=="ED25" & Group=="Group1") %>%
+  ggplot(aes(x=Estimate))+
+  geom_histogram(binwidth = 0.2,fill="grey",color="#724b5e")+
+  scale_y_continuous(expand=c(0,0))+
+  theme_classic()+
+  theme(axis.text.y=element_text(size=axis_text_size,color="black"),
+        axis.title.y=element_text(size=title_text_size,color="black"),
+        axis.title.x=element_text(size=title_text_size,color="black"),
+        axis.text.x=element_text(size=axis_text_size,color="black"),
+        legend.text =element_text(size=axis_text_size,color="black"),
+        legend.title = element_text(size=title_text_size,color="black"),
+        axis.line=element_line(size=0.8,color="black"),
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=facet_text_size,color="black"),
+        panel.background =element_rect(fill="white",color="transparent"),
+        plot.margin=margin(t=8,r=4,b=30,l=4,unit="pt"),
+        title=element_text(size=21),
+        legend.key.height = unit(30,"pt"), 
+        legend.key.width =  unit(10,"pt"), 
+        panel.border=element_rect(colour="transparent",fill=NA,size=0.5),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "none")+
+  labs(x="ED25 (°C)",y="#")
+
+ggsave(filtered_hist,filename=paste0(figpath,"Chl_ED25_fitlered_Central_Northern_GBR_distribution.png"),width=15,height=10,dpi=500)
+```
+
 
 #2.1.2 Global standardization for all populations 
 ```{r}

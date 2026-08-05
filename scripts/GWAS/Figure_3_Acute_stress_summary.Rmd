@@ -62,7 +62,7 @@ trait_metric="In_situ_mortality_binary"
 model="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"
 
 trait_metric="In_situ_MIG_raw"
-model="lmm_covar_Depth_Symb_PCo2_Symb_PCo3_locationID"
+model="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"
 
 for(Group in c("Group1","Group2","Group3")){
   group_outputs=model_outputs[grepl(Group,model_outputs)]
@@ -89,19 +89,24 @@ for(Group in c("Group1","Group2","Group3")){
   #Significicance treshold based on bonferroni correction for the number of indepent tests 
   thres_bonff_indep = target_p/indep_snps$Number_indep_SNPs[indep_snps$GQ==GQ & indep_snps$Group==Group & indep_snps$Trait_metric==trait_metric]
   
+  #Significance based on permutations 
+  permut_significance=read.table(paste0(path,"significance/",Group,"_GQ",GQ,"_",trait_metric,"_",model,"_minpvalues.txt"))
+  permut_treshold=quantile(permut_significance$V1, probs = 0.05)
+  
   
   #Color differently most significant points following different thresholds 
   gemma$chr_num=ifelse(gemma$p_wald < 1e-5, 16, gemma$chr_num)
   
   gemma$chr_num=ifelse(gemma$p_wald < thres_bonff_indep, 17, gemma$chr_num)
   
-  max_y <- max(-log10(gemma$p_wald), na.rm = TRUE) + 0.5
+  max_y <- max(-log10(permut_treshold), na.rm = TRUE) + 0.1
       
   #Make Manhatan plot and save
   manhattan_plot=gemma %>%  ggplot(aes(y=-log10(p_wald),x=cumpos,color=factor(chr_num)))  + 
     theme_classic()+
-    geom_hline(yintercept = -log10(1e-5), linetype = "dashed", color = "grey60",linewidth=1.5) +
-    geom_hline(yintercept = -log10(thres_bonff_indep), linetype = "dashed", color = "black",linewidth=1.5)  +
+    geom_hline(yintercept = -log10(1e-5), linetype = "dashed", color = "lightgrey",linewidth=1.5) +
+    geom_hline(yintercept = -log10(thres_bonff_indep), linetype = "dashed", color = "grey60",linewidth=1.5)  +
+    geom_hline(yintercept = -log10(permut_treshold), linetype = "dashed", color = "black",linewidth=1.5)  +
     geom_point(alpha = 0.8, size = 4,show.legend = F)+
     geom_point(size = 8,show.legend = F,shape=18,data=gemma %>% subset(p_wald<1e-5))+
     scale_color_manual(values = chr_colors) +
@@ -200,6 +205,15 @@ for(Group in c("Group1","Group2","Group3")){
   gemma=gemma %>% 
     mutate(pve=2*af*(1-af)*beta^2/var_phenotype) %>%
     mutate(CI_low=beta-1.96*se,CI_high=beta+1.96*se,signif=if_else(CI_low>0 | CI_high<0,"yes","no"))
+  
+  nboot <- 10000
+
+  boot <- replicate(nboot, {
+      beta_boot <- rnorm(1, mean = 0.045, sd = se)
+      2 * af * (1 - af) * beta_boot^2 / var_phenotype
+  })
+  
+  quantile(boot, c(0.025, 0.975))
   
 
       
@@ -433,9 +447,169 @@ for(Group1 in c("Group1","Group2")){
 
 ```
 
+#Find the MAF of the top candidate SNPs 
+```{r}
+type="GEMMA"
+trait="Chl_ED50_quantile_normalized"
+trait_short="Chl_ED50"
+p="quantile_normalized"
+model="lmm_covar"
+GQ="15"
+r="0.2"
+
+for(Group in c("Group1","Group2","Group3")){
+  gemma=data.table::fread(paste0(path,"GWAS_results/",Group,"_GQ",GQ,"_relat",r,"_",trait,"_",model,".assoc.txt"))
+  
+  gemma_sub=gemma %>% subset(p_wald<1e-4)
+  
+  gemma$af
+  
+  gemma_sub$af
+  
+  hist= df_null %>% ggplot(aes(x=OR)) + geom_histogram(binwidth = 0.01, fill = "grey70", color = "black") + geom_vline(color="red",xintercept=observed_OR,size=2) + theme_classic() + theme(axis.text.x = element_text(size=20,angle=45,hjust=0.95,color="black"),axis.text.y = element_text(size=20,color="black"),axis.title.y = element_text(size=23,color="black"),axis.title.y.right=element_text(margin=margin(t=0,r=0,b=0,l=10),size=23,color="black"),axis.title.x = element_text(size=23,color="black"),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),legend.position="none",strip.text = element_text(size = 25)) + labs(y="#",x=expression(Pearson~italic(R)))
+  
+  
+}
+
+library(data.table)
+library(dplyr)
+library(ggplot2)
+
+all_gemma <- list()
+all_gemma_sub <- list()
+
+for(Group in c("Group1","Group2","Group3")){
+
+  # Load data
+  gemma <- data.table::fread(
+    paste0(path, "GWAS_results/", Group, "_GQ", GQ, "_relat", r, "_", trait, "_", model, ".assoc.txt")
+  ) %>% 
+    mutate(Group = Group)
+
+  # Subset significant variants
+  gemma_sub <- gemma %>% 
+    filter(p_wald < 1e-4)
+
+  # Store
+  all_gemma[[Group]] <- gemma
+  all_gemma_sub[[Group]] <- gemma_sub
+}
+
+# Combine all groups
+df_all      <- bind_rows(all_gemma)
+df_sig      <- bind_rows(all_gemma_sub)
+
+# Build faceted plot
+p <- ggplot() +
+  geom_histogram(data = df_all, aes(x = af), 
+                 fill = "grey80", color = "black", alpha = 0.7,
+                 binwidth = 0.025) +
+  geom_histogram(data = df_sig, aes(x = af), 
+                 fill = "red", color = "black", alpha = 0.6,
+                 binwidth = 0.025) +
+  facet_wrap(~ Group, scales = "free_y") +
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(size = 14, angle = 45, hjust = 1),
+    axis.text.y = element_text(size = 14),
+    axis.title  = element_text(size = 16),
+    strip.text  = element_text(size = 18),
+    panel.border = element_rect(colour = "black", fill = NA, size = 0.7)
+  ) +
+  labs(
+    x = "Allele frequency (AF)",
+    y = "#"
+  )
+
+# Save
+ggsave(paste0(figpath,"AF_distribution_all_groups.png"),
+       plot = p, width = 10, height = 6, dpi = 300)
+    
+```
+
+#Make GWAS Manhatan plots aggregated with WZA 
+```{r}
+SIZE=10000
+bed=read.table(paste0(meta_path,"Ref_genomes/Amil_scaffolds_final_v3_windows_",SIZE,"bp.bed"),col.names=c("chr","window_start","window_end","gene"))
+
+chr_colors <- rep(c("grey60", "lightgrey"), length.out = length(unique(chr_size$chr_num)))
+chr_colors=c(chr_colors,"orange","red","darkred")
+names(chr_colors)=seq(1,17)
+
+target_Zq=0.01
+target_Zp=0.05
+
+GQ="15"
+
+trait_metric="Chlorophyll_ED25_raw"
+model="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"
 
 
+for(Group in c("Group1","Group2","Group3")){
+  wza=read.csv(paste0(path,"WZA/","GWAS_",Group,"_GQ",GQ,"_",trait_metric,"_",model,"_WZA_",SIZE,"bp.csv"),header=T) %>% mutate(chr_num=as.numeric(sub("scaffold_","",sub("_window.*","",gene))))
+wza$Z_qVal=p.adjust(wza$Z_pVal,method="BH")
+      
+  wza=wza %>% 
+  merge(bed %>% dplyr::select(gene,window_start,window_end),by="gene")
+      
 
+  # Step 1: Compute cumulative start and end positions for the window 
+  chr_size$chr_num=as.numeric(chr_size$chr_num)
+  wza <- wza %>%
+      arrange(chr_num, window_end) %>%
+      left_join(chr_size, by = "chr_num") %>%
+      mutate(
+        cumpos_end =window_end+cumsize_prev,cumpos_start=cumpos_end-SIZE) %>%
+      ungroup()
+      
+    #Color loci according to their pvalue
+    pbonff=target_Zp/nrow(wza)
+    
+    wza$chr_num=ifelse(wza$Z_qVal < target_Zq, 15, wza$chr_num)
+    wza$chr_num=ifelse(wza$Z_pVal < pbonff, 16, wza$chr_num)
+    
+    #Get equivalent p-value threshold 
+    if(sum(wza$Z_qVal < target_Zq)>0){
+    p_corresponding=max(wza$Z_pVal[wza$Z_qVal< target_Zq])
+  }else{
+    p_corresponding=NA
+  }
+  
+  max_y <- max(-log10(wza$Z_pVal), na.rm = TRUE) + 0.75
+  
+  #Make Manhatan plot and save
+  manhattan_plot=wza %>%  ggplot(aes(y=-log10(Z_pVal),x=cumpos_end,color=factor(chr_num)))  + 
+    theme_classic()+
+    geom_hline(yintercept = -log10(p_corresponding), linetype = "dashed", color = "grey60",linewidth=1.5) +
+    geom_hline(yintercept = -log10(pbonff), linetype = "dashed", color = "black",linewidth=1.5)  +
+    geom_point(alpha = 0.8, size = 4,show.legend = F)+
+    geom_point(size = 8,show.legend = F,shape=18,data=wza %>% subset(Z_pVal<pbonff))+
+    scale_color_manual(values = chr_colors) +
+    scale_x_continuous(breaks=chr_size$mid_point,labels=chr_size$chr_num,expand=c(0.01,0)) +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", size = 1),
+    panel.grid.major.x=element_blank(),
+    panel.grid.minor.x = element_blank(),
+    axis.text.x = element_text(color = "black", size = 35),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 40),
+    axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
+    axis.line=element_line(size=1,color="black"),
+    axis.ticks.length = unit(0.2, "cm"),
+    axis.ticks = element_line(size = 1.5,color="black"),
+    legend.position = "none",
+    legend.text = element_text(color = "black", size = 20),
+    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    strip.text = element_text(size = 25, color = "black")
+  ) + labs(x="Chromosome #",y = expression(-log[10](P)),title="") +theme(legend.position="none",plot.background = element_rect(fill="white",color="transparent")) + scale_y_continuous(expand=c(0,0),limits = c(0,max_y))+ 
+  theme(plot.margin = margin(t = 0, r = 5, b = 0, l = 5, unit = "pt"))
+    
+  ggsave(manhattan_plot,filename=paste0(figpath,"mahattan_plots/WZA/",trait_metric,"_",Group,"_GQ",GQ,"_",model,"_WZA",SIZE,"bp.png"),width=20,height=10,dpi=320)
+  
+}
+```
 
 ########### Old script version 
 

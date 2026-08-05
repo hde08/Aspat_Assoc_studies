@@ -86,3 +86,78 @@ h2_plot=h2%>%
 ggsave(h2_plot,filename=paste0(figpath,"h2_estimates_pops_traits.png"),width=30,height=14,dpi=320)
 ```
 
+
+### Alternative plot
+
+#Load heritability estimates for various traits and genomic filtration procedures 
+```{r}
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/heritability/"
+path='/home/hdenis/Github/Aspat_Assoc_studies/results/heritability/'
+
+h2=list.files(path,pattern=".hsq",full.names = T) %>%
+  lapply(function(x)read.table(x,sep="\t",comment.char = "",fill=T,header=T) %>% mutate(Group=paste0("Group",sub("_.*","",sub(".*Group","",basename(x)))),
+       Trait=sub(".*Group[0-9]+_","",sub("_covar.*","",sub("_h2.*","",basename(x)))),
+       GQ=sub("_.*","",sub(".*GQ","",basename(x))),
+       MISS=sub(".*_","",sub("mis.*","",basename(x))),
+       FILT=sub("_Group.*","",basename(x)),
+       COVARIATE=sub(".*covar_","",sub(".*covariate_","",sub("_h2.*","",basename(x))))
+       )) %>% bind_rows()
+
+h2=h2 %>% 
+  subset((Trait=="Chlorophyll_ED25_raw" & COVARIATE=="locationID") |
+                   (Trait=="In_situ_MIG_raw" & COVARIATE=="locationID") |
+                   (Trait=="In_situ_mortality_binary" & COVARIATE=="SST_peak_Symb_PCo2_Symb_PCo3")) %>%
+  subset(GQ=="20" & MISS==10)
+  
+
+n=h2 %>% subset(Source=="n") %>% mutate(N=Variance)
+
+h2=h2%>% subset(Source=="V(G)/Vp") %>% merge(n %>% dplyr::select(Group,Trait,GQ,N,MISS,COVARIATE),by=c("Group","Trait","GQ","MISS","COVARIATE"))
+```
+
+#Plot h2 variation
+```{r}
+host_colors=c("#724b5e","#ed6b5e","#bfbff1","#feaf88")
+names(host_colors)=c("Group1","Group2","Group3","Group4")
+
+h2 <- h2 %>%
+    mutate(
+        Trait = factor(Trait),
+        Group = factor(Group),
+        Trait_Group = interaction(Group, Trait, sep=".")
+    )
+
+h2_plot=h2%>%
+  ggplot(aes(x=Variance,y=Trait_Group,color=Group))+
+  geom_vline(xintercept = 0,linetype="dashed",linewidth=1,color="black")+
+  geom_vline(xintercept = 1,linetype="dashed",linewidth=1,color="black")+
+  geom_errorbar(aes(y=Trait_Group,xmin=Variance-1.96*SE,xmax=Variance+1.96*SE),size=2,width=0)+
+  geom_errorbar(aes(y=Trait_Group,xmin=Variance-SE,xmax=Variance+SE),size=4,width=0)+
+  geom_point(shape = 23,size = 12,fill = "white",stroke = 1.2) +
+  geom_text(aes(y=Trait_Group,x=1.5,label=paste0("italic(n)==", N)),vjust=-0.8,size=10,color="black",parse=T)+
+  geom_text(aes(y=Trait_Group,x=Variance,label=round(Variance,2)),vjust=-1,size=10,color="black")+
+  theme_linedraw()+
+  theme(axis.text.y=element_text(size=30,color="black"),
+        axis.title.y=element_text(size=35,color="black",margin=margin(r=15,unit="pt")),
+        axis.title.x=element_text(size=35,color="black",margin=margin(t=15,unit="pt")),
+        legend.text=element_text(size=20,color="black"),
+        axis.text.x=element_text(size=30,color="black"),
+        strip.background = element_rect(fill="white",color="black"),
+        strip.text=element_text(size=30,color="black"),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=30,l=60,unit="pt"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,size=0.8),
+        axis.ticks.length = unit(0.4, "cm"),
+        axis.ticks = element_line(size = 1),
+        axis.line=element_line(color="black",linewidth = 0.8),
+        plot.background = element_rect(fill="white",color="transparent"),
+        legend.position = "none")+
+  labs(x=expression(h[SNP]^2),y="Population",fill="")+
+  scale_color_manual(values=host_colors)+
+  coord_cartesian(xlim = c(-0.5, 1.5))+
+  scale_x_continuous(breaks=c(-0.5,0,0.5,1,1.5))+
+  scale_y_discrete(labels=as_labeller(c("Group1.Chlorophyll_ED25_raw"="C/N GBR","Group2.Chlorophyll_ED25_raw"="S GBR","Group3.Chlorophyll_ED25_raw"="NC","Group1.In_situ_MIG_raw"="C/N GBR","Group1.In_situ_mortality_binary"="C/N GBR")))
+
+ggsave(h2_plot,filename=paste0(figpath,"h2_estimates_GQ20_pops_traits.png"),width=20,height=14,dpi=320)
+```

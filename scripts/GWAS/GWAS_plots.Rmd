@@ -79,6 +79,8 @@ for(Group in c("Group1","Group2","Group3")){
     gemma$model[gemma$model=="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"]="lmm+Depth+Peak SST+Symbionts"
     gemma$model[gemma$model=="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"]="lmm+Depth+Symbionts"
     gemma$model[gemma$model=="lmm_covar_Depth_Symb_PCo2_Symb_PCo3_locationID"]="lmm+Depth+Symbionts+Reef site"
+    gemma$model[gemma$model=="lmm_covar_Symb_PCo2_Symb_PCo3_DHW_collection"]="lmm+DHW sampling+Symbionts"
+    gemma$model[gemma$model=="lmm_covar_DHW_collection"]="lmm+DHW sampling"
 
     #Compute expected pvalue distribution
     qq_df= gemma %>%
