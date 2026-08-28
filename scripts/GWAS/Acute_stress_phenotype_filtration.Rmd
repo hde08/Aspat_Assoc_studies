@@ -1260,3 +1260,31 @@ GWAS_stats_pop=data.frame(Dataset="Per pop",
 write.table(GWAS_stats_pop,paste0(path,"Phenotypic_data/stats/","Summary_byPop_GWAS_Chl_6C.txt"),row.names=F,quote=F)
 ```
 
+#Save files for combined datasets
+```{r}
+genomic_path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
+
+#For Group1,Group2
+indivs=read.table(paste0(genomic_path,"aspat_clean_filtered_2_relat0.2_Group12.filelist.txt"))
+
+#Load data files
+Group1=read.table(paste0(path,"Phenotypic_data/Chlorophyll_ED25_raw_Group1.txt"),header=T)
+Group2=read.table(paste0(path,"Phenotypic_data/Chlorophyll_ED25_raw_Group2.txt"),header=T)
+Group3=read.table(paste0(path,"Phenotypic_data/Chlorophyll_ED25_raw_Group3.txt"),header=T)
+
+Group12=rbind(Group1,Group2)
+rownames(Group12)=Group12$IID
+Group12=Group12[indivs$V1,]
+
+write.table(Group12,paste0(path,"Phenotypic_data/Chlorophyll_ED25_raw_Group12.txt"),quote=F,row.names=F)
+
+#For Group1,Group2, Group3
+indivs=read.table(paste0(genomic_path,"aspat_clean_filtered_2_relat0.2_Group123.filelist.txt"))
+
+Group123=rbind(Group12,Group3)
+rownames(Group123)=Group123$IID
+Group123=Group123[indivs$V1,]
+
+write.table(Group123,paste0(path,"Phenotypic_data/Chlorophyll_ED25_raw_Group123.txt"),quote=F,row.names=F)
+```
+

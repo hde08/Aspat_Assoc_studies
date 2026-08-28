@@ -1,0 +1,295 @@
+---
+title: "plot_GO_enrichment"
+author: "Hugo DENIS"
+date: "2026-07-12"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r load packages}
+library(ggplot2)
+library(dplyr)
+library(cowplot)
+library(tidyr)
+library(ggpubr)
+library(ggpmisc)
+library(data.table)
+library(stringr)
+library(XML)
+library(SetRank)
+library(IRanges)
+library(GOSemSim)
+library(GO.db)
+library(AnnotationDbi)
+library(ontologyIndex)
+```
+
+#Plot the results of GO enrichment analyses for different datasets 
+
+#Add notes
+
+#Import data
+```{r}
+ref_path="/home/hdenis/Github/Aspat_Assoc_studies/data/Ref_genomes/"
+path="/home/hdenis/Github/Aspat_Assoc_studies/results/functional_annotations/gwas_GO_enrichment/"
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/go_enrichment/"
+
+GQ="15"
+SIZE=1000
+trait_metric="Chlorophyll_ED25_raw"
+
+
+Acute_GWAS_GO_files=list.files(path,"bp_pathways.txt",full.names=T)
+Acute_GWAS_GO_files=Acute_GWAS_GO_files[grepl(trait_metric,Acute_GWAS_GO_files)]
+Acute_GWAS_GO_files=Acute_GWAS_GO_files[grepl(SIZE,Acute_GWAS_GO_files)]
+Acute_GWAS_GO_files=Acute_GWAS_GO_files[grepl(paste0("GQ",GQ),Acute_GWAS_GO_files)]
+
+Acute_GWAS_GO=Acute_GWAS_GO_files %>% lapply(function(x)read_tsv(x) %>% mutate(Group=paste0("Group",sub("_.*","",sub(".*Group","",basename(x)))),model=sub(".*raw_","",sub(paste0("_",SIZE,"bp.*"),"",basename(x)))
+                                                                              
+                                                                               )) %>% bind_rows()
+
+Acute_GWAS_GO=Acute_GWAS_GO %>% subset(model=="lmm_covar_Symb_PCo2_Symb_PCo3" | Group=="Group2")
+
+# 
+# redundant_GO_Acute_GWAS=Acute_GWAS_GO %>% subset(adjustedPValue<0.05) %>% group_by(name) %>% mutate(NGroups=n_distinct(Group),Groups = paste(unique(Group), collapse = ";")) %>% subset(NGroups>1) %>% distinct(name,.keep_all = T)
+# 
+# #1. Test for GO terms redundant across types of heat stress response in the same population 
+# GWAS_GO_Group1=intersect(list.files(paste0(path,"GO_data/"),"setrank_Group1_GQ15_GWAS",full.names = T),list.files(paste0(path,"GO_data/"),"pathways",full.names = T)) %>% lapply(function(x)read_tsv(x) %>% mutate(Trait=sub("_pathways.*","",sub(".*GWAS_","",basename(x)))))  %>% bind_rows()
+# GWAS_GO_Group1=GWAS_GO_Group1 %>% subset(Trait!="In_situ_mortality_binary_lmm_covar_v2") %>% mutate(Trait=sub("_lmm.*","",Trait))
+# 
+# redundant_GWAS_GO_Group1=GWAS_GO_Group1 %>% group_by(name) %>% mutate(NGroups=n_distinct(Trait),Groups = paste(unique(Trait), collapse = ";")) %>% subset(NGroups>1) %>% distinct(name,.keep_all = T)
+```
+
+
+#Make figure for acute stress analyses 
+```{r}
+Acute_GWAS_GO=as.data.frame(Acute_GWAS_GO)
+
+go_heatmap_df <- Acute_GWAS_GO %>%
+    dplyr::select(description, Group, adjustedPValue) %>%
+    pivot_wider(
+        names_from = Group,
+        values_from = adjustedPValue,
+        values_fill = 1
+    )
+
+go_heatmap_df <- Acute_GWAS_GO %>%
+    dplyr::select(description, Group, adjustedPValue) %>%
+    complete(
+        description,
+        Group,
+        fill = list(adjustedPValue = NA)
+    )
+
+go_heatmap_df$description=sub(",.*","",go_heatmap_df$description)
+go_heatmap_df$description=sub("\\(SSU.*","",go_heatmap_df$description)
+
+heatmap_plot <- ggplot(go_heatmap_df, aes(x = Group, y = description, fill = adjustedPValue)) +
+  geom_tile(color = "black", size = 0.5) +
+  scale_fill_gradient(low = "red", high = "blue")  +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 25,color="black"),
+    legend.title = element_text(size = 30,color="black"),
+    legend.text = element_text(size = 30,color="black"),
+    axis.text.x = element_text(angle = 0, hjust = 0.5,size=40,color="black"),
+    plot.background = element_rect(color="transparent",fill="white"),
+    legend.position = "bottom",legend.justification = "left",
+  ) +
+  ylab("") +
+  xlab("") +
+  labs(fill = "Adj. p-value")+
+  scale_x_discrete(position = "top",labels=as_labeller(c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  guides(fill = guide_colorbar(barwidth = 30, barheight = 1.5))
+
+ggsave(heatmap_plot,filename=paste0(figpath,"Go_enrichment_Chl_ED25.png"),width=20,height=15,dpi=320)
+
+
+for(g in unique(redundant_GO_Acute_GWAS$name)){
+  
+}
+```
+
+######## OLD SCRIPTS ######
+
+#Visualizion of results
+
+#Make figure of significant GO terms across GEA results 
+#For GEA analyses 
+```{r}
+gea_go=list.files(paste0(path,"Go_data/"),pattern="RDA_v3_pathways.txt",full.names=T) %>% lapply(function(x)read.table(x,header=T,sep="\t") %>% mutate(Group=sub("_GQ.*","",sub(".*setrank_","",basename(x))))) %>% bind_rows()
+
+#Find redundant GO terms
+gea_go %>% subset(adjustedPValue<0.05) %>% group_by(name) %>% mutate(nGroups=n_distinct(Group)) %>% subset(nGroups>1)
+
+top_go=gea_go %>% subset(adjustedPValue<0.05) %>% subset(!grepl("microtubule",description)) %>% arrange(adjustedPValue) %>% group_by(Group) %>% slice_head(n=10) 
+
+write.table(top_go,paste0(path,"Go_data/Go_enrichment_top10_GEA_RDA.txt"),row.names=F,quote=F)
+```
+
+#Make figure for acute stress analyses 
+```{r}
+Acute_GWAS_GO=as.data.frame(Acute_GWAS_GO)
+
+go_heatmap_df <- Acute_GWAS_GO %>%
+    dplyr::select(description, Group, adjustedPValue) %>%
+    pivot_wider(
+        names_from = Group,
+        values_from = adjustedPValue,
+        values_fill = 1
+    )
+
+df_heatmap <- Acute_GWAS_GO %>%
+  group_by(name, Group,description) %>%
+  summarise(present = n(), .groups = "drop") %>%  # count occurrences per group
+  mutate(present = 1) %>%  # convert count to presence (1)
+  pivot_wider(
+    names_from = Group,
+    values_from = present,
+    values_fill = list(present = 0)  # fill missing as 0 (absent)
+  )
+
+df_heatmap_long <- df_heatmap %>%
+  pivot_longer(-name, names_to = "Group", values_to = "present")
+
+GO_group_counts <- df_heatmap_long %>%
+  group_by(name, description) %>%
+  summarise(n_groups = n_distinct(Group), .groups = "drop") %>%
+  arrange(desc(n_groups))
+
+df_heatmap_long=df_heatmap_long %>% mutate(name_Group=paste0(name,"_",Group)) %>% merge(redundant_GO_Acute_GWAS %>% mutate(name_Group=paste0(name,"_",Group)) %>% ungroup() %>% dplyr::select(name_Group,adjustedPValue,description) ,by="name_Group",all.x=T) %>%
+  filter(!is.na(description)) %>%  # remove NAs
+  mutate(description = factor(description, levels = GO_group_counts$description))
+
+heatmap_plot <- ggplot(df_heatmap_long, aes(x = Group, y = description, fill = adjustedPValue)) +
+  geom_tile(color = "black", size = 0.5) +
+  scale_fill_gradient(low = "red", high = "blue")  +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 40,color="black"),
+    legend.title = element_text(size = 30,color="black"),
+    legend.text = element_text(size = 30,color="black"),
+    axis.text.x = element_text(angle = 0, hjust = 0.5,size=40,color="black"),
+    plot.background = element_rect(color="transparent",fill="white"),
+    legend.position = "bottom",legend.justification = "left",
+  ) +
+  ylab("") +
+  xlab("") +
+  labs(fill = "Adj. p-value")+
+  scale_x_discrete(position = "top",labels=as_labeller(c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
+  guides(fill = guide_colorbar(barwidth = 20, barheight = 1.5))
+
+ggsave(heatmap_plot,filename=paste0(figpath,"Go_enrichment_Chl_ED50.png"),width=20,height=9,dpi=320)
+
+
+for(g in unique(redundant_GO_Acute_GWAS$name)){
+  
+}
+```
+#Do a plot to test if GO terms identified are more than expected by chance 
+```{r}
+
+```
+
+
+
+#Test using hypergeometric tests whether the number of GO terms found in common is greater than expected by chance 
+```{r}
+
+```
+
+
+
+#Find enriched GO shared across comparisons
+```{r}
+#1. Comparison of GO terms across populations
+GEA_GO=list.files(paste0(path,"GO_data/"),"RDA_MMMonly_pathways",full.names = T) %>% lapply(function(x)read_tsv(x) %>% mutate(Group=paste0("Group",sub("_.*","",sub(".*Group","",basename(x)))))) %>% bind_rows()
+
+redundant_GO_GEA=GEA_GO %>% group_by(name) %>% mutate(NGroups=n_distinct(Group),Groups = paste(unique(Group), collapse = ";")) %>% subset(NGroups>1) %>% distinct(name,.keep_all = T)
+
+#2. Test for GO terms redundant across types of heat stress response in the same population 
+GWAS_GO_Group1=intersect(list.files(paste0(path,"GO_data/"),"setrank_Group1_GQ15_GWAS",full.names = T),list.files(paste0(path,"GO_data/"),"pathways",full.names = T)) %>% lapply(function(x)read_tsv(x) %>% mutate(Trait=sub("_pathways.*","",sub(".*GWAS_","",basename(x)))))  %>% bind_rows()
+GWAS_GO_Group1=GWAS_GO_Group1 %>% subset(Trait!="In_situ_mortality_binary_lmm_covar_v2") %>% mutate(Trait=sub("_lmm.*","",Trait))
+
+redundant_GWAS_GO_Group1=GWAS_GO_Group1 %>% group_by(name) %>% mutate(NGroups=n_distinct(Trait),Groups = paste(unique(Trait), collapse = ";")) %>% subset(NGroups>1) %>% distinct(name,.keep_all = T)
+
+#3. Test whether there are redundant pathways in acute stress among populatiosn
+Acute_GWAS_GO=intersect(list.files(paste0(path,"GO_data/"),"GWAS_Chl_ED50",full.names = T),list.files(paste0(path,"GO_data/"),"pathways",full.names = T)) %>% lapply(function(x)read_tsv(x) %>% mutate(Group=paste0("Group",sub("_.*","",sub(".*Group","",basename(x)))))) %>% bind_rows()
+
+redundant_GO_Acute_GWAS=Acute_GWAS_GO %>% subset(adjustedPValue<0.05) %>% group_by(name) %>% mutate(NGroups=n_distinct(Group),Groups = paste(unique(Group), collapse = ";")) %>% subset(NGroups>1) %>% distinct(name,.keep_all = T)
+
+#4. Test intersection between GEA and in-situ responses
+Long_term_GO=rbind(read_tsv(paste0(path,"GO_data/setrank_Group1_GQ15_RDA_MMMonly_pathways.txt")) %>% mutate(source="GEA_MMMonly"),read_tsv(paste0(path,"GO_data/setrank_Group1_GQ15_GWAS_In_situ_mortality_binary_lmm_covar_pathways.txt"))%>% mutate(source="Mortality"),read_tsv(paste0(path,"GO_data/setrank_Group1_GQ15_GWAS_In_situ_bleaching_untransformed_lmm_covar_pathways.txt"))%>% mutate(source="Binary"))
+
+redundant_GO_long_term=Long_term_GO %>% group_by(name) %>% mutate(NGroups=n_distinct(source),Groups = paste(unique(source), collapse = ";")) %>% subset(NGroups>1) %>% distinct(name,.keep_all = T)
+
+#Save these sets of redundant GO terms 
+write.table(redundant_GO_GEA,paste0(path,"GO_data/Redudant_GO_FDR0.1_GEA_RDA_MMMonly.txt"),row.names=F,quote=F)
+write.table(redundant_GO_Acute_GWAS,paste0(path,"GO_data/Redudant_GO_FDR0.05_Acute_GWAS.txt"),row.names=F,quote=F)
+write.table(redundant_GWAS_GO_Group1,paste0(path,"GO_data/Redudant_GO_FDR0.1_Group1.txt"),row.names=F,quote=F)
+```
+
+#Save list of most significant GO terms in populations 
+```{r}
+topGO=GEA_GO %>% subset(adjustedPValue<0.05) %>% arrange(Group,adjustedPValue)
+write.table(topGO,paste0(path,"GO_data/GO_FDR0.05_GEA_RDA_MMMonly.txt"),quote=F,row.names=F)
+
+topGO=Acute_GWAS_GO %>% subset(adjustedPValue<0.05) %>% arrange(Group,adjustedPValue)
+write.table(topGO,paste0(path,"GO_data/GO_FDR0.05_GWAS_Acute.txt"),quote=F,row.names=F)
+
+topGO=GWAS_GO_Group1 %>% subset(adjustedPValue<0.05) %>% arrange(Trait,adjustedPValue)
+write.table(topGO,paste0(path,"GO_data/GO_FDR0.05_GWAS_Alltraits_Group1.txt"),quote=F,row.names=F)
+```
+
+
+
+#Visualize individually the most significant GO terms for each Groups 
+```{r}
+a=GEA_GO %>% subset(adjustedPValue<0.05)
+
+hsGO <- godata('org.Hs.eg.db', ont="BP", computeIC=TRUE)
+
+sim_matrix <- mgeneSim(unique(GEA_GO$name), semData=hsGO, measure="Wang", combine="BMA")
+
+# Create a list of GO terms per group
+go_list <- GEA_GO %>% subset(adjustedPValue<0.05) %>% 
+  group_by(Group) %>% 
+  summarise(GOs = list(name))
+
+# Build edges: connect every pair of GO terms within each group
+edges <- lapply(go_list$GOs, function(go_vec) {
+  if(length(go_vec) > 1) {
+    t(combn(go_vec, 2)) %>% as.data.frame()
+  }
+}) %>% bind_rows()
+
+# Name columns for igraph
+colnames(edges) <- c("from", "to")
+
+library(igraph)
+
+# Add node attributes from your original dataframe
+nodes <- GEA_GO %>%
+  group_by(name) %>%
+  summarise(Group = paste(unique(Group), collapse=";"),
+            FDR = min(adjustedPValue)) %>%  # or other summary for size
+  ungroup()
+
+g <- graph_from_data_frame(edges, vertices = nodes, directed = FALSE)
+
+ggraph(g, layout="fr") +
+  geom_edge_link(alpha=0.4) +
+  geom_node_point(aes(color=Group, size=-log10(FDR))) +
+  geom_node_text(aes(label=name), repel=TRUE, size=3) +
+  theme_void()
+```
+
+
+#Find back genes that were linked to the significant GO terms 
+```{r}
+
+```
+

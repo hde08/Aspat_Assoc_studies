@@ -41,13 +41,14 @@ chr_size$cumsize_prev=c(0,chr_size$cumsize[1:13])
 GQ="15"
 model="RDA_fullmodel_"
 model="RDA_univariatemodel_SST_mean_"
+model="RDA_DHW_max_SST_mean"
 Group="Group1"
 
 rda_files=intersect(list.files(path,pattern=model,full.names=T),
               list.files(path,pattern="locus_pvalues.txt",full.names=T))
 rda_files=rda_files[grepl(GQ,rda_files)]
 
-rda=fread(rda_files[2],header=T)
+rda=fread(rda_files[1],header=T)
 
 #Make manhattan plot
 rda=rda %>% mutate(pos=as.numeric(sub(".*:","",sub("\\[.*","",locus)))) %>% 
@@ -60,11 +61,34 @@ rda=rda %>% mutate(pos=as.numeric(sub(".*:","",sub("\\[.*","",locus)))) %>%
 
 chr_colors <- rep(c("grey60", "lightgrey"), length.out = length(unique(chr_size$chr_num)))
   
+chr_colors <- rep(c("grey60", "lightgrey"), length.out = length(unique(chr_size$chr_num)))
+chr_colors=c(chr_colors,"orange","red","darkred")
+names(chr_colors)=seq(1,17)
+
+target_p=0.05
+target_q=0.01
+
+#Significicance treshold based on bonferroni correction for the number of indepent tests 
+thres_bonff = target_p/length(rda$p.values)
+
+thres_fdr=max(rda$p.values[rda$q.values<0.01])
+  
+  
+  
+#Color differently most significant points following different thresholds 
+#rda$chr_num=ifelse(rda$p.values < thres_fdr, 15, rda$chr_num)
+rda$chr_num=ifelse(rda$p.values < thres_bonff, 16, rda$chr_num)
+
+max_y=-log10(min(rda$p.values))+2
+
   
 #Make Manhatan plot and save
 manhattan_plot=rda %>%  ggplot(aes(y=-log10(p.values),x=cumpos,color=factor(chr_num)))  + 
     theme_classic()+
     geom_point(alpha = 0.8, size = 4,show.legend = F)+
+    #geom_hline(yintercept = -log10(thres_fdr), linetype = "dashed", color = "lightgrey",linewidth=1.5) +
+    geom_hline(yintercept = -log10(thres_bonff), linetype = "dashed", color = "grey60",linewidth=1.5)  +
+    #geom_point(size = 6,show.legend = F,data=rda %>% subset(p.values<thres_bonff))+
     scale_color_manual(values = chr_colors) +
     scale_x_continuous(breaks=chr_size$mid_point,labels=chr_size$chr_num,expand=c(0.01,0)) +
   theme(
@@ -89,10 +113,7 @@ manhattan_plot=rda %>%  ggplot(aes(y=-log10(p.values),x=cumpos,color=factor(chr_
     
   ggsave(manhattan_plot,filename=paste0(figpath,"mahattan_plots/",model,Group,"_GQ",GQ,"_manhatan_plot_allSNPs.png"),width=20,height=10,dpi=320)
   
-   # geom_hline(yintercept = -log10(1e-5), linetype = "dashed", color = "lightgrey",linewidth=1.5) +
-   #  geom_hline(yintercept = -log10(thres_bonff_indep), linetype = "dashed", color = "grey60",linewidth=1.5)  +
-   #  geom_hline(yintercept = -log10(permut_treshold), linetype = "dashed", color = "black",linewidth=1.5)  +
-   # geom_point(size = 8,show.legend = F,shape=18,data=gemma %>% subset(p_wald<1e-5))+
+   
 
 ```
 
@@ -100,23 +121,29 @@ manhattan_plot=rda %>%  ggplot(aes(y=-log10(p.values),x=cumpos,color=factor(chr_
 
 #1. Plot distribution of observed vs enviromental permutation p-values
 ```{r}
-rda=intersect(list.files(path,pattern="RDA_fullmodel_",full.names=T),
-              list.files(path,pattern="locus_pvalues.txt",full.names=T)) %>% 
+rda=intersect(list.files(path,pattern=model,full.names=T),
+              list.files(path,pattern="_LD0.9_locus_pvalues.txt",full.names=T)) %>% 
   lapply(function(x)fread(x,header=T) %>% mutate(Group=paste0("Group",sub(".*Group","",sub("_GQ.*","",basename(x)))))) %>%
   bind_rows()
 rda=as.data.frame(rda)
 rda$chr_num=as.numeric(sub(".*_","",sub("\\:.*","",rda$locus)))
 rda$pos=as.numeric(sub(".*:","",sub("\\[.*","",rda$locus)))
   
-rda_permuted=intersect(list.files(paste0(path,"permutations/"),pattern="RDA_fullmodel_",full.names=T),
-              list.files(paste0(path,"permutations/"),pattern="locus_pvalues_permut1.txt",full.names=T))%>% 
+rda_permuted=intersect(list.files(paste0(path,"permutations/"),pattern=model,full.names=T),
+              list.files(paste0(path,"permutations/"),pattern="_LD0.9_locus_pvalues_permut1.txt",full.names=T))%>% 
   lapply(function(x)fread(x,header=T) %>% mutate(Group=paste0("Group",sub(".*Group","",sub("_GQ.*","",basename(x)))))) %>%
   bind_rows()
 
 rda_all=rbind(rda %>% dplyr::select(p.values,Group) %>% mutate(Type="Observed"),
               rda_permuted %>% dplyr::select(p.values,Group) %>% mutate(Type="Permuted"))
 
-rda_all$Type=factor(rda_all$Type,levels=c("Permuted","Observed"))
+#Visualize only distribution of most significant SNPs
+rda_all=rda_all %>% subset(p.values<0.001)
+
+rda_all$Type=factor(rda_all$Type,levels=rev(c("Permuted","Observed")))
+
+group_colors=c("#724b5e","#ed6b5e","#bfbff1","#feaf88")
+names(group_colors)=c("Group1","Group2","Group3","Group4")
 
 #Plot densities 
 density_plot=rda_all  %>%
@@ -141,7 +168,7 @@ density_plot=rda_all  %>%
           axis.ticks = element_line(size = 1),
           legend.key.width =  unit(1,"cm"))+
     labs(color="") + 
-    scale_fill_manual(values=host_colors)+
+    scale_fill_manual(values=group_colors)+
     guides(fill="none")+
     scale_alpha_manual(values = c("Observed" = 1, "Permuted" = 0.5),
                        guide=guide_legend(override.aes = list(fill="grey50",title="Dataset")))
@@ -150,6 +177,73 @@ density_plot=rda_all  %>%
 ggsave(density_plot ,filename=paste0(figpath,paste0("RDA_pvalues_Observed_vs_Null_distribution_allpops.png")),height=12,width=25,dpi=500)
 ```
 
+#3. Determine significance threshold based on random/real signal ratio as per Lazic 2024
+```{r}
+rda=intersect(list.files(path,pattern=model,full.names=T),
+              list.files(path,pattern="_LD0.9_locus_pvalues.txt",full.names=T)) %>% 
+  lapply(function(x)fread(x,header=T) %>% mutate(Group=paste0("Group",sub(".*Group","",sub("_GQ.*","",basename(x)))))) %>%
+  bind_rows()
+rda=as.data.frame(rda)
+
+pval_cutoff=seq(11,0,by=-1)
+
+significance_df=data.frame()
+
+for(i in 1:50){
+  
+  rda_permuted=intersect(list.files(paste0(path,"permutations/"),pattern=model,full.names=T),
+              list.files(paste0(path,"permutations/"),pattern=paste0("_LD0.9_locus_pvalues_permut",i,".txt"),full.names=T))%>% 
+  lapply(function(x)fread(x,header=T) %>% mutate(Group=paste0("Group",sub(".*Group","",sub("_GQ.*","",basename(x)))))) %>%
+  bind_rows()
+  
+  for(p in pval_cutoff){
+    real_signal=rda %>% group_by(Group) %>% dplyr::summarize(n_real=sum(-log10(p.values)>p))
+    random_signal=rda_permuted %>% group_by(Group) %>% dplyr::summarize(n_random=sum(-log10(p.values)>p))
+    
+    df=real_signal %>% merge(random_signal,by="Group") %>% mutate(threshold=p,replicate=i) %>% mutate(ratio=if_else(n_real==0,0,if_else(n_random>n_real,1,n_random/n_real)))
+    
+    significance_df=rbind(significance_df,df)
+  }
+  
+}
+  
+write.table(significance_df,file=paste0(path,model,"_significance_permutations.txt"),quote=F,row.names=F)
+
+#Plot change in random/real signal ratio across p_value cutoffs
+
+group_colors=c("#724b5e","#ed6b5e","#bfbff1","#feaf88")
+names(group_colors)=c("Group1","Group2","Group3","Group4")
+
+signif_plot=significance_df %>%
+  group_by(Group,threshold) %>%
+  dplyr::summarize(mean_ratio=mean(ratio),sd_ratio=sd(ratio)) %>%
+    ggplot(aes(x=threshold,color=Group,y=mean_ratio))+
+    geom_errorbar(aes(x=threshold,ymin=mean_ratio-sd_ratio,ymax=mean_ratio+sd_ratio),color="black",width=0.2)+
+    geom_point(colour="black",size=4) +
+    geom_smooth(method="lm",formula=y~poly(x,2),se=F,linewidth=1.5)+
+  facet_wrap(~Group,scales="free_x",labeller = as_labeller(c("Group1"="Central/Northern GBR","Group2"="Southern GBR","Group3"="New Caledonia","Group4"="Chesterfields-Bellona")))+
+    theme_classic()+
+    labs(x="-log10(p.values) cutoff",y="Random/Real GEA hits")+
+    theme(axis.text.x=element_text(size=30,color="black"),
+          axis.text.y=element_text(size=30,color="black"),
+          axis.title.x = element_text(size=30,color="black"),
+          axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+          legend.text=element_text(size=25,color="black"),
+          legend.title=element_text(size=30,color="black"),
+          legend.position ="none",
+          legend.background = element_rect(fill = "transparent"),
+          panel.background = element_rect(colour = "transparent", size=1.5),
+          strip.text=element_text(size=30,color="black"),
+          strip.background = element_rect(fill="white",color="black"),
+          axis.ticks.length = unit(0.3, "cm"),
+          axis.ticks = element_line(size = 1),
+          legend.key.width =  unit(1,"cm"))+
+    labs(color="") + 
+    scale_color_manual(values=group_colors)
+  
+
+ggsave(signif_plot ,filename=paste0(figpath,model,"significance_threshold_permutations.png"),height=12,width=25,dpi=320)
+```
 
 ### Find script version with the WZA method 
 

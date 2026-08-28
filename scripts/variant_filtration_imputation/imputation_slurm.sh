@@ -25,7 +25,7 @@
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
 #SBATCH --cpus-per-task=12		# number of cores per job
 
-#SBATCH --array=1-4%1   	# job array
+#SBATCH --array=123  	# job array
 
 ### Ressources
 
@@ -1102,7 +1102,7 @@ G=${SLURM_ARRAY_TASK_ID}
 
 BASE="aspat_clean"
 
-GQ=20
+GQ=15
 MISS=30
 FILT="_DP3_allrelated"
 
@@ -1164,7 +1164,5 @@ rm "${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shape
 java -Xmx150g -jar //home/hdenis/Programs/beagle/beagle.27Feb25.75f.jar  gt="$PHASED_VCF" out="$IMPUTED_VCF" gp=true ap=true ne=10000 iterations=12 nthreads=12  
 
 tabix "${IMPUTED_VCF}.vcf.gz"
-
-
 
 

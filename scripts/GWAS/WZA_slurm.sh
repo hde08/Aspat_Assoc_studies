@@ -212,7 +212,7 @@ paste -d ',' "${OUTDIR}${WZA_FILE}" <(awk '{print $5}' "${GENO_DIR}${VCF}.frq") 
 
 mv "${OUTDIR}${WZA_FILE}.tmp" "${OUTDIR}${WZA_FILE}"
 
-#2.3 To account for variable SNP-density, randomly downsample the top 5% windows with most SNP to the 95th percentile of global distribution
+#2.3 To account for variable SNP-density, randomly downsample the top 5% windows with most SNP to the 95th percentile of global distribution -> This is not necessary as can be done directly in the WZA script 
 
 #2.3.1 Compute number of SNPs per window
 awk -F',' 'NR>1 {count[$4]++} END {for (w in count) print w, count[w]}' \
@@ -230,81 +230,81 @@ END {
 
 p95=$(cat "${OUTDIR}${WZA_FILE}.p95.txt")
 
-#Extract top 5% windows 
-awk -v thr="$p95" '$2 >= thr {print $1}' "${OUTDIR}${WZA_FILE}.window_counts.txt" \
-> "${OUTDIR}${WZA_FILE}.top5_windows.txt"
-
-#2.3.3 Subset SNPs in top 5% windows to the 95th percentile 
-seed=12345
-
-awk -F',' -v seed="$seed" -v keep="$p95" '
-BEGIN{srand(seed)}
-
-# Read top5 window names
-NR==FNR{
-    top[$1]=1
-    next
-}
-
-# Save header
-FNR==1{
-    header=$0
-    keepLine[1]=header
-    next
-}
-
-{
-    w=$4
-
-    # Keep all SNPs from windows not in top 5%
-    if (!(w in top)) {
-        keepLine[FNR]=$0
-        next
-    }
-
-    # Store SNPs from dense windows
-    n[w]++
-    line[w,n[w]]=$0
-    lineno[w,n[w]]=FNR
-}
-
-END{
-
-    # Downsample top windows
-    for (w in n) {
-
-        # create index vector
-        for (i=1; i<=n[w]; i++)
-            idx[i]=i
-
-        # shuffle indices
-        for (i=n[w]; i>1; i--) {
-            j=int(rand()*i)+1
-            t=idx[i]
-            idx[i]=idx[j]
-            idx[j]=t
-        }
-
-        # number to keep
-        m=(n[w]<keep ? n[w] : keep)
-
-        # store selected SNPs using original line numbers
-        for (i=1; i<=m; i++)
-            keepLine[lineno[w,idx[i]]] = line[w,idx[i]]
-
-        delete idx
-    }
-
-    # Print in original order
-    for(i=1; i<=FNR; i++)
-        if(i in keepLine)
-            print keepLine[i]
-}
-' "${OUTDIR}${WZA_FILE}.top5_windows.txt" \
-"${OUTDIR}${WZA_FILE}" \
-> "${OUTDIR}${WZA_FILE}.downsample.tmp"
-
-mv "${OUTDIR}${WZA_FILE}.downsample.tmp" "${OUTDIR}${WZA_FILE}"
+##Extract top 5% windows 
+#awk -v thr="$p95" '$2 >= thr {print $1}' "${OUTDIR}${WZA_FILE}.window_counts.txt" \
+#> "${OUTDIR}${WZA_FILE}.top5_windows.txt"
+#
+##2.3.3 Subset SNPs in top 5% windows to the 95th percentile 
+#seed=12345
+#
+#awk -F',' -v seed="$seed" -v keep="$p95" '
+#BEGIN{srand(seed)}
+#
+## Read top5 window names
+#NR==FNR{
+#    top[$1]=1
+#    next
+#}
+#
+## Save header
+#FNR==1{
+#    header=$0
+#    keepLine[1]=header
+#    next
+#}
+#
+#{
+#    w=$4
+#
+#    # Keep all SNPs from windows not in top 5%
+#    if (!(w in top)) {
+#        keepLine[FNR]=$0
+#        next
+#    }
+#
+#    # Store SNPs from dense windows
+#    n[w]++
+#    line[w,n[w]]=$0
+#    lineno[w,n[w]]=FNR
+#}
+#
+#END{
+#
+#    # Downsample top windows
+#    for (w in n) {
+#
+#        # create index vector
+#        for (i=1; i<=n[w]; i++)
+#            idx[i]=i
+#
+#        # shuffle indices
+#        for (i=n[w]; i>1; i--) {
+#            j=int(rand()*i)+1
+#            t=idx[i]
+#            idx[i]=idx[j]
+#            idx[j]=t
+#        }
+#
+#        # number to keep
+#        m=(n[w]<keep ? n[w] : keep)
+#
+#        # store selected SNPs using original line numbers
+#        for (i=1; i<=m; i++)
+#            keepLine[lineno[w,idx[i]]] = line[w,idx[i]]
+#
+#        delete idx
+#    }
+#
+#    # Print in original order
+#    for(i=1; i<=FNR; i++)
+#        if(i in keepLine)
+#            print keepLine[i]
+#}
+#' "${OUTDIR}${WZA_FILE}.top5_windows.txt" \
+#"${OUTDIR}${WZA_FILE}" \
+#> "${OUTDIR}${WZA_FILE}.downsample.tmp"
+#
+#mv "${OUTDIR}${WZA_FILE}.downsample.tmp" "${OUTDIR}${WZA_FILE}"
 
 rm "${OUTDIR}${WZA_FILE}.window_counts.txt"
 rm "${OUTDIR}${WZA_FILE}.p95.txt"
@@ -315,7 +315,10 @@ rm "${OUTDIR}${WZA_FILE}.top5_windows.txt"
 ###############################################################################################
 source activate WZA
 
-python3 /home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/general_WZA_script.py --correlations "${OUTDIR}${WZA_FILE}" --summary_stat p.values --window "window_name" --MAF MAF --output "${OUTDIR}${WZA_OUTPUT}" --sep ","
+#Modified script to perform the downsampling directly in the WZA script. This method is more accurate as 100 resamples of more dense windows is performed, computing the WZA statistics for each resampling and taking the mean as point estimate 
+python3 /home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/general_WZA_script.py --sample_snps ${p95} --resamples 100 --correlations "${OUTDIR}${WZA_FILE}" --summary_stat p.values --window "window_name" --MAF MAF --output "${OUTDIR}${WZA_OUTPUT}" --sep ","
+
+#python3 /home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/general_WZA_script.py --correlations "${OUTDIR}${WZA_FILE}" --summary_stat p.values --window "window_name" --MAF MAF --output "${OUTDIR}${WZA_OUTPUT}" --sep ","
 
 
 ######### PREVIOUS VERSIONS 

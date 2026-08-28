@@ -1,0 +1,419 @@
+---
+title: "PRS"
+author: "Hugo DENIS"
+date: "2025-02-18"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# R script to measure predictive accuracy and plot results for genomic prediction 
+#using polygenic risk scores (PRS)
+
+#ADD NOTES 
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(data.table)
+```
+
+#Convert input parameters to be read in the script 
+```{r}
+trait_metric=as.character(params$trait_metric)
+index=as.character(params$index)
+Group=as.character(params$Group)
+GQ=as.character(params$GQ)
+fold=as.numeric(params$fold)
+model=as.character(params$model)
+covar=as.character(params$covar)
+```
+
+
+#Load data 
+```{r load data}
+path="/home/hdenis/Github/Aspat_Assoc_studies/results/genomic_prediction/PRS/gwas/"
+pheno_path="/home/hdenis/Github/Aspat_Assoc_studies/data/Phenotypic_data/"
+figpath=""
+
+Group="Group1"
+trait_metric="Chlorophyll_ED25_raw"
+
+#Load phenotypic data
+pheno=read.table(paste0(pheno_path,trait_metric,"_",Group,".txt"),header=T)
+
+#Load PRS Add info on permutation and folds
+prs_train=intersect(list.files(path,pattern="train",full.names=T),list.files(path,pattern=".profile",full.names=T)) %>%
+  lapply(function(x)read.table(x,header=T) %>% mutate(Fold=sub("_PRS.*","",sub(".*fold","",basename(x))),
+                                                  INDEX=sub(".*_","",sub("_train.*","",basename(x))),
+                                                      P=sub(".*_","",sub(".profile","",basename(x))))) %>%
+  bind_rows()
+
+prs_test=intersect(list.files(path,pattern="test",full.names=T),list.files(path,pattern=".profile",full.names=T)) %>%
+  lapply(function(x)read.table(x,header=T) %>% mutate(Fold=sub("_PRS.*","",sub(".*fold","",basename(x))),
+                                                  INDEX=sub(".*_","",sub("_test.*","",basename(x))),
+                                                      P=sub(".*_","",sub(".profile","",basename(x))))) %>%
+  bind_rows()
+
+#Compute accuracy of PRS
+prs_train=prs_train %>% merge(pheno %>% dplyr::select(IID,Phenotype),by="IID") %>% subset(Phenotype!=-9)
+prs_test=prs_test %>% merge(pheno %>% dplyr::select(IID,Phenotype),by="IID") %>% subset(Phenotype!=-9)
+
+accuracy=data.frame()
+for(p in unique(prs_train$P)){
+  df_train=prs_train %>% filter(P==p)
+  df_test=prs_test %>% filter(P==p)
+  
+  R_train=cor(df_train$Phenotype,df_train$SCORE)
+  R_test=cor(df_test$Phenotype,df_test$SCORE)
+  
+  R2_train=cor(df_train$Phenotype,df_train$SCORE)^2
+  R2_test=cor(df_test$Phenotype,df_test$SCORE)^2
+  
+  lm_train=lm(Phenotype~SCORE,data=df_train)
+  R2_train_lm=summary(lm_train)$r.squared
+  
+  lm_test=lm(Phenotype~SCORE,data=df_test)
+  R2_test_lm=summary(lm_test)$r.squared
+  
+  accuracy=rbind(accuracy,data.frame(P=p,R_train=R_train,R_test=R_test,R2_train=R2_train,R2_test=R2_test,R2_train_lm=R2_train_lm,R2_test_lm=R2_test_lm))
+  
+}
+```
+
+
+
+
+
+#Split the dataset to perform 5-fold CV runs (we run it 20 times through the index)
+```{r 5-fold splitting of the data}
+#Create a vector of phenotype 
+Y=as.numeric(genotype[,"PHENOTYPE"])
+
+#Create a matrix with genotypes
+Z=genotype %>% dplyr::select(-c(FID,IID,PAT,MAT,SEX,PHENOTYPE))
+Z=as.matrix(Z)
+
+#Create a matrix containing fixed effects
+
+X_matrix <- model.matrix(as.formula(paste0("~",covar)), data = X)
+
+#Split the dataset in 5 fold 
+n <- nrow(X_matrix)
+folds <- sample(rep(1:fold, length.out = n))
+```
+
+#Train the rrBLUP model and test on the 5th fold 
+```{r run rrBLUP}
+# Store results
+accuracy_results=data.frame()
+prediction_results=data.frame()
+
+for (i in 1:fold) {
+    
+    #Find indices corresponding to this fold 
+    test_idx <- which(folds == i)
+    train_idx <- which(folds != i)
+    
+    # Split data
+    Y_train <- Y[train_idx]
+    Y_test  <- Y[test_idx]
+    
+    X_train <- X_matrix[train_idx, , drop=FALSE]
+    X_test  <- X_matrix[test_idx, , drop=FALSE]
+    
+    Z_train=Z[train_idx, ,drop=FALSE]
+    Z_test=Z[test_idx, ,drop=FALSE]
+    
+    # Apply the rrBLUP model
+    if(model=="geno"){
+      #Fit the model 
+      model_mixed <- mixed.solve(
+      y = Y_train,
+      Z = Z_train,
+      method = "REML")
+      
+      #Predict GEBV 
+      Y_pred_train <- as.numeric(model_mixed$beta)+ Z_train %*% model_mixed$u
+      Y_pred_test  <- as.numeric(model_mixed$beta)+ Z_test %*% model_mixed$u
+      
+      GEBV_test = Z_test %*% model_mixed$u
+      
+      #Correlation coefficient
+      r_test=cor(Y_pred_test,Y_test,method="pearson")
+      r_train=cor(Y_pred_train,Y_train,method="pearson")
+    
+      # Compute R² for train and test
+      rsq_train <- 1 - sum((Y_train - Y_pred_train)^2) / sum((Y_train - mean(Y_train))^2)
+      rsq_test  <- 1 - sum((Y_test - Y_pred_test)^2) / sum((Y_test - mean(Y_test))^2)
+      
+      #Compute heritability
+      h2 <- model_mixed$Vu / (model_mixed$Vu + model_mixed$Ve)
+      
+      #Save the results 
+      accuracy_sum=data.frame(Index = index,
+                              Fold = i,
+                              Model = model,
+                              covariate=NA,
+                              trait_metric = trait_metric,
+                              Group = Group,
+                              GQ = GQ,
+                              Pearson_r_train=r_train,
+                              Pearson_r_test=r_test,
+                              Rsq_train = rsq_train,
+                              Rsq_test = rsq_test,
+                              h2=h2,
+                              N_SNPs=ncol(Z_train))
+      
+      prediction_sum=data.frame(Index = index,
+                              Fold = i,
+                              Model = model,
+                              covariate=NA,
+                              trait_metric = trait_metric,
+                              Group = Group,
+                              GQ = GQ,
+                              Phenotype=Y_test,
+                              Predicted_Phenotype=Y_pred_test[,1],
+                              Predicted_GEBV= GEBV_test)
+      
+      accuracy_results=rbind(accuracy_results,accuracy_sum)
+      prediction_results=rbind(prediction_results,prediction_sum)
+      
+    } else if (model=="geno_covar" | model=="env"){
+      #Fit the model 
+      model_mixed <- mixed.solve(
+      y = Y_train,
+      X = X_train,
+      Z = Z_train,
+      method = "REML")
+      
+      #Predict GEBV 
+      Y_pred_train <- X_train %*% as.numeric(model_mixed$beta) + Z_train %*% model_mixed$u
+      Y_pred_test  <- X_test %*% as.numeric(model_mixed$beta) + Z_test %*% model_mixed$u
+      
+      GEBV_test = Z_test %*% model_mixed$u
+      
+      #Correlation coefficient
+      r_test=cor(Y_pred_test,Y_test,method="pearson")
+      r_train=cor(Y_pred_train,Y_train,method="pearson")
+    
+      # Compute R² for train and test
+      rsq_train <- 1 - sum((Y_train - Y_pred_train)^2) / sum((Y_train - mean(Y_train))^2)
+      rsq_test  <- 1 - sum((Y_test - Y_pred_test)^2) / sum((Y_test - mean(Y_test))^2)
+      
+      #Compute heritability
+      h2 <- model_mixed$Vu / (model_mixed$Vu + model_mixed$Ve)
+      
+      #Save the results 
+      accuracy_sum=data.frame(Index = index,
+                              Fold = i,
+                              Model = model,
+                              covariate=covar,
+                              trait_metric = trait_metric,
+                              Group = Group,
+                              GQ = GQ,
+                              Pearson_r_train=r_train,
+                              Pearson_r_test=r_test,
+                              Rsq_train = rsq_train,
+                              Rsq_test = rsq_test,
+                              h2=h2,
+                              N_SNPs=ncol(Z_train))
+      
+      prediction_sum=data.frame(Index = index,
+                              Fold = i,
+                              Model = model,
+                              covariate=covar,
+                              trait_metric = trait_metric,
+                              Group = Group,
+                              GQ = GQ,
+                              Phenotype=Y_test,
+                              Predicted_Phenotype=Y_pred_test[,1],
+                              Predicted_GEBV= GEBV_test)
+      
+      accuracy_results=rbind(accuracy_results,accuracy_sum)
+      prediction_results=rbind(prediction_results,prediction_sum)
+    }
+    
+    
+    
+}
+
+if(model %in% c("geno")){
+  write.table(accuracy_results,paste0(outpath,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_",model,"_model_index",index,".txt"),quote=F,row.names=F)
+  
+   write.table(prediction_results,paste0(outpath,"predictions/aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_",model,"_model_index",index,".txt"),quote=F,row.names=F)
+  
+}else if(model %in% c("geno_covar","env")){
+  write.table(accuracy_results,paste0(outpath,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_","geno_covar","_model_index",index,".txt"),quote=F,row.names=F)
+  
+   write.table(prediction_results,paste0(outpath,"predictions/aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_","geno_covar","_model_index",index,".txt"),quote=F,row.names=F)
+}
+
+
+```
+
+#Fit rrBLUP models with covariates as fixed effects and models of increasing complexity 
+#NOTE : this is equivalent to ordinary least square regression 
+
+#Covariates considered :
+
+#For acute stress assays : 
+#Reef Site = locationID or Environmental PCs
+#MMM, Degree Heating Weeks at the time of sampling 
+#Symbiont PCs
+#Depth
+```{r run covariate models 1}
+rrBLUP_accuracy_covar=function(X_train,X_test,Y_train,Y_test,covar){
+
+      #Fit the model 
+      model_mixed <- mixed.solve(
+      y = Y_train,
+      X = X_train,
+      method = "REML")
+      
+      #Predict GEBV 
+      Y_pred_train <- X_train %*% as.numeric(model_mixed$beta) 
+      Y_pred_test  <- X_test %*% as.numeric(model_mixed$beta) 
+      
+      #Correlation coefficient
+      r_test=cor(Y_pred_test,Y_test,method="pearson")
+      r_train=cor(Y_pred_train,Y_train,method="pearson")
+    
+      # Compute R² for train and test
+      rsq_train <- 1 - sum((Y_train - Y_pred_train)^2) / sum((Y_train - mean(Y_train))^2)
+      rsq_test  <- 1 - sum((Y_test - Y_pred_test)^2) / sum((Y_test - mean(Y_test))^2)
+      
+      #Compute heritability
+      h2 <- NA
+      
+      accuracy_sum=data.frame(Index = index,
+                              Fold = i,
+                              Model = model,
+                              covariate=covar,
+                              trait_metric = trait_metric,
+                              Group = Group,
+                              GQ = GQ,
+                              Pearson_r_train=r_train,
+                              Pearson_r_test=r_test,
+                              Rsq_train = rsq_train,
+                              Rsq_test = rsq_test,
+                              h2=h2,
+                              N_SNPs=0)
+      return(accuracy_sum)
+    }
+
+accuracy_results=data.frame()
+#Fit fixed effect models of different increasing
+if(model=="env" & trait_metric=="Chlorophyll_ED25_raw"){
+  for (i in 1:fold) {
+      
+      #Find indices corresponding to this fold 
+      test_idx <- which(folds == i)
+      train_idx <- which(folds != i)
+      
+      # Split data
+      Y_train <- Y[train_idx]
+      Y_test  <- Y[test_idx]
+      
+      covar="Env_PC1+Env_PC2"
+      X_matrix <- model.matrix(as.formula(paste0("~",covar)), data = X)
+      X_train <- X_matrix[train_idx, , drop=FALSE]
+      X_test  <- X_matrix[test_idx, , drop=FALSE]
+      results1=rrBLUP_accuracy_covar(X_train,X_test,Y_train,Y_test,covar)
+      
+      covar="Env_PC1+Env_PC2+Depth_corrected"
+      X_matrix <- model.matrix(as.formula(paste0("~",covar)), data = X)
+      X_train <- X_matrix[train_idx, , drop=FALSE]
+      X_test  <- X_matrix[test_idx, , drop=FALSE]
+      results2=rrBLUP_accuracy_covar(X_train,X_test,Y_train,Y_test,covar)
+      
+      if(Group %in% c("Group2","Group3")){
+        
+        covar="Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"
+      
+        X_matrix <- model.matrix(as.formula(paste0("~",covar)), data = X)
+        X_train <- X_matrix[train_idx, , drop=FALSE]
+        X_test  <- X_matrix[test_idx, , drop=FALSE]
+        results3=rrBLUP_accuracy_covar(X_train,X_test,Y_train,Y_test,covar)
+        
+        accuracy_results=rbind(accuracy_results,results1,results2,results3)
+
+        
+      }else{
+      covar="Env_PC1+Env_PC2+Depth_corrected+DHW_collection"
+      X_matrix <- model.matrix(as.formula(paste0("~",covar)), data = X)
+      X_train <- X_matrix[train_idx, , drop=FALSE]
+      X_test  <- X_matrix[test_idx, , drop=FALSE]
+      results3=rrBLUP_accuracy_covar(X_train,X_test,Y_train,Y_test,covar)
+      
+      covar="Env_PC1+Env_PC2+Depth_corrected+DHW_collection+Symb_PCo2+Symb_PCo3"
+      
+      X_matrix <- model.matrix(as.formula(paste0("~",covar)), data = X)
+      X_train <- X_matrix[train_idx, , drop=FALSE]
+      X_test  <- X_matrix[test_idx, , drop=FALSE]
+      results4=rrBLUP_accuracy_covar(X_train,X_test,Y_train,Y_test,covar)
+      
+      accuracy_results=rbind(accuracy_results,results1,results2,results3,results4)
+        
+  }
+      
+      
+  }
+  
+  write.table(accuracy_results,paste0(outpath,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_","fixed_effects","_model_index",index,".txt"),quote=F,row.names=F)
+}
+
+```
+
+#For in-situ MIG
+#Peak SST and DHW
+#Reef Site or Environmental PCs
+#SYmbiont PCS
+#Depth 
+```{r run covariate models 2}
+accuracy_results=data.frame()
+#Fit fixed effect models of different increasing
+if(model=="env" & trait_metric=="In_situ_MIG_raw"){
+  for (i in 1:fold) {
+      
+      #Find indices corresponding to this fold 
+      test_idx <- which(folds == i)
+      train_idx <- which(folds != i)
+      
+      # Split data
+      Y_train <- Y[train_idx]
+      Y_test  <- Y[test_idx]
+      
+      covar="SST_peak_before_survey+DHW_peak_before_survey"
+      X_matrix <- model.matrix(as.formula(paste0("~",covar)), data = X)
+      X_train <- X_matrix[train_idx, , drop=FALSE]
+      X_test  <- X_matrix[test_idx, , drop=FALSE]
+      results1=rrBLUP_accuracy_covar(X_train,X_test,Y_train,Y_test,covar)
+      
+      covar="SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2"
+      X_matrix <- model.matrix(as.formula(paste0("~",covar)), data = X)
+      X_train <- X_matrix[train_idx, , drop=FALSE]
+      X_test  <- X_matrix[test_idx, , drop=FALSE]
+      results2=rrBLUP_accuracy_covar(X_train,X_test,Y_train,Y_test,covar)
+      
+      covar="SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected"
+      X_matrix <- model.matrix(as.formula(paste0("~",covar)), data = X)
+      X_train <- X_matrix[train_idx, , drop=FALSE]
+      X_test  <- X_matrix[test_idx, , drop=FALSE]
+      results3=rrBLUP_accuracy_covar(X_train,X_test,Y_train,Y_test,covar)
+      
+      covar="SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"
+      X_matrix <- model.matrix(as.formula(paste0("~",covar)), data = X)
+      X_train <- X_matrix[train_idx, , drop=FALSE]
+      X_test  <- X_matrix[test_idx, , drop=FALSE]
+      results4=rrBLUP_accuracy_covar(X_train,X_test,Y_train,Y_test,covar)
+      
+      accuracy_results=rbind(accuracy_results,results1,results2,results3,results4)
+  }
+  
+  write.table(accuracy_results,paste0(outpath,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_","fixed_effects","_model_index",index,".txt"),quote=F,row.names=F)
+}
+```
+

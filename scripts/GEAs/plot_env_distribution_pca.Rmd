@@ -124,12 +124,101 @@ final_plot=ggdraw() +
 ggsave(final_plot,filename=paste0(figpath,"env_pca_all_pops.png"),width=22,height=15,dpi=500)
 ```
 
+#Plot PCA with only SSTmean and DHWmax
+```{r}
+plots=list()
+
+for(g in c("Group1","Group3","Group4")){
+  env_indiv=read.csv(paste0(path,"GEAs/",g,"_RDA_predictors_values.csv"),header=T) %>% 
+    group_by(locationID) %>% 
+    mutate(N=n()) %>% 
+    distinct(locationID,.keep_all = T)
+  
+  cov=prcomp(env_indiv[,names(env_indiv) %in% c("SST_mean","DHW_max")],center=T,scale.=T)
+  cov.scores=as.data.frame(cov$x)
+  cov.scores$locationID=env_indiv$locationID
+  cov.scores$N=env_indiv$N
+  
+  loadings=as.data.frame(cov$rotation[,1:2])
+  loadings$variable=rownames(loadings)
+  loadings$variable=sub("_","",loadings$variable)
+  loadings$variable=sub("corrected","",loadings$variable)
+  
+  mult=min((max(cov.scores$PC1)-min(cov.scores$PC1))/(max(loadings$PC1)-min(loadings$PC1)),(max(cov.scores$PC2)-min(cov.scores$PC2))/(max(loadings$PC2)-min(loadings$PC2)))*0.5
+  
+  loadings$PC1=loadings$PC1*mult
+  loadings$PC2=loadings$PC2*mult
+  
+  loadings$PC2.adj=if_else(loadings$PC2>0,loadings$PC2+0.2,loadings$PC2)
+  
+  
+  
+  eig=cov$sdev^2
+  perc1=round(100*eig[1]/sum(eig),2)
+  perc2=round(100*eig[2]/sum(eig),2)
+  
+  pca_plot= ggplot(data = cov.scores, aes(x=PC1, y=PC2, fill = locationID,size=N))+ 
+    geom_point(alpha=0.8,pch=21,color="black") +
+    geom_segment(data=loadings,
+                 aes(x=0,y=0,xend=PC1,yend=PC2),
+                 inherit.aes=F,
+                 arrow=arrow(length = unit(0.3,"cm")),
+                 color="black",
+                 linewidth=1)+
+    geom_text(data=loadings,
+              aes(x=PC1,y=PC2.adj,label=variable),
+              inherit.aes = F,
+              size=6,
+              box.padding=0.4,
+              point.padding=0.3,
+              vjust=1.2,
+              color="black")+
+    theme_classic() +
+    theme(axis.text.x = element_text(size=20,color="black"),
+          axis.text.y = element_text(size=20,color="black"),
+          axis.line=element_line(color="black",linewidth = 0.8),
+          axis.title.y = element_text(size=20),axis.title.x = element_text(size=20),
+          legend.text=element_text(size=18,margin=margin(r=20)),
+          legend.title=element_text(size=25,margin=margin(r=20)),
+          panel.background =element_rect(fill="white",color="black"),
+          plot.background =element_rect(fill="white"),
+          plot.margin=margin(t=20,l=20),
+          title=element_text(size=21),
+          panel.border=element_rect(colour="black",fill=NA),
+          legend.key=element_rect(colour="transparent"),
+          legend.key.width = unit(3,"mm"),legend.key.height=unit(3,"mm"),
+          legend.position="right",legend.text.align = 0,
+          legend.background = element_rect(fill="transparent"),
+          axis.ticks.length = unit(0.3, "cm"),
+          axis.ticks = element_line(linewidth =1)) + labs(x=paste0("PC1"," (",as.character(perc1),"%)"),y=paste0("PC2"," (",as.character(perc2),"%)")) +
+    guides(fill=guide_legend(override.aes=list(size=10),title="Reef",position="right"),
+           color="none",
+           size=guide_legend(title="n",position="bottom")) + 
+    scale_size_continuous(range=c(4,15),breaks=round(seq(min(cov.scores$N),max(cov.scores$N),length.out=4)))+
+    scale_fill_discrete(labels=as_labeller(site_labels))
+  
+  plots[[g]]=pca_plot
+}
+
+final_plot=ggdraw() + 
+  draw_plot(plots[["Group1"]],x=0.02,y=0.5,width=0.48,height=0.5)+
+  draw_plot(plots[["Group3"]],x=0.52,y=0.5,width=0.48,height=0.5)+
+  draw_plot(plots[["Group4"]],x=0.02,y=0,width=0.48,height=0.5)+
+  draw_plot_label(label=c("A","B","C"),x=c(0,0.5,0),y=c(1,1,0.5),size=35)+ 
+  theme(plot.background = element_rect(fill="white"))
+
+ggsave(final_plot,filename=paste0(figpath,"env_pca_SSTmean_DHWmax_all_pops.png"),width=22,height=15,dpi=500)
+```
+
+
 #2. Plot distribution of retained variables across populations 
 ```{r}
 group_colors=c("#724b5e","#ed6b5e","#bfbff1","#feaf88")
 names(group_colors)=c("Group1","Group2","Group3","Group4")
 
 vars=c("SST_mean","DHW_max","SST_mmm","DHW_mean","SST_sd","SST_ar","DHW8_freq","SST_warming")
+
+vars=c("SST_mean","DHW_max")
 
 plots=list()
 
@@ -173,7 +262,7 @@ distrib_plot=env_all %>%
   scale_color_manual(values=group_colors)+
   scale_x_discrete(labels=as_labeller(c("Group1"="Central/North GBR","Group2"="South GBR","Group3"="New Caledonia","Group4"="Chesterfield-Bellona")))
 
-ggsave(distrib_plot,filename=paste0(figpath,"env_var_distribution_all_pops.png"),width=28,height=15,dpi=500)
+ggsave(distrib_plot,filename=paste0(figpath,"env_var_distribution_all_pops.png"),width=19,height=10,dpi=500)
 
 ```
 

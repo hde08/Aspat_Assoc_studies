@@ -14,7 +14,7 @@
 #SBATCH -t 3-00:00:00
 
 #MEMORY
-#SBATCH --mem=20G # RAM per job given in megabytes (M), gigabytes (G), or terabytes (T)
+#SBATCH --mem=2G # RAM per job given in megabytes (M), gigabytes (G), or terabytes (T)
 
 
 #Output and error directory
@@ -25,7 +25,7 @@
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
 #SBATCH --cpus-per-task=1		# number of cores per job
 
-#SBATCH --array=1,2  	# job array 1-6%2      
+#SBATCH --array=1-100%1 	# job array 1-6%2      
 
 ### Ressources
 
@@ -108,11 +108,48 @@ INPUT_FILE_HWE="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G
 #Group2 : 133 samples / GQ20, 30mis : 283,762 SNPs / GQ15, 30mis : 2,103,034 SNPs
 #Group3 : 157 samples / GQ20, 30mis : 1,449,265 SNPs / GQ15, 30mis : 3,707,542 SNPs
 
+#In Group2, based on PCA results on the GRM there are some outliers, i.e., individuals with genomic relationship above 0.05 that fall outside the distribution of the genome wide average
+#To limit impact of these individuals on the GWAS output only 1 individual per pair is retained
+
+#Excluded samples : 
+#-RRAP_ECT01_2022_Aspat_CBLM_1634
+#-RRAP_ECT01_2022_Aspat_FITR_1683
+#
+#
+
+#if [ "$G" == "2" ]; then
+#
+#  plink \
+#  --bfile "${INDIR}${INPUT_FILE_HWE}" \
+#  --remove "${INDIR}Group2_grm_outliers.txt" \
+#  --allow-extra-chr \
+#  --make-bed \
+#  --const-fid \
+#  --out "${INDIR}${INPUT_FILE_HWE}_grm_filtered"
+#  
+#  rm "${INDIR}${INPUT_FILE_HWE}_grm_filtered.nosex"
+#  rm "${INDIR}${INPUT_FILE_HWE}_grm_filtered.log"
+#  
+#  mv "${INDIR}${INPUT_FILE_HWE}_grm_filtered.fam" "${INDIR}${INPUT_FILE_HWE}.fam"
+#  mv "${INDIR}${INPUT_FILE_HWE}_grm_filtered.bim" "${INDIR}${INPUT_FILE_HWE}.bim"
+#  mv "${INDIR}${INPUT_FILE_HWE}_grm_filtered.bed" "${INDIR}${INPUT_FILE_HWE}.bed"
+#
+#fi
+
+if [[ "$G" == "12" || "$G" == "123" ]]; then
+
+  INPUT_FILE_HWE="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_${TRAIT}_${METRIC}"
+
+fi
+
+#1.1 Filter out individuals that share stronger genomic relationship
+
+
   
 #2. Run a GWAS in GEMMA on the specified population and trait 
 
 
-#2.1 Run a simple linear model with no structure correction
+##2.1 Run a simple linear model with no structure correction
 #MODEL="lm"
 #COVAR_FILE=""
 #
@@ -123,7 +160,7 @@ INPUT_FILE_HWE="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G
 #  "$COVAR_FILE" \
 #  "$MODEL"
 #
-##2.2 Run a linear mixed models including structure correction through a genomic relationship matrix
+###2.2 Run a linear mixed models including structure correction through a genomic relationship matrix
 #MODEL="lmm"
 #COVAR_FILE=""
 #
@@ -133,9 +170,9 @@ INPUT_FILE_HWE="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G
 #  "$INPUT_FILE_HWE" \
 #  "$COVAR_FILE" \
 #  "$MODEL"
-#
-##2.3 Run a linear mixed models including structure correction through a genomic relationship matrix & covariates
-MODEL="lmm_covar"
+
+#2.3 Run a linear mixed models including structure correction through a genomic relationship matrix & covariates
+#MODEL="lmm_covar"
 #COVAR_FILE="${COVAR_DIR}${TRAIT}_${METRIC}_Group${G}_locationID_GEMMA.txt"
 #
 #bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/GEMMA.sh \
@@ -144,7 +181,7 @@ MODEL="lmm_covar"
 #  "$INPUT_FILE_HWE" \
 #  "$COVAR_FILE" \
 #  "$MODEL"
-#  
+  
 #if [ "$TRAIT" == "In_situ_mortality" ]; then
 #  COVAR_FILE="${COVAR_DIR}${TRAIT}_${METRIC}_Group${G}_SST_peak_Symb_PCo2_Symb_PCo3_GEMMA.txt"
 #else
@@ -159,8 +196,8 @@ MODEL="lmm_covar"
 #  "$INPUT_FILE_HWE" \
 #  "$COVAR_FILE" \
 #  "$MODEL"
-#
-#
+
+
 #if [ "$TRAIT" == "In_situ_mortality" ]; then
 #  COVAR_FILE="${COVAR_DIR}${TRAIT}_${METRIC}_Group${G}_SST_peak_Symb_PCo2_Symb_PCo3_locationID_GEMMA.txt"
 #else
@@ -217,16 +254,16 @@ MODEL="lmm_covar"
 #  "$INPUT_FILE_HWE" \
 #  "$COVAR_FILE" \
 #  "$MODEL"
-  
-MODEL="lmm_covar"
-COVAR_FILE="${COVAR_DIR}${TRAIT}_${METRIC}_Group${G}_Symb_PCo2_Symb_PCo3_DHW_collection_GEMMA.txt"
-
-bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/GEMMA.sh \
-  "$TRAIT" \
-  "$METRIC" \
-  "$INPUT_FILE_HWE" \
-  "$COVAR_FILE" \
-  "$MODEL"
+#  
+#MODEL="lmm_covar"
+#COVAR_FILE="${COVAR_DIR}${TRAIT}_${METRIC}_Group${G}_Symb_PCo2_Symb_PCo3_DHW_collection_GEMMA.txt"
+#
+#bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/GEMMA.sh \
+#  "$TRAIT" \
+#  "$METRIC" \
+#  "$INPUT_FILE_HWE" \
+#  "$COVAR_FILE" \
+#  "$MODEL"
   
 
 #3. Compute genome-wide significance
@@ -254,14 +291,16 @@ bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/GEMMA.sh \
 #TRAIT="Chlorophyll"
 #METRIC="ED25_raw"
 #MODEL="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"
+#MODEL="lmm_covar_Symb_PCo2_Symb_PCo3_DHW_collection"
+#MODEL="lmm_covar_Symb_PCo2_Symb_PCo3"
 #
-#TRAIT="In_situ_MIG"
-#METRIC="raw"
-#MODEL="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"
-#
-#TRAIT="In_situ_mortality"
-#METRIC="binary"
-#MODEL="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"
+##TRAIT="In_situ_MIG"
+##METRIC="raw"
+##MODEL="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"
+##
+##TRAIT="In_situ_mortality"
+##METRIC="binary"
+##MODEL="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"
 #
 #OUTFILE="${SIGNIFICANCE_DIR}Group${G}_GQ${GQ}_${TRAIT}_${METRIC}_${MODEL}_minpvalues.txt"
 #
@@ -318,15 +357,16 @@ bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/GEMMA.sh \
 #TRAIT="Chlorophyll"
 #METRIC="ED25_raw"
 #MODEL="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"
+#MODEL="lmm_covar_Symb_PCo2_Symb_PCo3_DHW_collection"
 #MODEL="lmm_covar_Symb_PCo2_Symb_PCo3"
-#
-#TRAIT="In_situ_MIG"
-#METRIC="raw"
-#MODEL="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"
-#
-#TRAIT="In_situ_mortality"
-#METRIC="binary"
-#MODEL="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"
+##
+##TRAIT="In_situ_MIG"
+##METRIC="raw"
+##MODEL="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"
+###
+##TRAIT="In_situ_mortality"
+##METRIC="binary"
+##MODEL="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"
 #
 #
 #
@@ -357,7 +397,7 @@ bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/GEMMA.sh \
 #5.1 Permutation for the acute traits 
 #PERMUT=${SLURM_ARRAY_TASK_ID}
 #
-#G=1
+#G=3
 #MISS=30
 #GQ=15
 #
@@ -368,6 +408,8 @@ bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/GEMMA.sh \
 #INPUT_FILE_HWE="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_hwe1e10_${TRAIT}_${METRIC}"
 #
 #COVAR_FILE="${COVAR_DIR}${TRAIT}_${METRIC}_Group${G}_Symb_PCo2_Symb_PCo3_locationID_GEMMA.txt"
+#COVAR_FILE="${COVAR_DIR}${TRAIT}_${METRIC}_Group${G}_Symb_PCo2_Symb_PCo3_DHW_collection_GEMMA.txt"
+#COVAR_FILE="${COVAR_DIR}${TRAIT}_${METRIC}_Group${G}_Symb_PCo2_Symb_PCo3_GEMMA.txt"
 #MODEL="lmm_covar"
 #
 #bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/GEMMA_permutations.sh \
@@ -431,42 +473,42 @@ bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/GEMMA.sh \
 
 
 #5. Apply the WZA method to permutations 
-#G=1
-#PERMUT=${SLURM_ARRAY_TASK_ID}
+G=1
+PERMUT=${SLURM_ARRAY_TASK_ID}
+
+MISS=30
+GQ=15
+FILT="_relat0.2"
+
+TRAIT="Chlorophyll"
+METRIC="ED25_raw"
+MODEL="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"
 #
-#MISS=30
-#GQ=15
-#FILT="_relat0.2"
-#
-#TRAIT="Chlorophyll"
-#METRIC="ED25_raw"
-#MODEL="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"
-##
-##TRAIT="In_situ_MIG"
-##METRIC="raw"
-##MODEL="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"
-#
-##TRAIT="In_situ_mortality"
-##METRIC="binary"
-##MODEL="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"
-#
-#VCF="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_hwe1e10_${TRAIT}_${METRIC}"
-#
-#GWAS_OUTPUT="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_hwe1e10_${TRAIT}_${METRIC}_permut${PERMUT}_${MODEL}.assoc.txt"
-#
-#WINDOW_SIZES=(5000 10000 20000)
-#
-#for SIZE in "${WINDOW_SIZES[@]}"; do
-#  WZA_FILE="GWAS_Group${G}_GQ${GQ}_${TRAIT}_${METRIC}_${MODEL}_permut${PERMUT}_locus_pvalues_WZA_format_${SIZE}bp.csv"
-#  
-#  WZA_OUTPUT="GWAS_Group${G}_GQ${GQ}_${TRAIT}_${METRIC}_${MODEL}_permut${PERMUT}_WZA_${SIZE}bp.csv"
-#
-#  bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/WZA_slurm.sh \
-#  $SIZE \
-#  $VCF \
-#  $WZA_FILE \
-#  $GWAS_OUTPUT \
-#  $WZA_OUTPUT \
-#  T
-#  
-#done
+TRAIT="In_situ_MIG"
+METRIC="raw"
+MODEL="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"
+
+TRAIT="In_situ_mortality"
+METRIC="binary"
+MODEL="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"
+
+VCF="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_hwe1e10_${TRAIT}_${METRIC}"
+
+GWAS_OUTPUT="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_hwe1e10_${TRAIT}_${METRIC}_permut${PERMUT}_${MODEL}.assoc.txt"
+
+WINDOW_SIZES=(5000 10000 20000)
+
+for SIZE in "${WINDOW_SIZES[@]}"; do
+  WZA_FILE="GWAS_Group${G}_GQ${GQ}_${TRAIT}_${METRIC}_${MODEL}_permut${PERMUT}_locus_pvalues_WZA_format_${SIZE}bp.csv"
+  
+  WZA_OUTPUT="GWAS_Group${G}_GQ${GQ}_${TRAIT}_${METRIC}_${MODEL}_permut${PERMUT}_WZA_${SIZE}bp.csv"
+
+  bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/WZA_slurm.sh \
+  $SIZE \
+  $VCF \
+  $WZA_FILE \
+  $GWAS_OUTPUT \
+  $WZA_OUTPUT \
+  T
+  
+done

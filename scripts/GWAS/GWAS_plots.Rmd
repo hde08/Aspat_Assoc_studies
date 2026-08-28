@@ -60,7 +60,7 @@ GQ="15"
 model_outputs=intersect(list.files(path,pattern="assoc.txt",full.names=T),list.files(path,pattern=GQ,full.names=T))
 
 for(Group in c("Group1","Group2","Group3")){
-  group_outputs=model_outputs[grepl(Group,model_outputs)]
+  group_outputs=model_outputs[grepl(paste0(Group,"_"),model_outputs)]
   traits=unique(sub(".*gf95_","",sub("_lm.*","",basename(group_outputs))))
   
   for(t in traits){
@@ -111,7 +111,7 @@ for(Group in c("Group1","Group2","Group3")){
     qq_plot <- ggplot(qq_df, aes(x = -log10(p_exp), y = -log10(p_obs))) +
     geom_abline(slope = 1, intercept = 0, linetype = "solid", size = 0.8) +
     geom_point(alpha = 0.8, size = 2) +
-    facet_wrap(~model, scales = "free",nrow=2) +
+    facet_wrap(~model, scales = "free",nrow=1) +
     geom_text(
         data = lambda_df,
         aes(x = 0.5, y = Inf, label = paste0("λ=", lambda)),
@@ -139,7 +139,7 @@ for(Group in c("Group1","Group2","Group3")){
     labs(x = expression(-log[10](P)~"Expected"),
         y = expression(-log[10](P)~"Observed"))
                                                                                                                                                                                                                                                                             
-    ggsave(qq_plot,filename=paste0(figpath,"GWAS_",GQ,"_",Group, "_",t,"_all_models_qqplot.png"),width=22,height=8,dpi=320)
+    ggsave(qq_plot,filename=paste0(figpath,"GWAS_",GQ,"_",Group, "_",t,"_all_models_qqplot.png"),width=20,height=8,dpi=320)
     
   }
 }
@@ -158,7 +158,7 @@ cor_df=data.frame()
 
 #Compute correlations among models 
 for(Group in c("Group1","Group2","Group3")){
-  group_outputs=model_outputs[grepl(Group,model_outputs)]
+  group_outputs=model_outputs[grepl(paste0(Group,"_"),model_outputs)]
   traits=unique(sub(".*gf95_","",sub("_lm.*","",basename(group_outputs))))
   
   for(t in traits){
@@ -174,7 +174,11 @@ for(Group in c("Group1","Group2","Group3")){
     gemma$model[gemma$model=="lmm_covar_Symb_PCo2_Symb_PCo3"]="lmm+Symbionts"
     gemma$model[gemma$model=="lmm_covar_SST_peak_Symb_PCo2_Symb_PCo3_locationID"]="lmm+Reef site+Symbionts "
     gemma$model[gemma$model=="lmm_covar_SST_peak_Symb_PCo2_Symb_PCo3"]="lmm+Peak SST+Symbionts"
+    gemma$model[gemma$model=="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"]="lmm+Depth+Peak SST+Symbionts"
     gemma$model[gemma$model=="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"]="lmm+Depth+Symbionts"
+    gemma$model[gemma$model=="lmm_covar_Depth_Symb_PCo2_Symb_PCo3_locationID"]="lmm+Depth+Symbionts+Reef site"
+    gemma$model[gemma$model=="lmm_covar_Symb_PCo2_Symb_PCo3_DHW_collection"]="lmm+DHW sampling+Symbionts"
+    gemma$model[gemma$model=="lmm_covar_DHW_collection"]="lmm+DHW sampling"
     
     gemma_cor=gemma %>%
       select(rs,model,beta,p_wald) %>%
@@ -259,15 +263,20 @@ for(Group in c("Group1","Group2","Group3")){
   }
 }
 
+write.table(cor_df,file=paste0(path,"sensitivity_analyses/Models_correlation.txt"),quote=F,row.names=F)
+
 #Plot heatmap with correlation results 
-model_order <- c("lm","lmm","lmm+Symbionts","lmm+Peak SST+Symbionts","lmm+Reef site","lmm+Reef site+Symbionts")
+model_order <- c("lm","lmm","lmm+Symbionts","lmm+Depth+Symbionts","lmm+Peak SST+Symbionts","lmm+Depth+Peak SST+Symbionts","lmm+Reef site","lmm+Reef site+Symbionts","lmm+Depth+Symbionts+Reef site","lmm+DHW sampling","lmm+DHW sampling+Symbionts")
 cor_df$model1 <- factor(cor_df$model1, levels = model_order)
 cor_df$model2 <- factor(cor_df$model2, levels = model_order)
 cor_df$Group=factor(cor_df$Group,levels=c("Group1","Group2","Group3"))
 
+cor_df=cor_df %>% subset(model2!="lmm+Reef site" | Group!="Group1" | Trait!="hwe1e10_In_situ_mortality_binary")
+cor_df=cor_df %>% subset(model1!="lmm+Reef site" | Group!="Group1" | Trait!="hwe1e10_In_situ_mortality_binary")
+
 #Plot correlations among groups and models using heatmap
 for(t in unique(cor_df$Trait)){
-  pearson_cor_plot=ggplot(cor_df %>% subset(Method=="Pearson" & Trait==t), aes(x = model1, y = model2, fill = cor)) +
+  pearson_cor_plot=ggplot(cor_df %>% subset(Method=="Pearson" & Trait==t) %>% filter(as.numeric(model1)<=as.numeric(model2)) , aes(x = model1, y = model2, fill = cor)) +
   geom_tile(color = "white") +
   geom_text(aes(label = sprintf("%.2f", cor)), size = 7) +
   facet_wrap(~ Group,
@@ -292,7 +301,7 @@ for(t in unique(cor_df$Trait)){
     strip.background = element_rect(fill="white",color="black"),
     plot.background = element_rect(fill="white",color="transparent"))
 
-  spearman_cor_plot=ggplot(cor_df %>% subset(Method=="Spearman" & Trait==t), aes(x = model1, y = model2, fill = cor)) +
+  spearman_cor_plot=ggplot(cor_df %>% subset(Method=="Spearman" & Trait==t) %>% filter(as.numeric(model1)<=as.numeric(model2)), aes(x = model1, y = model2, fill = cor)) +
     geom_tile(color = "white") +
     geom_text(aes(label = sprintf("%.2f", cor)), size = 7) +
     facet_wrap(~ Group,
@@ -317,7 +326,7 @@ for(t in unique(cor_df$Trait)){
     strip.background = element_rect(fill="white",color="black"),
     plot.background = element_rect(fill="white",color="transparent"))
   
-  top_overlap_plot=ggplot(cor_df %>% subset(Method=="Top 1% overlap" & Trait==t), aes(x = model1, y = model2, fill = cor)) +
+  top_overlap_plot=ggplot(cor_df %>% subset(Method=="Top 1% overlap" & Trait==t) %>% filter(as.numeric(model1)<=as.numeric(model2)), aes(x = model1, y = model2, fill = cor)) +
     geom_tile(color = "white") +
     geom_text(aes(label = sprintf("%.2f", cor)), size = 7) +
     facet_wrap(~ Group,

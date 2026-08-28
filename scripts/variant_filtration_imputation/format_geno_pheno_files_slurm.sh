@@ -14,7 +14,7 @@
 #SBATCH -t 3-00:00:00
 
 #MEMORY
-#SBATCH --mem=2G # RAM per job given in megabytes (M), gigabytes (G), or terabytes (T)
+#SBATCH --mem=5G # RAM per job given in megabytes (M), gigabytes (G), or terabytes (T)
 
 
 #Output and error directory
@@ -25,7 +25,7 @@
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
 #SBATCH --cpus-per-task=1		# number of cores per job
 
-#SBATCH --array=1      	# job array
+#SBATCH --array=12     	# job array
 
 ### Ressources
 
@@ -77,6 +77,7 @@ GENO_DIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Po
 
 #If formatting for heritability estimates
 #GENO_DIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
+
 PHENO_DIR="/home/hdenis/Github/Aspat_Assoc_studies/data/Phenotypic_data/"
 OUTDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Geno_pheno_data/"
 
@@ -84,12 +85,13 @@ G=${SLURM_ARRAY_TASK_ID}
 
 BASE="aspat_clean"
 
-GQ=20
+GQ=15
 MISS=30
 FILT="_DP3_allrelated"
 
 TRAIT="Chlorophyll"
 METRIC="ED25_raw"
+#METRIC="ED50_raw"
 #METRIC="6C_BLUE"
 
 #METRIC="ED25_sitecentered_RINT"
@@ -135,22 +137,22 @@ OUTPUT="${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_sp_bg_im
 #For other populations, individual with missing data are used to compute the kinship matrix but are not considered in the association tests. 
 
 
-if [[ ( "$G" == "1" || "$G" == "12" ) && "$TRAIT" == "Chlorophyll" ]]; then
-  echo "C/N GBR population, remove HICKS and ST CRISPIN sites where there is no phenotype data"
-  
-  bcftools query -l "${GENO_DIR}${VCF}.vcf.gz" \
-  | grep -E "HICK|STCR" \
-  | awk '{print "0", $1}' \
-  > "${OUTDIR}remove_HICK_STCR.txt"
-  
-  plink --vcf "${GENO_DIR}${VCF}.vcf.gz" --remove "${OUTDIR}remove_HICK_STCR.txt" --allow-extra-chr --const-fid --recode --out "${OUTDIR}${VCF}"
-  
-else
-  echo "Not C/N GBR data and acute stress data, process normally "
-  
-  plink --vcf "${GENO_DIR}${VCF}.vcf.gz" --allow-extra-chr --const-fid --recode --out "${OUTDIR}${VCF}"
-  
-fi
+#if [[ ( "$G" == "1" || "$G" == "12" || "$G" == "123" ) && "$TRAIT" == "Chlorophyll" ]]; then
+#  echo "C/N GBR population, remove HICKS and ST CRISPIN sites where there is no phenotype data"
+#  
+#  bcftools query -l "${GENO_DIR}${VCF}.vcf.gz" \
+#  | grep -E "HICK|STCR" \
+#  | awk '{print "0", $1}' \
+#  > "${OUTDIR}remove_HICK_STCR.txt"
+#  
+#  plink --vcf "${GENO_DIR}${VCF}.vcf.gz" --remove "${OUTDIR}remove_HICK_STCR.txt" --allow-extra-chr --const-fid --recode --out "${OUTDIR}${VCF}"
+#  
+#else
+#  echo "Not C/N GBR data and acute stress data, process normally "
+#  
+#  plink --vcf "${GENO_DIR}${VCF}.vcf.gz" --allow-extra-chr --const-fid --recode --out "${OUTDIR}${VCF}"
+#  
+#fi
 
 #2. Insert phenotype values in the ped file 
 
@@ -190,7 +192,7 @@ plink --ped "${OUTDIR}${OUTPUT}.ped" --map "${OUTDIR}${VCF}.map" --allow-extra-c
 rm "${OUTDIR}${OUTPUT}.nosex"
 rm "${OUTDIR}${OUTPUT}.log"
 
-##Generate the same bim,bed, fam files with different levels of missing data
+###Generate the same bim,bed, fam files with different levels of missing data (for heritability estimates)
 #
 #NEW_OUTPUT="aspat_clean_all_chr_SNP_GQ${GQ}_10mis_DP3_maf0.01_hwe_relat0.2_Group${G}_${TRAIT}_${METRIC}"
 #
@@ -208,10 +210,10 @@ rm "${OUTDIR}${OUTPUT}.log"
 #
 #rm "${OUTDIR}${OUTPUT}.fam" "${OUTDIR}${NEW_OUTPUT}.nosex"
 #rm "${OUTDIR}${OUTPUT}.fam" "${OUTDIR}${NEW_OUTPUT}.log"
-
-#Verify the output using head (check phenotype value corresponds to value in original phenotype file ) 
-#awk '{print $2, $6}' aspat_SNP_GQ15_30mis_relat0.2_Group2_imputed_maf0.05_gf95_Chlorophyll_ED25_RINT.ped | tail
-
+#
+##Verify the output using head (check phenotype value corresponds to value in original phenotype file ) 
+##awk '{print $2, $6}' aspat_SNP_GQ15_30mis_relat0.2_Group2_imputed_maf0.05_gf95_Chlorophyll_ED25_RINT.ped | tail
+#
 
 
 

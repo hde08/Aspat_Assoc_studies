@@ -107,17 +107,17 @@ TRAIT_METRIC="${TRAIT}_${METRIC}"
 #Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/rrBLUP.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',model='$MODEL',covar='$COVAR'))"
 
 #2.3 Fit models including only fixed effect covariates of increasing complexity + all covariates and GEBV 
-if [ "$TRAIT_METRIC" == "Chlorophyll_ED25_raw" ]; then
-  MODEL="env"
-  COVAR="Env_PC1+Env_PC2+Depth_corrected+DHW_collection+Symb_PCo2+Symb_PCo3"
-  Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/rrBLUP.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',model='$MODEL',covar='$COVAR'))"
-  
-elif [ "$TRAIT_METRIC" == "In_situ_MIG_raw" ]; then
-  MODEL="env"
-  COVAR="SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"
-  Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/rrBLUP.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',model='$MODEL',covar='$COVAR'))"
-
-fi
+#if [ "$TRAIT_METRIC" == "Chlorophyll_ED25_raw" ]; then
+#  MODEL="env"
+#  COVAR="Env_PC1+Env_PC2+Depth_corrected+DHW_collection+Symb_PCo2+Symb_PCo3"
+#  Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/rrBLUP.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',model='$MODEL',covar='$COVAR'))"
+#  
+#elif [ "$TRAIT_METRIC" == "In_situ_MIG_raw" ]; then
+#  MODEL="env"
+#  COVAR="SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"
+#  Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/rrBLUP.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',model='$MODEL',covar='$COVAR'))"
+#
+#fi
 
 
 
@@ -175,6 +175,219 @@ fi
 #MODEL="geno_covar"
 #COVAR="SST_peak+DHW_peak+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"
 #Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/BGLR.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',model='$MODEL',covar='$COVAR'))"
+
+
+###############################################################################################
+########### 3. Perform Genomic prediction using Polygenic Risk Scores (PRS)    ################
+###############################################################################################
+
+REFDIR="/home/hdenis/Github/Aspat_Assoc_studies/data/Ref_genomes/"
+REF="Amil_scaffolds_final_v3"
+
+INDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Geno_pheno_data/"
+OUTDIR="/home/hdenis/Github/Aspat_Assoc_studies/results/genomic_prediction/PRS/"
+COVAR_DIR="/home/hdenis/Github/Aspat_Assoc_studies/data/GWAS_covariates/"
+GEMMA_DIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/GEMMA_data/PRS/"
+
+G=1
+
+INDEX=${SLURM_ARRAY_TASK_ID} #Index running from 1 to 20 
+
+MISS=30
+GQ=15
+FILT="_relat0.2"
+
+TRAIT="Chlorophyll"
+METRIC="ED25_raw"
+
+TRAIT="In_situ_MIG"
+METRIC="raw"
+
+TRAIT="In_situ_mortality"
+METRIC="binary"
+
+INPUT_FILE_HWE="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_hwe1e10_${TRAIT}_${METRIC}"
+
+K=5 #Number of K-fold cross validation 
+
+TRAIT_METRIC="${TRAIT}_${METRIC}"
+
+#Important to save train/tests dataset for each 5-fold cross validation to ensure models of increasing complexity can be built on the same sets of samples
+
+#3.1 Split dataset in train/test using 20 x 5-fold cross validation
+
+# Randomly assign individuals with non-missing phenotype to 5 folds
+awk '$6 != -9 {print NR, $1, $2}' "${INDIR}${INPUT_FILE_HWE}.fam" | shuf |
+awk '{print $1, $2, $3, (NR-1)%5+1}' \
+> "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_folds_${INDEX}.txt"
+
+# Create train/test lists #Replace here by 1-5
+for FOLD in {1..5}; do
+
+    # Test = current fold
+     awk -v f=$FOLD '$4 == f {print $2, $3}' \
+    "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_folds_${INDEX}.txt" \
+    > "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_test_fold${FOLD}.txt"
+
+    # Train = all other folds
+    awk -v f=$FOLD '$4 != f {print $2, $3}' \
+    "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_folds_${INDEX}.txt" \
+    > "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_train_fold${FOLD}.txt"
+        
+    #Subset original dataset into train/test datasets 
+    INPUT_FILE_HWE_train="${INPUT_FILE_HWE}_${INDEX}_train_fold${FOLD}"
+    INPUT_FILE_HWE_test="${INPUT_FILE_HWE}_${INDEX}_test_fold${FOLD}"
+    
+    plink \
+    --bfile "${INDIR}${INPUT_FILE_HWE}" \
+    --keep "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_train_fold${FOLD}.txt" \
+    --make-bed \
+    --out "${INDIR}${INPUT_FILE_HWE_train}" \
+    --allow-extra-chr \
+    --const-fid \
+    --keep-allele-order
+    
+    plink \
+    --bfile "${INDIR}${INPUT_FILE_HWE}" \
+    --keep "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_test_fold${FOLD}.txt" \
+    --make-bed \
+    --out "${INDIR}${INPUT_FILE_HWE_test}" \
+    --allow-extra-chr \
+    --const-fid \
+    --keep-allele-order
+    
+    
+    rm "${INDIR}${INPUT_FILE_HWE_train}.nosex"
+    rm "${INDIR}${INPUT_FILE_HWE_train}.log"
+    
+    #Get original indices in .fam file fotr training individuals
+    awk -v f=$FOLD '$4 != f {print $1}' \
+    "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_folds_${INDEX}.txt" \
+    > "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_train_indices_fold${FOLD}.txt"
+    
+    
+    #3.2 Perform the GWAS using each train dataset
+    MODEL="lmm_covar"
+    
+    if [ "$TRAIT" == "In_situ_mortality" ]; then
+        COVAR_FILE="${TRAIT}_${METRIC}_Group${G}_Depth_SST_peak_Symb_PCo2_Symb_PCo3_GEMMA.txt"
+        COVAR_SHORT="Depth_SST_peak_Symb_PCo2_Symb_PCo3"
+    
+    elif [ "$TRAIT" == "In_situ_MIG_raw" ]; then
+        COVAR_FILE="${TRAIT}_${METRIC}_Group${G}_Depth_Symb_PCo2_Symb_PCo3_GEMMA.txt"
+        COVAR_SHORT="Depth_Symb_PCo2_Symb_PCo3"
+    
+    else
+        COVAR_FILE="${TRAIT}_${METRIC}_Group${G}_Symb_PCo2_Symb_PCo3_locationID_GEMMA.txt"
+        COVAR_SHORT="Symb_PCo2_Symb_PCo3_locationID"
+    fi
+    
+    #Subset GEMMA covariate file using train indices
+    COVAR_TRAIN="${COVAR_FILE%.txt}_${INDEX}_train_fold${FOLD}.txt"
+    
+    awk 'NR==FNR {keep[$1]=1; next} keep[FNR]' \
+    "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_train_indices_fold${FOLD}.txt" \
+    "${COVAR_DIR}${COVAR_FILE}" \
+    > "${OUTDIR}gwas/${COVAR_TRAIN}"
+    
+    #Perform GWAS on train dataset 
+    bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/GEMMA.sh \
+      "$TRAIT" \
+      "$METRIC" \
+      "${INPUT_FILE_HWE_train}" \
+      "${OUTDIR}gwas/${COVAR_TRAIN}" \
+      "$MODEL"
+      
+    GWAS_OUTPUT="/home/hdenis/Github/Aspat_Assoc_studies/results/gwas/${INPUT_FILE_HWE_train}_${MODEL}_${COVAR_SHORT}_GEMMA_${INDEX}_train_fold${FOLD}.txt.assoc.txt"
+      
+    #Prepare GEMMA output for clumping (SNP_ID and p_wald)
+    awk 'BEGIN{OFS="\t"} NR==1 {print "SNP","P"; next} {print $2,$12}' \
+    "${GWAS_OUTPUT}" \
+    > ${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_train_fold${FOLD}_clump.txt  
+    
+    #3.3 Perform LD cluming on GWAS results
+    plink \
+    --bfile "${INDIR}${INPUT_FILE_HWE_train}" \
+    --clump ${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_train_fold${FOLD}_clump.txt \
+    --allow-extra-chr \
+    --const-fid \
+    --clump-p1 1 \
+    --clump-p2 1 \
+    --clump-r2 0.5 \
+    --clump-kb 25 \
+    --clump-snp-field SNP \
+    --clump-field P \
+    --out ${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_train_fold${FOLD}_GWAS
+    
+    #Get indexed SNPs from the clumping
+    awk 'NR > 1 {print $3}' "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_train_fold${FOLD}_GWAS.clumped" \
+    > "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_train_fold${FOLD}_index_snps.txt" #CHECK which column has the index info 
+    
+    #Compute PRS from increasingly stringent p-value thresholds
+    for P in 1e-1 1e-2 1e-3 1e-4 1e-5 1e-6
+    do
+    
+      #Keep clumped index SNPs with GWAS p-value below P threshold
+      awk -v p="$P" '
+        NR==FNR {keep[$1]=1; next}
+        NR==1 {print "SNP","A1","BETA"; next}
+        ($2 in keep && $12 <= p) {print $2,$5,$8}
+    ' "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_train_fold${FOLD}_index_snps.txt" "${GWAS_OUTPUT}" \
+    > "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_train_fold${FOLD}_PRS_${P}.txt"
+    
+      #Compute PRS in the train set
+      plink \
+        --bfile "${INDIR}${INPUT_FILE_HWE_train}" \
+        --score "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_train_fold${FOLD}_PRS_${P}.txt" 1 2 3 header  \
+        --allow-extra-chr \
+        --const-fid \
+        --out "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_train_fold${FOLD}_PRS_${P}"
+        
+        #Compute PRS in the test set
+      plink \
+        --bfile "${INDIR}${INPUT_FILE_HWE_test}" \
+        --score "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_train_fold${FOLD}_PRS_${P}.txt" 1 2 3 header  \
+        --allow-extra-chr \
+        --const-fid \
+        --out "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_test_fold${FOLD}_PRS_${P}"
+
+    #Discard unecessary files This needs to be edited below
+    rm "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_train_fold${FOLD}_PRS_${P}.log"
+    rm "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_train_fold${FOLD}_PRS_${P}.nosex"
+    rm "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_test_fold${FOLD}_PRS_${P}.log"
+    rm "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_test_fold${FOLD}_PRS_${P}.nosex"
+    rm "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_train_fold${FOLD}_PRS_${P}.txt"
+    rm "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_train_fold${FOLD}_index_snps.txt"
+    rm "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_train_fold${FOLD}_GWAS.clumped"
+    rm "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_train_fold${FOLD}_GWAS.log"
+    rm "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_train_fold${FOLD}_GWAS.nosex"
+    rm ${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_train_fold${FOLD}_clump.txt
+    rm "${OUTDIR}gwas/${COVAR_TRAIN}"
+    rm "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_${INDEX}_train_indices_fold${FOLD}.txt"
+    rm "${OUTDIR}/gwas/Group${G}_${TRAIT_METRIC}_folds_${INDEX}.txt"
+    rm "/home/hdenis/Github/Aspat_Assoc_studies/results/gwas/${INPUT_FILE_HWE_train}_${MODEL}_${COVAR_SHORT}_GEMMA_${INDEX}_train_fold${FOLD}.txt.assoc.txt"
+    rm "/home/hdenis/Github/Aspat_Assoc_studies/results/gwas/${INPUT_FILE_HWE_train}_${MODEL}_${COVAR_SHORT}_GEMMA_${INDEX}_train_fold${FOLD}.txt.log.txt"
+    rm "/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/GEMMA_data/${INPUT_FILE_HWE_train}.cXX.txt"
+    rm "/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/GEMMA_data/${INPUT_FILE_HWE_train}.log.txt"
+    
+  
+  done
+    
+
+
+done
+
+
+
+  
+
+
+
+
+
+
+
+
 
 
 

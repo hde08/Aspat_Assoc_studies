@@ -49,7 +49,7 @@ target_Zq=0.01
 GQ="15"
 
 #Number of independent SNPs (r2<0.1) in each dataset
-indep_snps=read.table(paste0(path,"Independent_SNPs_number.txt"),header=T)
+indep_snps=read.table(paste0(path,"Independent_SNPs_number.txt"),header=T) %>% subset(LD_correlation_threshold==0.1)
 
 model_outputs=intersect(list.files(path,pattern="assoc.txt",full.names=T),list.files(path,pattern=GQ,full.names=T))
 
@@ -58,14 +58,16 @@ model="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"
 
 model="lmm_covar_Symb_PCo2_Symb_PCo3"
 
+model="lmm_covar_Symb_PCo2_Symb_PCo3_DHW_collection"
+# 
 trait_metric="In_situ_mortality_binary"
 model="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"
-
+# 
 trait_metric="In_situ_MIG_raw"
 model="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"
 
 for(Group in c("Group1","Group2","Group3")){
-  group_outputs=model_outputs[grepl(Group,model_outputs)]
+  group_outputs=model_outputs[grepl(paste0(Group,"_"),model_outputs)]
   
   trait_model_outputs=group_outputs[grepl(trait_metric,group_outputs)]
   trait_model_outputs=trait_model_outputs[grepl(paste0(model,".assoc"),trait_model_outputs)]
@@ -93,6 +95,9 @@ for(Group in c("Group1","Group2","Group3")){
   permut_significance=read.table(paste0(path,"significance/",Group,"_GQ",GQ,"_",trait_metric,"_",model,"_minpvalues.txt"))
   permut_treshold=quantile(permut_significance$V1, probs = 0.05)
   
+  #Significance based on FDR -> no significant hits at alpha = 0.05 level
+  qvalue=qvalue(gemma$p_wald)
+  min(qvalue$qvalues)
   
   #Color differently most significant points following different thresholds 
   gemma$chr_num=ifelse(gemma$p_wald < 1e-5, 16, gemma$chr_num)
@@ -108,7 +113,7 @@ for(Group in c("Group1","Group2","Group3")){
     geom_hline(yintercept = -log10(thres_bonff_indep), linetype = "dashed", color = "grey60",linewidth=1.5)  +
     geom_hline(yintercept = -log10(permut_treshold), linetype = "dashed", color = "black",linewidth=1.5)  +
     geom_point(alpha = 0.8, size = 4,show.legend = F)+
-    geom_point(size = 8,show.legend = F,shape=18,data=gemma %>% subset(p_wald<1e-5))+
+    geom_point(size = 8,show.legend = F,shape=18,data=gemma %>% subset(p_wald<thres_bonff_indep))+
     scale_color_manual(values = chr_colors) +
     scale_x_continuous(breaks=chr_size$mid_point,labels=chr_size$chr_num,expand=c(0.01,0)) +
   theme(

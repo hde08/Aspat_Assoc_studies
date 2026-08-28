@@ -16,7 +16,6 @@ library(tidyr)
 library(data.table)
 library(stringr)
 library(IRanges)
-library(rtracklayer)
 ```
 
 #Import reference genome information 
@@ -58,378 +57,445 @@ attr_dt <- rbindlist(
 )
 
 gtf_genes <- cbind(gtf_genes, attr_dt)
+# gtf_genes=data.frame(gtf_genes)
+# write.csv(gtf_genes,paste0(path,"Amil_scaffolds_final_v3_gtf_formatted.csv"),quote=F,row.names=F)
 
-#Load the mapping of original IDs to RefSeq IDs
-cds_mapping=read.table(paste0(path,"NCBI_REFseq_assemblyID_mapping.txt"),header=T)
+#GeneID mapping between original assemblyID in Amil v2 (used in Dixon meta-analysis), NCBI GeneID and RefSeq ID
+cds_mapping=read.table(paste0(path,"NCBI_REFseq_assemblyID_UniProtKB_mapping.txt"),header=T)
 
-newcds_mapping=read.table(paste0(path,"newgenes_amilv2_NCBI.txt"),header=T)
 
-#Correspondence of NCBI gene ID with GO terms 
-gene2go_amil_v2=data.table::fread(paste0(path,"gene2go_amillepora_full.txt"),header=T)
+#Mapping between Amil v3 transcripts ID and Amil v2 RefSeq ID
+geneID_mapping=read.table(paste0(path,"Amil_v2_v3_protein_mapping_LOC.tsv"),header=F,col.names=c("transcriptRefSeq","transcriptAmilv3","pident","length","evalue","match_length","GeneID"))
+geneID_mapping$Amilv3_geneID=sub("rna.","",sub("-R.*","",geneID_mapping$transcriptAmilv3))
+
+#For genes where multiple predicted isoforms map to distinct transcripts in the old reference genome, keep the most significant match
+geneID_mapping=geneID_mapping %>% arrange(evalue) %>% distinct(GeneID,.keep_all = T)
+
+geneID_mapping=geneID_mapping %>% merge(cds_mapping %>% dplyr::select(GeneID,assemblyID,UP_ID,Entry.Name),by="GeneID",all.x=T) %>% mutate(Dixon_ID=sub("Acropora_millepora_","Amillepora",assemblyID))
+
+#write.table(geneID_mapping,paste0(ref_path,"NCBI_REFseq_assemblyID_AmilV3_UniProtKB_mapping.txt"),quote=F,row.names=F)
 
 #Import results from the Dixon meta-analysis 
 dixon=read.table(paste0("/home/hdenis/Github/Aspat_Assoc_studies/data/","Dixon_2020_expression_data/all_deseqResults.tsv"),header=T,sep="\t",skip = 7)
 dixon$allStressStudies_q=p.adjust(dixon$allStressStudies_p,method="BH")
 ```
 
-#Read top hist from association tests
+#Read top hits from association tests
 
 #1. From GWAS 
 ```{r}
-GQ="15"
+GQ="20"
 trait_metric="Chlorophyll_ED25_raw"
-Group="Group3"
+Group="Group1"
 model="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"
+model="lmm_covar_Symb_PCo2_Symb_PCo3"
+
+trait_metric="In_situ_MIG_raw"
+model="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"
+
+trait_metric="In_situ_mortality_binary"
+model="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"
 
 snp=read.table(paste0(inpath,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_",model,"_top1k.txt"),header=T) %>% dplyr::select(chr,pos,rs,p_wald)
+
+
 ```
 
 #Annotate each individual SNP 
 ```{r}
-SIZE=5000
+SIZE=10000
 
 snp_annotation=data.frame()
   for(i in 1:nrow(snp)){
     close_genes=gtf_genes %>% filter(chr==snp$chr[i],end>snp$pos[i]-SIZE,start<snp$pos[i]+SIZE) %>% mutate(size=end-start)
     
-    snp=cbind(
-    snp[rep(1, nrow(close_genes)), ],
+    snp_sub=snp[i,]
+    snp_sub=cbind(
+    snp_sub[rep(1, nrow(close_genes)), ], 
     close_genes %>%
         dplyr::select(start, end, strand, size, gene_id, description, db_xref)
 )
   
     #Now we will classify the gene as intragenic or intergenic 
-    snp=snp %>% mutate(Region=if_else(pos<end & pos>start,"intragenic","intergenic"))
+    snp_sub=snp_sub%>% mutate(Region=if_else(pos<end & pos>start,"intragenic","intergenic"))
     
     #Compute Relative position
-    snp=snp %>% mutate(Relat_pos=if_else(Region=="intergenic" & start>pos,"BFS",if_else(Region=="intergenic" & start<pos,"AFE","")))
+    snp_sub=snp_sub %>% mutate(Relat_pos=if_else(Region=="intergenic" & start>pos,"BFS",if_else(Region=="intergenic" & start<pos,"AFE","")))
     
     #Compute distance to gene
-    snp=snp %>% mutate(Dist_gene=if_else(Relat_pos=="BFS",start-pos,if_else(Relat_pos=="AFE",pos-end,0)))
-      
+    snp_sub=snp_sub %>% mutate(Dist_gene=if_else(Relat_pos=="BFS",start-pos,if_else(Relat_pos=="AFE",pos-end,0)))
+    
+    #Retrieve information on differential expression from DIxon meta-analysis 
+    snp_sub=snp_sub %>% 
+      merge(geneID_mapping %>% dplyr::select(Amilv3_geneID,GeneID,UP_ID,Entry.Name,Dixon_ID),by.x="gene_id",by.y="Amilv3_geneID",all.x=T) %>% 
+      merge(dixon %>% dplyr::select(gene,allStressStudies_lfc,allStressStudies_q),by.x="Dixon_ID",by.y="gene",all.x=T)
+    
+    #Since alternative splicing can lead to multiple annotated transcripts at the same loci we keep those for which one of the transcript is down or upregulated
+    #Otherwise we indicate there is no information
+   if(sum(!is.na(snp_sub$allStressStudies_q))==0){
+     snp_sub=snp_sub %>% arrange(Entry.Name,Dixon_ID) %>% distinct(GeneID,.keep_all = T)
+   }else{
+     snp_sub=snp_sub %>% 
+       group_by(GeneID) %>%
+       arrange(allStressStudies_q) %>%
+       slice_head(n=1)
+   }
+    
+    snp_annotation=rbind(snp_annotation,snp_sub)
     
 }
 ```
 
-#Annotate candidate genes using the transcriptomic meta-analysis 
-#Since alternative splicing can lead to multiple annotated transcripts at the same loci we keep those for which 
-#one of the transcript is down or upregulated
+#Further formatting and collapse genes in vicinity of the same gene 
 ```{r}
+#Annotate further differential expression
+snp_annotation=snp_annotation %>% mutate(DGE=if_else(is.na(allStressStudies_q),NA,if_else(allStressStudies_q<0.01 & allStressStudies_lfc>0,"+",if_else(allStressStudies_q<0.01 & allStressStudies_lfc<0,"-","ns"))))
 
-all_gea_candidates$allStressStudies_q=NA
-all_gea_candidates$allStressStudies_lfc=NA
-for(i in 1:nrow(all_gea_candidates)){
-  if(!is.na(all_gea_candidates$GeneID[i])){
-    locus=cds_mapping %>% mutate(Dixon_ID=sub("Acropora_millepora_","Amillepora",assemblyID)) %>% subset(GeneID==all_gea_candidates$GeneID[i]) %>% merge(dixon %>% dplyr::select(gene,allStressStudies_lfc,allStressStudies_q),by.x="Dixon_ID",by.y="gene",all.x=T) %>% subset(!is.na(allStressStudies_q)) %>% arrange(allStressStudies_q) %>% slice_head(n=1)
-    
-    if(nrow(locus)>0){
-      all_gea_candidates$allStressStudies_q[i]=locus$allStressStudies_q
-      all_gea_candidates$allStressStudies_lfc[i]=locus$allStressStudies_lfc
-  }
-  }
-}
-
-all_gea_candidates=all_gea_candidates %>% mutate(DGE=if_else(is.na(allStressStudies_q),NA,if_else(allStressStudies_q<0.01 & allStressStudies_lfc>0,"+",if_else(allStressStudies_q<0.01 & allStressStudies_lfc<0,"-","ns"))))
+#Collapse SNPs falling in the same gene or vicinity of the same gene 
+snp_annotation=snp_annotation %>% 
+  group_by(gene_id) %>% 
+  mutate(Nintragenic=sum(Region=="intragenic"),Nintergenic=sum(Region=="intergenic"),minp=min(p_wald)) %>%
+  arrange(p_wald,factor(Region, levels = c("intragenic", "intergenic"))) %>%
+  slice_head(n=1)
 ```
 
 #Final reshaping of the data for saving 
 ```{r}
-all_gea_candidates=all_gea_candidates %>% arrange(Detection_method,Group,Signif_WZA,p.value,gene_start)
+label=sub("_"," ",sub("_raw","",trait_metric))
 
-all_gea_candidates$Signif_WZA=factor(all_gea_candidates$Signif_WZA,levels=c("YES","NO"))
+snp_annotation_formatted=snp_annotation %>% 
+  mutate(Pop=if_else(Group=="Group1","C/N GBR",if_else(Group=="Group2","S GBR",if_else(Group=="Group3","NC","CB")))) %>%
+  mutate(Trait=label) %>%
+  mutate(N_snps=Nintragenic+Nintergenic) %>%
+  mutate(Distance=if_else(Region=="intragenic","intragenic",paste0(Dist_gene," ",Relat_pos)))
 
-data_collapsed <- all_gea_candidates %>% mutate(Relat_pos_long=paste0(Dist_gene," ",Relat_pos)) %>% 
-  group_by(Group, Detection_method, chr,Nsignif_SNPs, pos, Region,Signif_WZA,minp) %>%
-  summarise(
-    ngenes = length(unique(GeneID)),
-    IDs           = paste(GeneID, collapse = "/"),
-    gene_start    = paste(gene_start, collapse = "/"),
-    gene_end      = paste(gene_end, collapse = "/"),
-    Relat_pos     = paste(Relat_pos_long, collapse = "/"),
-    Notes         = paste(Notes, collapse = "/"),
-    DGE           = paste(DGE, collapse = "/"),
-    UniprotKB     =paste(UniKB, collapse = "/"),
-    .groups       = "drop"
-  )
+snp_annotation_formatted=snp_annotation_formatted[,c("Pop","Trait","N_snps","chr","pos","minp","GeneID","UP_ID","Entry.Name","start","end","Distance","description","DGE")]
 
-data_collapsed$Signif_WZA=factor(data_collapsed$Signif_WZA,levels=c("YES","NO"))
-data_collapsed=data_collapsed%>%
-  arrange(Group,Detection_method,Signif_WZA,minp)
+snp_annotation_formatted$description[is.na(snp_annotation_formatted$description)]="-"
+snp_annotation_formatted$DGE[is.na(snp_annotation_formatted$DGE)]="?"
 
-openxlsx::write.xlsx(data_collapsed, file = paste0(path,"Candidate_SNPs/GEA_SNPs_hits_genes_annotation_formated_last_version.xlsx"), 
-           sheetName = "GEA_Candidates", rowNames=F)
+snp_annotation_formatted=snp_annotation_formatted %>% arrange(minp)
+
+snp_annotation_formatted$minp=formatC(snp_annotation_formatted$minp, format = "e", digits = 1)
+
+colnames(snp_annotation_formatted)=c("Pop","Trait","#","Chr","Pos","p","LocusID","UniprotKB accession","Gene name","Start","End","Distance","Annotation","DGE")
+
+openxlsx::write.xlsx(snp_annotation_formatted, file = paste0(outpath,"GWAS_",Group,"_GQ",GQ,"_",trait_metric,"_",model,"_top1k_annotations_",SIZE*2,"bp_window.xlsx"), 
+           sheetName = "SNP_annotations", rowNames=F)
 ```
 
 
 
-#Perform the annotation of SNPs with their proximal genes
+
+
+#################### OLD SCRIPT VERSIONS #####################""
+
+
 ```{r}
-r="0.2"
-SIZE=10000
-
-GEA_files=intersect(list.files(paste0(path,"Candidate_SNPs"),"_RDA",full.names=T),list.files(paste0(path,"Candidate_SNPs"),"Significant_SNPs_Group",full.names=T))
-
-all_gea_candidates=data.frame()
-for(j in 1:length(GEA_files)){
-  snp=read.csv(GEA_files[j],header=T)
-  snp$Signif_WZA=factor(snp$Signif_WZA,levels=c("YES","NO"))
-  
-  colnames(snp)[colnames(snp)=="gene"]="window_id"
-  
-  #Only retain the top SNP per window
-  snp=snp %>% arrange(Signif_WZA,p.values)
-  
-  method=sub(".*0.2_","",sub(".csv","",basename(GEA_files[j])))
-  Group=sub(".*SNPs_","",sub("_GQ.*","",basename(GEA_files[j])))
-  
-  #Annotate each individual SNP
-  snp_annotation=data.frame()
-  for(i in 1:nrow(snp)){
-    close_genes=amil_v3 %>% filter(seqid==snp$chr[i],end>snp$pos[i]-SIZE,start<snp$pos[i]+SIZE) %>% mutate(size=end-start)
-  
-    #If a gene is known in this region remove redundant information 
-    if(nrow(close_genes)>0){
-      #If there are overlaps : multiple annotations of the same gene only keep the longest 
-      ir <- IRanges(start = close_genes$start, end = close_genes$end)
-      #If they are  less than 550bp appart collapse together 
-      red <- reduce(ir, with.revmap = TRUE,min.gapwidth = 500)
-      grp <- mcols(red)$revmap
-      
-      #Prioritize cds that were annotated in the v2 if there is an overlap
-      priority <- ifelse(!is.na(close_genes$ID_V2), 1, 0)
-      
-      keep <- sapply(grp, function(idx) {
-    idx[which.max(priority[idx] * 1e6 + width(ir[idx]))] 
-    # multiplying priority ensures it outweighs width
-  })
-    #keep <- sapply(grp, function(idx) idx[which.max(width(ir[idx]))])
-    collapsed_genes <- close_genes[keep, ]
-    
-    #We associate these SNPs to their GeneID for future reference
-    amil_v2genes=collapsed_genes %>% subset(!is.na(ID_V2)) %>% merge(cds_mapping %>% dplyr::select(RefSeq,GeneID),by.x="ID_V2",by.y="RefSeq")%>% distinct(GeneID,.keep_all = T)
-    newgenes=newgenes=collapsed_genes %>% subset(is.na(ID_V2)) %>%   
-      mutate(
-        UniKB = coalesce(helix_UniKB,mogsa_UniKB)
-      ) %>% merge(newcds_mapping,by="UniKB",all.x=T) %>% distinct(GeneID,.keep_all = T)
-    
-    #Combine the information of these different genes from A.millepora v2 and new annotations 
-    if(nrow(amil_v2genes)>0){
-      amil_v2_genes_formated=data.frame(locus=snp$locus[i],p.value=snp$p.values[i],Signif_WZA=snp$Signif_WZA[i],chr=snp$chr[i],pos=snp$pos[i],type=amil_v2genes$type,gene_start=amil_v2genes$start,gene_end=amil_v2genes$end,Notes=amil_v2genes$Note_V2,UniKB=coalesce(amil_v2genes$helix_UniKB,amil_v2genes$mogsa_UniKB),GeneID=amil_v2genes$GeneID,RefSeq_ID=amil_v2genes$ID_V2)
-      
-    }
-    if(nrow(newgenes)>0){
-      newgenes_formated=data.frame(locus=snp$locus[i],p.value=snp$p.values[i],Signif_WZA=snp$Signif_WZA[i],chr=snp$chr[i],pos=snp$pos[i],type=newgenes$type,gene_start=newgenes$start,gene_end=newgenes$end,Notes=newgenes$Note_mogsa,UniKB=coalesce(newgenes$helix_UniKB,newgenes$mogsa_UniKB),GeneID=newgenes$GeneID,RefSeq_ID=newgenes$ID_V2)
-    }
-    
-    annotated_genes=rbind(amil_v2_genes_formated,newgenes_formated)
-    
-    #Now we will classify the gene as intragenic or intergenic 
-    intragenic=annotated_genes %>% subset(gene_start<snp$pos[i] & gene_end>snp$pos[i])
-      
-    #If the SNP is intragenic we only report this gene in the output 
-    if(nrow(intragenic)>0){
-      final_genes=intragenic %>% mutate(Region="intragenic",Relat_pos=NA,Dist_gene=0)
-      
-    }else{
-      final_genes=annotated_genes %>% mutate(Region="intergenic",Relat_pos=if_else(gene_start>pos,"BFS","AFE"),Dist_gene=if_else(Relat_pos=="BFS",gene_start-pos,pos-gene_end))
-      #In the contrary case intergenic we report all the genes found in vicinity 
-    }
-    final_genes$Group=Group
-    final_genes$Detection_method=method
-    snp_annotation=rbind(snp_annotation,final_genes)
-  }
-  }
-  
-  #Now remove redundant information when the same gene is identified multiple times because it contains several associated SNPs 
-  snp_annotation=snp_annotation %>% group_by(GeneID,gene_start,gene_end) %>% mutate(Nsignif_SNPs=n_distinct(locus),minp=min(p.value))
-  
-  snp_annotation=snp_annotation %>% distinct(GeneID,gene_start,gene_end,.keep_all = T)
-  all_gea_candidates=rbind(all_gea_candidates,snp_annotation)
-}
-```
-
-#Annotate candidate genes using the transcriptomic meta-analysis 
-#Since alternative splicing can lead to multiple annotated transcripts at the same loci we keep those for which 
-#one of the transcript is down or upregulated
-```{r}
-
-all_gea_candidates$allStressStudies_q=NA
-all_gea_candidates$allStressStudies_lfc=NA
-for(i in 1:nrow(all_gea_candidates)){
-  if(!is.na(all_gea_candidates$GeneID[i])){
-    locus=cds_mapping %>% mutate(Dixon_ID=sub("Acropora_millepora_","Amillepora",assemblyID)) %>% subset(GeneID==all_gea_candidates$GeneID[i]) %>% merge(dixon %>% dplyr::select(gene,allStressStudies_lfc,allStressStudies_q),by.x="Dixon_ID",by.y="gene",all.x=T) %>% subset(!is.na(allStressStudies_q)) %>% arrange(allStressStudies_q) %>% slice_head(n=1)
-    
-    if(nrow(locus)>0){
-      all_gea_candidates$allStressStudies_q[i]=locus$allStressStudies_q
-      all_gea_candidates$allStressStudies_lfc[i]=locus$allStressStudies_lfc
-  }
-  }
-}
-
-all_gea_candidates=all_gea_candidates %>% mutate(DGE=if_else(is.na(allStressStudies_q),NA,if_else(allStressStudies_q<0.01 & allStressStudies_lfc>0,"+",if_else(allStressStudies_q<0.01 & allStressStudies_lfc<0,"-","ns"))))
-```
-
-#Final reshaping of the data for saving 
-```{r}
-all_gea_candidates=all_gea_candidates %>% arrange(Detection_method,Group,Signif_WZA,p.value,gene_start)
-
-all_gea_candidates$Signif_WZA=factor(all_gea_candidates$Signif_WZA,levels=c("YES","NO"))
-
-data_collapsed <- all_gea_candidates %>% mutate(Relat_pos_long=paste0(Dist_gene," ",Relat_pos)) %>% 
-  group_by(Group, Detection_method, chr,Nsignif_SNPs, pos, Region,Signif_WZA,minp) %>%
-  summarise(
-    ngenes = length(unique(GeneID)),
-    IDs           = paste(GeneID, collapse = "/"),
-    gene_start    = paste(gene_start, collapse = "/"),
-    gene_end      = paste(gene_end, collapse = "/"),
-    Relat_pos     = paste(Relat_pos_long, collapse = "/"),
-    Notes         = paste(Notes, collapse = "/"),
-    DGE           = paste(DGE, collapse = "/"),
-    UniprotKB     =paste(UniKB, collapse = "/"),
-    .groups       = "drop"
-  )
-
-data_collapsed$Signif_WZA=factor(data_collapsed$Signif_WZA,levels=c("YES","NO"))
-data_collapsed=data_collapsed%>%
-  arrange(Group,Detection_method,Signif_WZA,minp)
-
-openxlsx::write.xlsx(data_collapsed, file = paste0(path,"Candidate_SNPs/GEA_SNPs_hits_genes_annotation_formated_last_version.xlsx"), 
-           sheetName = "GEA_Candidates", rowNames=F)
+# ed50=read.table(paste0("/home/hdenis/Github/Aspat_Assoc_studies/data/Phenotypic_data/","Chlorophyll_ED50_raw_Group2.txt"),header=T) %>% subset(Phenotype!=-9)
+# 
+# ed25=read.table(paste0("/home/hdenis/Github/Aspat_Assoc_studies/data/Phenotypic_data/","Chlorophyll_ED25_raw_Group2.txt"),header=T) %>% subset(Phenotype!=-9)
+# 
+# ed25=ed25 %>% mutate(ED25=Phenotype) %>% merge(ed50 %>% mutate(ED50=Phenotype),by="IID")
 ```
 
 
-#Same thing for the GWAS results 
-```{r}
-r="0.2"
-SIZE=10000
-
-GWAS_files=intersect(list.files(paste0(path,"Candidate_SNPs"),"lmm_covar",full.names=T),list.files(paste0(path,"Candidate_SNPs"),"Significant_SNPs_Group",full.names=T))
-
-all_gwas_candidates=data.frame()
-for(j in 1:length(GWAS_files)){
-  snp=read.csv(GWAS_files[j],header=T)
-  
-  snp$p.values=snp$p_wald
-  snp$pos=as.numeric(sub(".*\\:","",sub("\\[.*","",snp$rs)))
-  snp$locus=snp$rs
-  
-  #Only retain the top SNP per window
-  snp=snp %>% arrange(p.values)
-  
-  method=sub(".*0.2_","",sub("_lmm_covar.csv","",basename(GWAS_files[j])))
-  Group=sub(".*SNPs_","",sub("_GQ.*","",basename(GWAS_files[j])))
-  
-  #Annotate each individual SNP
-  snp_annotation=data.frame()
-  for(i in 1:nrow(snp)){
-    close_genes=amil_v3 %>% filter(seqid==snp$chr[i],end>snp$pos[i]-SIZE,start<snp$pos[i]+SIZE) %>% mutate(size=end-start)
-  
-    #If a gene is known in this region remove redundant information 
-    if(nrow(close_genes)>0){
-      #If there are overlaps : multiple annotations of the same gene only keep the longest 
-      ir <- IRanges(start = close_genes$start, end = close_genes$end)
-      #If they are  less than 550bp appart collapse together 
-      red <- reduce(ir, with.revmap = TRUE,min.gapwidth = 500)
-      grp <- mcols(red)$revmap
-      
-      #Prioritize cds that were annotated in the v2 if there is an overlap
-      priority <- ifelse(!is.na(close_genes$ID_V2), 1, 0)
-      
-      keep <- sapply(grp, function(idx) {
-    idx[which.max(priority[idx] * 1e6 + width(ir[idx]))] 
-    # multiplying priority ensures it outweighs width
-  })
-    #keep <- sapply(grp, function(idx) idx[which.max(width(ir[idx]))])
-    collapsed_genes <- close_genes[keep, ]
-    
-    #We associate these SNPs to their GeneID for future reference
-    amil_v2genes=collapsed_genes %>% subset(!is.na(ID_V2)) %>% merge(cds_mapping %>% dplyr::select(RefSeq,GeneID),by.x="ID_V2",by.y="RefSeq")%>% distinct(GeneID,.keep_all = T)
-    newgenes=newgenes=collapsed_genes %>% subset(is.na(ID_V2)) %>%   
-      mutate(
-        UniKB = coalesce(helix_UniKB,mogsa_UniKB)
-      ) %>% merge(newcds_mapping,by="UniKB",all.x=T) %>% distinct(GeneID,.keep_all = T)
-    
-    #Combine the information of these different genes from A.millepora v2 and new annotations 
-    if(nrow(amil_v2genes)>0){
-      amil_v2_genes_formated=data.frame(locus=snp$locus[i],p.value=snp$p.values[i],chr=snp$chr[i],pos=snp$pos[i],type=amil_v2genes$type,gene_start=amil_v2genes$start,gene_end=amil_v2genes$end,Notes=amil_v2genes$Note_V2,UniKB=coalesce(amil_v2genes$helix_UniKB,amil_v2genes$mogsa_UniKB),GeneID=amil_v2genes$GeneID,RefSeq_ID=amil_v2genes$ID_V2)
-      
-    }
-    if(nrow(newgenes)>0){
-      newgenes_formated=data.frame(locus=snp$locus[i],p.value=snp$p.values[i],chr=snp$chr[i],pos=snp$pos[i],type=newgenes$type,gene_start=newgenes$start,gene_end=newgenes$end,Notes=newgenes$Note_mogsa,UniKB=coalesce(newgenes$helix_UniKB,newgenes$mogsa_UniKB),GeneID=newgenes$GeneID,RefSeq_ID=newgenes$ID_V2)
-    }else{
-      newgenes_formated=data.frame()
-    }
-    
-    annotated_genes=rbind(amil_v2_genes_formated,newgenes_formated)
-    
-    #Now we will classify the gene as intragenic or intergenic 
-    intragenic=annotated_genes %>% subset(gene_start<snp$pos[i] & gene_end>snp$pos[i])
-      
-    #If the SNP is intragenic we only report this gene in the output 
-    if(nrow(intragenic)>0){
-      final_genes=intragenic %>% mutate(Region="intragenic",Relat_pos=NA,Dist_gene=0)
-      
-    }else{
-      final_genes=annotated_genes %>% mutate(Region="intergenic",Relat_pos=if_else(gene_start>pos,"BFS","AFE"),Dist_gene=if_else(Relat_pos=="BFS",gene_start-pos,pos-gene_end))
-      #In the contrary case intergenic we report all the genes found in vicinity 
-    }
-    final_genes$Group=Group
-    final_genes$Detection_method=method
-    snp_annotation=rbind(snp_annotation,final_genes)
-  }
-  }
-  
-  #Now remove redundant information when the same gene is identified multiple times because it contains several associated SNPs 
-  snp_annotation=snp_annotation %>% group_by(GeneID,gene_start,gene_end) %>% mutate(Nsignif_SNPs=n_distinct(locus),minp=min(p.value))
-  
-  snp_annotation=snp_annotation %>% distinct(GeneID,gene_start,gene_end,.keep_all = T)
-  all_gwas_candidates=rbind(all_gwas_candidates,snp_annotation)
-}
-```
-
-#Annotate candidate genes using the transcriptomic meta-analysis 
-#Since alternative splicing can lead to multiple annotated transcripts at the same loci we keep those for which 
-#one of the transcript is down or upregulated
-```{r}
-
-all_gwas_candidates$allStressStudies_q=NA
-all_gwas_candidates$allStressStudies_lfc=NA
-for(i in 1:nrow(all_gwas_candidates)){
-  if(!is.na(all_gwas_candidates$GeneID[i])){
-    locus=cds_mapping %>% mutate(Dixon_ID=sub("Acropora_millepora_","Amillepora",assemblyID)) %>% subset(GeneID==all_gwas_candidates$GeneID[i]) %>% merge(dixon %>% dplyr::select(gene,allStressStudies_lfc,allStressStudies_q),by.x="Dixon_ID",by.y="gene",all.x=T) %>% subset(!is.na(allStressStudies_q)) %>% arrange(allStressStudies_q) %>% slice_head(n=1)
-    
-    if(nrow(locus)>0){
-      all_gwas_candidates$allStressStudies_q[i]=locus$allStressStudies_q
-      all_gwas_candidates$allStressStudies_lfc[i]=locus$allStressStudies_lfc
-  }
-  }
-}
-
-all_gwas_candidates=all_gwas_candidates %>% mutate(DGE=if_else(is.na(allStressStudies_q),NA,if_else(allStressStudies_q<0.01 & allStressStudies_lfc>0,"+",if_else(allStressStudies_q<0.01 & allStressStudies_lfc<0,"-","ns"))))
-```
-
-#Final reshaping of the data for saving 
-```{r}
-all_gwas_candidates=all_gwas_candidates %>% arrange(Detection_method,Group,p.value,gene_start)
 
 
-data_collapsed <- all_gwas_candidates %>% mutate(Relat_pos_long=paste0(Dist_gene," ",Relat_pos)) %>% 
-  group_by(Group, Detection_method, chr,Nsignif_SNPs, pos, Region,minp) %>%
-  summarise(
-    ngenes = length(unique(GeneID)),
-    IDs           = paste(GeneID, collapse = "/"),
-    gene_start    = paste(gene_start, collapse = "/"),
-    gene_end      = paste(gene_end, collapse = "/"),
-    Relat_pos     = paste(Relat_pos_long, collapse = "/"),
-    Notes         = paste(Notes, collapse = "/"),
-    DGE           = paste(DGE, collapse = "/"),
-    UniprotKB     =paste(UniKB, collapse = "/"),
-    .groups       = "drop"
-  )
 
-data_collapsed=data_collapsed%>%
-  arrange(Group,Detection_method,minp)
+<!-- #Annotate candidate genes using the transcriptomic meta-analysis  -->
+<!-- #Since alternative splicing can lead to multiple annotated transcripts at the same loci we keep those for which  -->
+<!-- #one of the transcript is down or upregulated -->
+<!-- ```{r} -->
 
-openxlsx::write.xlsx(data_collapsed, file = paste0(path,"Candidate_SNPs/GWAS_SNPs_hits_genes_annotation_formated_last_version.xlsx"), 
-           sheetName = "GEA_Candidates", rowNames=F)
-```
+<!-- all_gea_candidates$allStressStudies_q=NA -->
+<!-- all_gea_candidates$allStressStudies_lfc=NA -->
+<!-- for(i in 1:nrow(all_gea_candidates)){ -->
+<!--   if(!is.na(all_gea_candidates$GeneID[i])){ -->
+<!--     locus=cds_mapping %>% mutate(Dixon_ID=sub("Acropora_millepora_","Amillepora",assemblyID)) %>% subset(GeneID==all_gea_candidates$GeneID[i]) %>% merge(dixon %>% dplyr::select(gene,allStressStudies_lfc,allStressStudies_q),by.x="Dixon_ID",by.y="gene",all.x=T) %>% subset(!is.na(allStressStudies_q)) %>% arrange(allStressStudies_q) %>% slice_head(n=1) -->
+
+<!--     if(nrow(locus)>0){ -->
+<!--       all_gea_candidates$allStressStudies_q[i]=locus$allStressStudies_q -->
+<!--       all_gea_candidates$allStressStudies_lfc[i]=locus$allStressStudies_lfc -->
+<!--   } -->
+<!--   } -->
+<!-- } -->
+
+<!-- all_gea_candidates=all_gea_candidates %>% mutate(DGE=if_else(is.na(allStressStudies_q),NA,if_else(allStressStudies_q<0.01 & allStressStudies_lfc>0,"+",if_else(allStressStudies_q<0.01 & allStressStudies_lfc<0,"-","ns")))) -->
+<!-- ``` -->
+
+
+
+
+
+<!-- #Perform the annotation of SNPs with their proximal genes -->
+<!-- ```{r} -->
+<!-- r="0.2" -->
+<!-- SIZE=10000 -->
+
+<!-- GEA_files=intersect(list.files(paste0(path,"Candidate_SNPs"),"_RDA",full.names=T),list.files(paste0(path,"Candidate_SNPs"),"Significant_SNPs_Group",full.names=T)) -->
+
+<!-- all_gea_candidates=data.frame() -->
+<!-- for(j in 1:length(GEA_files)){ -->
+<!--   snp=read.csv(GEA_files[j],header=T) -->
+<!--   snp$Signif_WZA=factor(snp$Signif_WZA,levels=c("YES","NO")) -->
+
+<!--   colnames(snp)[colnames(snp)=="gene"]="window_id" -->
+
+<!--   #Only retain the top SNP per window -->
+<!--   snp=snp %>% arrange(Signif_WZA,p.values) -->
+
+<!--   method=sub(".*0.2_","",sub(".csv","",basename(GEA_files[j]))) -->
+<!--   Group=sub(".*SNPs_","",sub("_GQ.*","",basename(GEA_files[j]))) -->
+
+<!--   #Annotate each individual SNP -->
+<!--   snp_annotation=data.frame() -->
+<!--   for(i in 1:nrow(snp)){ -->
+<!--     close_genes=amil_v3 %>% filter(seqid==snp$chr[i],end>snp$pos[i]-SIZE,start<snp$pos[i]+SIZE) %>% mutate(size=end-start) -->
+
+<!--     #If a gene is known in this region remove redundant information  -->
+<!--     if(nrow(close_genes)>0){ -->
+<!--       #If there are overlaps : multiple annotations of the same gene only keep the longest  -->
+<!--       ir <- IRanges(start = close_genes$start, end = close_genes$end) -->
+<!--       #If they are  less than 550bp appart collapse together  -->
+<!--       red <- reduce(ir, with.revmap = TRUE,min.gapwidth = 500) -->
+<!--       grp <- mcols(red)$revmap -->
+
+<!--       #Prioritize cds that were annotated in the v2 if there is an overlap -->
+<!--       priority <- ifelse(!is.na(close_genes$ID_V2), 1, 0) -->
+
+<!--       keep <- sapply(grp, function(idx) { -->
+<!--     idx[which.max(priority[idx] * 1e6 + width(ir[idx]))]  -->
+<!--     # multiplying priority ensures it outweighs width -->
+<!--   }) -->
+<!--     #keep <- sapply(grp, function(idx) idx[which.max(width(ir[idx]))]) -->
+<!--     collapsed_genes <- close_genes[keep, ] -->
+
+<!--     #We associate these SNPs to their GeneID for future reference -->
+<!--     amil_v2genes=collapsed_genes %>% subset(!is.na(ID_V2)) %>% merge(cds_mapping %>% dplyr::select(RefSeq,GeneID),by.x="ID_V2",by.y="RefSeq")%>% distinct(GeneID,.keep_all = T) -->
+<!--     newgenes=newgenes=collapsed_genes %>% subset(is.na(ID_V2)) %>%    -->
+<!--       mutate( -->
+<!--         UniKB = coalesce(helix_UniKB,mogsa_UniKB) -->
+<!--       ) %>% merge(newcds_mapping,by="UniKB",all.x=T) %>% distinct(GeneID,.keep_all = T) -->
+
+<!--     #Combine the information of these different genes from A.millepora v2 and new annotations  -->
+<!--     if(nrow(amil_v2genes)>0){ -->
+<!--       amil_v2_genes_formated=data.frame(locus=snp$locus[i],p.value=snp$p.values[i],Signif_WZA=snp$Signif_WZA[i],chr=snp$chr[i],pos=snp$pos[i],type=amil_v2genes$type,gene_start=amil_v2genes$start,gene_end=amil_v2genes$end,Notes=amil_v2genes$Note_V2,UniKB=coalesce(amil_v2genes$helix_UniKB,amil_v2genes$mogsa_UniKB),GeneID=amil_v2genes$GeneID,RefSeq_ID=amil_v2genes$ID_V2) -->
+
+<!--     } -->
+<!--     if(nrow(newgenes)>0){ -->
+<!--       newgenes_formated=data.frame(locus=snp$locus[i],p.value=snp$p.values[i],Signif_WZA=snp$Signif_WZA[i],chr=snp$chr[i],pos=snp$pos[i],type=newgenes$type,gene_start=newgenes$start,gene_end=newgenes$end,Notes=newgenes$Note_mogsa,UniKB=coalesce(newgenes$helix_UniKB,newgenes$mogsa_UniKB),GeneID=newgenes$GeneID,RefSeq_ID=newgenes$ID_V2) -->
+<!--     } -->
+
+<!--     annotated_genes=rbind(amil_v2_genes_formated,newgenes_formated) -->
+
+<!--     #Now we will classify the gene as intragenic or intergenic  -->
+<!--     intragenic=annotated_genes %>% subset(gene_start<snp$pos[i] & gene_end>snp$pos[i]) -->
+
+<!--     #If the SNP is intragenic we only report this gene in the output  -->
+<!--     if(nrow(intragenic)>0){ -->
+<!--       final_genes=intragenic %>% mutate(Region="intragenic",Relat_pos=NA,Dist_gene=0) -->
+
+<!--     }else{ -->
+<!--       final_genes=annotated_genes %>% mutate(Region="intergenic",Relat_pos=if_else(gene_start>pos,"BFS","AFE"),Dist_gene=if_else(Relat_pos=="BFS",gene_start-pos,pos-gene_end)) -->
+<!--       #In the contrary case intergenic we report all the genes found in vicinity  -->
+<!--     } -->
+<!--     final_genes$Group=Group -->
+<!--     final_genes$Detection_method=method -->
+<!--     snp_annotation=rbind(snp_annotation,final_genes) -->
+<!--   } -->
+<!--   } -->
+
+<!--   #Now remove redundant information when the same gene is identified multiple times because it contains several associated SNPs  -->
+<!--   snp_annotation=snp_annotation %>% group_by(GeneID,gene_start,gene_end) %>% mutate(Nsignif_SNPs=n_distinct(locus),minp=min(p.value)) -->
+
+<!--   snp_annotation=snp_annotation %>% distinct(GeneID,gene_start,gene_end,.keep_all = T) -->
+<!--   all_gea_candidates=rbind(all_gea_candidates,snp_annotation) -->
+<!-- } -->
+<!-- ``` -->
+
+<!-- #Annotate candidate genes using the transcriptomic meta-analysis  -->
+<!-- #Since alternative splicing can lead to multiple annotated transcripts at the same loci we keep those for which  -->
+<!-- #one of the transcript is down or upregulated -->
+<!-- ```{r} -->
+
+<!-- all_gea_candidates$allStressStudies_q=NA -->
+<!-- all_gea_candidates$allStressStudies_lfc=NA -->
+<!-- for(i in 1:nrow(all_gea_candidates)){ -->
+<!--   if(!is.na(all_gea_candidates$GeneID[i])){ -->
+<!--     locus=cds_mapping %>% mutate(Dixon_ID=sub("Acropora_millepora_","Amillepora",assemblyID)) %>% subset(GeneID==all_gea_candidates$GeneID[i]) %>% merge(dixon %>% dplyr::select(gene,allStressStudies_lfc,allStressStudies_q),by.x="Dixon_ID",by.y="gene",all.x=T) %>% subset(!is.na(allStressStudies_q)) %>% arrange(allStressStudies_q) %>% slice_head(n=1) -->
+
+<!--     if(nrow(locus)>0){ -->
+<!--       all_gea_candidates$allStressStudies_q[i]=locus$allStressStudies_q -->
+<!--       all_gea_candidates$allStressStudies_lfc[i]=locus$allStressStudies_lfc -->
+<!--   } -->
+<!--   } -->
+<!-- } -->
+
+<!-- all_gea_candidates=all_gea_candidates %>% mutate(DGE=if_else(is.na(allStressStudies_q),NA,if_else(allStressStudies_q<0.01 & allStressStudies_lfc>0,"+",if_else(allStressStudies_q<0.01 & allStressStudies_lfc<0,"-","ns")))) -->
+<!-- ``` -->
+
+<!-- #Final reshaping of the data for saving  -->
+<!-- ```{r} -->
+<!-- all_gea_candidates=all_gea_candidates %>% arrange(Detection_method,Group,Signif_WZA,p.value,gene_start) -->
+
+<!-- all_gea_candidates$Signif_WZA=factor(all_gea_candidates$Signif_WZA,levels=c("YES","NO")) -->
+
+<!-- data_collapsed <- all_gea_candidates %>% mutate(Relat_pos_long=paste0(Dist_gene," ",Relat_pos)) %>%  -->
+<!--   group_by(Group, Detection_method, chr,Nsignif_SNPs, pos, Region,Signif_WZA,minp) %>% -->
+<!--   summarise( -->
+<!--     ngenes = length(unique(GeneID)), -->
+<!--     IDs           = paste(GeneID, collapse = "/"), -->
+<!--     gene_start    = paste(gene_start, collapse = "/"), -->
+<!--     gene_end      = paste(gene_end, collapse = "/"), -->
+<!--     Relat_pos     = paste(Relat_pos_long, collapse = "/"), -->
+<!--     Notes         = paste(Notes, collapse = "/"), -->
+<!--     DGE           = paste(DGE, collapse = "/"), -->
+<!--     UniprotKB     =paste(UniKB, collapse = "/"), -->
+<!--     .groups       = "drop" -->
+<!--   ) -->
+
+<!-- data_collapsed$Signif_WZA=factor(data_collapsed$Signif_WZA,levels=c("YES","NO")) -->
+<!-- data_collapsed=data_collapsed%>% -->
+<!--   arrange(Group,Detection_method,Signif_WZA,minp) -->
+
+<!-- openxlsx::write.xlsx(data_collapsed, file = paste0(path,"Candidate_SNPs/GEA_SNPs_hits_genes_annotation_formated_last_version.xlsx"),  -->
+<!--            sheetName = "GEA_Candidates", rowNames=F) -->
+<!-- ``` -->
+
+
+<!-- #Same thing for the GWAS results  -->
+<!-- ```{r} -->
+<!-- r="0.2" -->
+<!-- SIZE=10000 -->
+
+<!-- GWAS_files=intersect(list.files(paste0(path,"Candidate_SNPs"),"lmm_covar",full.names=T),list.files(paste0(path,"Candidate_SNPs"),"Significant_SNPs_Group",full.names=T)) -->
+
+<!-- all_gwas_candidates=data.frame() -->
+<!-- for(j in 1:length(GWAS_files)){ -->
+<!--   snp=read.csv(GWAS_files[j],header=T) -->
+
+<!--   snp$p.values=snp$p_wald -->
+<!--   snp$pos=as.numeric(sub(".*\\:","",sub("\\[.*","",snp$rs))) -->
+<!--   snp$locus=snp$rs -->
+
+<!--   #Only retain the top SNP per window -->
+<!--   snp=snp %>% arrange(p.values) -->
+
+<!--   method=sub(".*0.2_","",sub("_lmm_covar.csv","",basename(GWAS_files[j]))) -->
+<!--   Group=sub(".*SNPs_","",sub("_GQ.*","",basename(GWAS_files[j]))) -->
+
+<!--   #Annotate each individual SNP -->
+<!--   snp_annotation=data.frame() -->
+<!--   for(i in 1:nrow(snp)){ -->
+<!--     close_genes=amil_v3 %>% filter(seqid==snp$chr[i],end>snp$pos[i]-SIZE,start<snp$pos[i]+SIZE) %>% mutate(size=end-start) -->
+
+<!--     #If a gene is known in this region remove redundant information  -->
+<!--     if(nrow(close_genes)>0){ -->
+<!--       #If there are overlaps : multiple annotations of the same gene only keep the longest  -->
+<!--       ir <- IRanges(start = close_genes$start, end = close_genes$end) -->
+<!--       #If they are  less than 550bp appart collapse together  -->
+<!--       red <- reduce(ir, with.revmap = TRUE,min.gapwidth = 500) -->
+<!--       grp <- mcols(red)$revmap -->
+
+<!--       #Prioritize cds that were annotated in the v2 if there is an overlap -->
+<!--       priority <- ifelse(!is.na(close_genes$ID_V2), 1, 0) -->
+
+<!--       keep <- sapply(grp, function(idx) { -->
+<!--     idx[which.max(priority[idx] * 1e6 + width(ir[idx]))]  -->
+<!--     # multiplying priority ensures it outweighs width -->
+<!--   }) -->
+<!--     #keep <- sapply(grp, function(idx) idx[which.max(width(ir[idx]))]) -->
+<!--     collapsed_genes <- close_genes[keep, ] -->
+
+<!--     #We associate these SNPs to their GeneID for future reference -->
+<!--     amil_v2genes=collapsed_genes %>% subset(!is.na(ID_V2)) %>% merge(cds_mapping %>% dplyr::select(RefSeq,GeneID),by.x="ID_V2",by.y="RefSeq")%>% distinct(GeneID,.keep_all = T) -->
+<!--     newgenes=newgenes=collapsed_genes %>% subset(is.na(ID_V2)) %>%    -->
+<!--       mutate( -->
+<!--         UniKB = coalesce(helix_UniKB,mogsa_UniKB) -->
+<!--       ) %>% merge(newcds_mapping,by="UniKB",all.x=T) %>% distinct(GeneID,.keep_all = T) -->
+
+<!--     #Combine the information of these different genes from A.millepora v2 and new annotations  -->
+<!--     if(nrow(amil_v2genes)>0){ -->
+<!--       amil_v2_genes_formated=data.frame(locus=snp$locus[i],p.value=snp$p.values[i],chr=snp$chr[i],pos=snp$pos[i],type=amil_v2genes$type,gene_start=amil_v2genes$start,gene_end=amil_v2genes$end,Notes=amil_v2genes$Note_V2,UniKB=coalesce(amil_v2genes$helix_UniKB,amil_v2genes$mogsa_UniKB),GeneID=amil_v2genes$GeneID,RefSeq_ID=amil_v2genes$ID_V2) -->
+
+<!--     } -->
+<!--     if(nrow(newgenes)>0){ -->
+<!--       newgenes_formated=data.frame(locus=snp$locus[i],p.value=snp$p.values[i],chr=snp$chr[i],pos=snp$pos[i],type=newgenes$type,gene_start=newgenes$start,gene_end=newgenes$end,Notes=newgenes$Note_mogsa,UniKB=coalesce(newgenes$helix_UniKB,newgenes$mogsa_UniKB),GeneID=newgenes$GeneID,RefSeq_ID=newgenes$ID_V2) -->
+<!--     }else{ -->
+<!--       newgenes_formated=data.frame() -->
+<!--     } -->
+
+<!--     annotated_genes=rbind(amil_v2_genes_formated,newgenes_formated) -->
+
+<!--     #Now we will classify the gene as intragenic or intergenic  -->
+<!--     intragenic=annotated_genes %>% subset(gene_start<snp$pos[i] & gene_end>snp$pos[i]) -->
+
+<!--     #If the SNP is intragenic we only report this gene in the output  -->
+<!--     if(nrow(intragenic)>0){ -->
+<!--       final_genes=intragenic %>% mutate(Region="intragenic",Relat_pos=NA,Dist_gene=0) -->
+
+<!--     }else{ -->
+<!--       final_genes=annotated_genes %>% mutate(Region="intergenic",Relat_pos=if_else(gene_start>pos,"BFS","AFE"),Dist_gene=if_else(Relat_pos=="BFS",gene_start-pos,pos-gene_end)) -->
+<!--       #In the contrary case intergenic we report all the genes found in vicinity  -->
+<!--     } -->
+<!--     final_genes$Group=Group -->
+<!--     final_genes$Detection_method=method -->
+<!--     snp_annotation=rbind(snp_annotation,final_genes) -->
+<!--   } -->
+<!--   } -->
+
+<!--   #Now remove redundant information when the same gene is identified multiple times because it contains several associated SNPs  -->
+<!--   snp_annotation=snp_annotation %>% group_by(GeneID,gene_start,gene_end) %>% mutate(Nsignif_SNPs=n_distinct(locus),minp=min(p.value)) -->
+
+<!--   snp_annotation=snp_annotation %>% distinct(GeneID,gene_start,gene_end,.keep_all = T) -->
+<!--   all_gwas_candidates=rbind(all_gwas_candidates,snp_annotation) -->
+<!-- } -->
+<!-- ``` -->
+
+<!-- #Annotate candidate genes using the transcriptomic meta-analysis  -->
+<!-- #Since alternative splicing can lead to multiple annotated transcripts at the same loci we keep those for which  -->
+<!-- #one of the transcript is down or upregulated -->
+<!-- ```{r} -->
+
+<!-- all_gwas_candidates$allStressStudies_q=NA -->
+<!-- all_gwas_candidates$allStressStudies_lfc=NA -->
+<!-- for(i in 1:nrow(all_gwas_candidates)){ -->
+<!--   if(!is.na(all_gwas_candidates$GeneID[i])){ -->
+<!--     locus=cds_mapping %>% mutate(Dixon_ID=sub("Acropora_millepora_","Amillepora",assemblyID)) %>% subset(GeneID==all_gwas_candidates$GeneID[i]) %>% merge(dixon %>% dplyr::select(gene,allStressStudies_lfc,allStressStudies_q),by.x="Dixon_ID",by.y="gene",all.x=T) %>% subset(!is.na(allStressStudies_q)) %>% arrange(allStressStudies_q) %>% slice_head(n=1) -->
+
+<!--     if(nrow(locus)>0){ -->
+<!--       all_gwas_candidates$allStressStudies_q[i]=locus$allStressStudies_q -->
+<!--       all_gwas_candidates$allStressStudies_lfc[i]=locus$allStressStudies_lfc -->
+<!--   } -->
+<!--   } -->
+<!-- } -->
+
+<!-- all_gwas_candidates=all_gwas_candidates %>% mutate(DGE=if_else(is.na(allStressStudies_q),NA,if_else(allStressStudies_q<0.01 & allStressStudies_lfc>0,"+",if_else(allStressStudies_q<0.01 & allStressStudies_lfc<0,"-","ns")))) -->
+<!-- ``` -->
+
+<!-- #Final reshaping of the data for saving  -->
+<!-- ```{r} -->
+<!-- all_gwas_candidates=all_gwas_candidates %>% arrange(Detection_method,Group,p.value,gene_start) -->
+
+
+<!-- data_collapsed <- all_gwas_candidates %>% mutate(Relat_pos_long=paste0(Dist_gene," ",Relat_pos)) %>%  -->
+<!--   group_by(Group, Detection_method, chr,Nsignif_SNPs, pos, Region,minp) %>% -->
+<!--   summarise( -->
+<!--     ngenes = length(unique(GeneID)), -->
+<!--     IDs           = paste(GeneID, collapse = "/"), -->
+<!--     gene_start    = paste(gene_start, collapse = "/"), -->
+<!--     gene_end      = paste(gene_end, collapse = "/"), -->
+<!--     Relat_pos     = paste(Relat_pos_long, collapse = "/"), -->
+<!--     Notes         = paste(Notes, collapse = "/"), -->
+<!--     DGE           = paste(DGE, collapse = "/"), -->
+<!--     UniprotKB     =paste(UniKB, collapse = "/"), -->
+<!--     .groups       = "drop" -->
+<!--   ) -->
+
+<!-- data_collapsed=data_collapsed%>% -->
+<!--   arrange(Group,Detection_method,minp) -->
+
+<!-- openxlsx::write.xlsx(data_collapsed, file = paste0(path,"Candidate_SNPs/GWAS_SNPs_hits_genes_annotation_formated_last_version.xlsx"),  -->
+<!--            sheetName = "GEA_Candidates", rowNames=F) -->
+<!-- ``` -->

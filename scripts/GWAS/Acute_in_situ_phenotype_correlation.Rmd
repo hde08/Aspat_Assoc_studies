@@ -454,3 +454,79 @@ both_metric_plot=plots[["ED25_raw"]]/plots[["6C_BLUE"]]
 ggsave(both_metric_plot,filename=paste0(figpath,"In_situ_phenotypes_Chlorophyll_ED25_BLUE_6C_correlations_site_centered.png"),width=30,height=20,dpi=320)
 ```
 
+#Correlation between BLUE +6C and ED25 for acute chlorophyll 
+```{r}
+trait="Chlorophyll"
+
+Group_colors=c("#724b5e","#ed6b5e","#bfbff1","#feaf88")
+names(Group_colors)=c("Group1","Group2","Group3","Group4")
+
+
+
+plots=list()
+for(Group in c("Group1","Group2","Group3")){
+  
+  ed25=read.table(paste0(path,"Phenotypic_data/",trait,"_","ED25_raw","_",Group,".txt"),header=T)
+  
+  blue=read.table(paste0(path,"Phenotypic_data/",trait,"_","6C_BLUE","_",Group,".txt"),header=T)
+  
+  pheno=ed25 %>% subset(Phenotype!=-9) %>% filter(!IID %in% c("RRAP_ECT01_2022_Aspat_CBLM_1634","RRAP_ECT01_2022_Aspat_FITR_1683") ) %>% mutate(ED25=Phenotype) %>% 
+    merge(blue %>% subset(Phenotype!=-9) %>% mutate(BLUE=Phenotype) %>% dplyr::select(IID,BLUE),by="IID") %>% mutate(Group=Group)
+  N_pheno=nrow(pheno) 
+  
+  corplot=pheno %>%
+        ggplot(aes(x=BLUE,y=ED25,color=Group))+
+        geom_point(size = 5,alpha=1) +
+        geom_smooth(method='lm', formula= y~x,size=1.5) + 
+        theme_classic()+
+        labs(x="BLUE +6C",y="ED25")+
+        theme(axis.text.x=element_text(size=30,color="black"),
+              axis.text.y=element_text(size=30,color="black"),
+              axis.title.x = element_text(size=30,color="black"),
+              axis.title.y = element_text(size=30,color="black",margin = margin(t = 0, r = 15, b = 0, l = 0)),
+              legend.text=element_text(size=25,color="black"),
+              legend.position ="none",
+              legend.background = element_rect(fill = "transparent"),
+              panel.background = element_rect(colour = "transparent", size=1.5),
+              strip.text=element_text(size=30,color="black"),
+              strip.background = element_rect(fill="white",color="black"),
+              axis.ticks.length = unit(0.3, "cm"),
+              axis.ticks = element_line(size = 1),
+              legend.key.width =  unit(1,"cm"))+
+        stat_cor(
+        show.legend = F,
+        method = "pearson",
+        label.x.npc = "left",
+        label.y.npc = "bottom",
+        color="black",
+        size = 10,
+        digits = 3,
+        aes(label = paste(
+          ..r.label..,  # correlation coefficient
+          ..p.label..,  # p-value
+          sep = "~`,`~"
+        ))
+      )+
+    annotate("text",
+             x = -Inf,
+             y = 30, 
+             hjust = -0.1,
+             label = paste0("Sample size =",N_pheno,"\n" ),
+             size=10)+
+        labs(color="")+scale_color_manual(values=Group_colors)
+ 
+  
+  plots[[Group]]=corplot
+}
+
+
+total_plot=cowplot::ggdraw() +
+    draw_plot(plots[["Group1"]],x=0.01,y=0,width=0.32,height=1) +
+    draw_plot(plots[["Group2"]],x=0.33,y=0,width=0.32,height=1) +
+    draw_plot(plots[["Group3"]],x=0.66,y=0,width=0.32,height=1) +
+    draw_plot_label(label=c("A","B","C"),x=c(0,0.33,0.66),y=c(1,1,1),size=40)+ 
+    theme(legend.key.width =unit(5,"cm"),plot.background = element_rect(fill="white",color="transparent"))
+  
+ggsave(total_plot,filename=paste0(figpath,"Chlorophyll_ED25_BLUE_6C_correlations.png"),width=30,height=12,dpi=320)
+```
+

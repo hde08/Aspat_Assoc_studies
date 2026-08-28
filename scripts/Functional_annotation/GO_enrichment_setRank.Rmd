@@ -1,5 +1,5 @@
 ---
-title: "Figure_1_sampling_map"
+title: "GO enrichment analysis using setRank"
 author: "Hugo DENIS"
 date: "2025-07-19"
 output: html_document
@@ -9,7 +9,7 @@ output: html_document
 knitr::opts_chunk$set(echo = TRUE)
 ```
 
-```{r}
+```{r load packages}
 library(ggplot2)
 library(dplyr)
 library(cowplot)
@@ -18,419 +18,327 @@ library(ggpubr)
 library(ggpmisc)
 library(data.table)
 library(stringr)
+library(XML)
 library(SetRank)
 library(IRanges)
 library(GOSemSim)
+library(GO.db)
+library(AnnotationDbi)
+library(ontologyIndex)
 ```
 
 #Import data
 ```{r}
-path="C:/Users/Hugo/Documents/Data/3rd_manuscript_data/"
-figpath="C:/Users/Hugo/Documents/Figures/3rd_manuscript_figures/"
+ref_path="/home/hdenis/Github/Aspat_Assoc_studies/data/Ref_genomes/"
+path="/home/hdenis/Github/Aspat_Assoc_studies/results/gwas/"
+outpath="/home/hdenis/Github/Aspat_Assoc_studies/results/functional_annotations/gwas_GO_enrichment/"
 
-#Annotation of coding sequences
-amil_v3=readRDS(paste0(path,"Reference_genome/Annot_V3.3.rds"))
+#Load GO terms associated with Amil_v3 conding sequences annotated using Interproscan 
+ipr=fread(paste0(ref_path,"Amil_scaffolds_final_v3_proteins_GO_annotation.tsv"),sep="\t",header=F,quote="")
+colnames(ipr) <- c(
+    "protein_id",
+    "sequence_md5",
+    "sequence_length",
+    "analysis",
+    "signature_accession",
+    "signature_description",
+    "start",
+    "end",
+    "score",
+    "status",
+    "date",
+    "interpro_accession",
+    "interpro_description",
+    "go_terms",
+    "pathways"
+)
+ipr=data.frame(ipr)
 
-#Load the mapping of original IDs to RefSeq IDs
-cds_mapping=read.table(paste0(path,"GO_data/NCBI_REFseq_assemblyID_mapping.txt"),header=T)
+#Load annotated GTF file from Amil_v3
+gtf_genes=read.csv(paste0(ref_path,"Amil_scaffolds_final_v3_gtf_formatted.csv"),header=T)
 
-#Mapping of other UniKB (not in A.millepora v2) to NCBI GeneID
-newcds_mapping=read.table(paste0(path,"GO_data/newgenes_amilv2_NCBI.txt"),header=T)
-
-#Correspondence of NCBI gene ID with GO terms 
-gene2go_amil_v2=data.table::fread(paste0(path,"GO_data/gene2go_amillepora_full.txt"),header=T)
-
-#Go terms for new identified cds
-gene2go_newgenes_v3=data.table::fread(paste0(path,"GO_data/gene2go_newgenes_amilv3_full.txt"),header=T,sep="\t")
-
-a=data.table::fread(paste0(path,"GO_data/NCBI_REFseq_mapping.txt"),header=T)
+#Load GO hiearchy 
+go=get_ontology(paste0(ref_path,"go-basic.obo"),extract_tags="everything")
 ```
 
-#Prepare collection of GO terms for SetRank
-
-#Here we used the gene2go from A.millepora v2 reference genome and we add to the background the other cds identified in A.millepora v3 reference genome that were annotated using helixer/mogsa and linked to their GO terms 
+#Function to propagate GO terms to ancestors 
 ```{r}
-#Prepare the dataframe for genes in v2
-annotab=gene2go_amil_v2[,c("GeneID","GO_ID","GO_term")]
-annotab=cbind(annotab,data.frame(dbName="GOmf",description="-"))
-colnames(annotab) = c('geneID', 'termID', 'termName', 'dbName', 'description')
+get_all_ancestors <- function(go_id, ontology){
+    
+    # if GO term not in ontology
+    if(!go_id %in% names(ontology$parents)){
+        return(go_id)
+    }
+    
+    parents <- ontology$parents[[go_id]]
+    
+    if(length(parents)==0){
+        return(go_id)
+    }
+    
+    unique(
+        c(
+            go_id,
+            parents,
+            unlist(
+                lapply(
+                    parents,
+                    get_all_ancestors,
+                    ontology=ontology
+                )
+            )
+        )
+    )
+}
+```
 
-#Same for genes in v3
-annotab_v3=gene2go_newgenes_v3[,c("ID","GO_ID","GO_term")]
-annotab_v3=cbind(annotab_v3,data.frame(dbName="GOmf",description="-"))
-colnames(annotab_v3) = c('geneID', 'termID', 'termName', 'dbName', 'description')
 
-annotab_all=rbind(annotab,annotab_v3)
+#Prepare collection of GO terms for SetRank
+#Here we used the GO terms of molecular function annotated for the A.millepora v3 reference genome coding sequences using Interproscan
+```{r}
+#Format Gene/ Go-term data table 
+ipr_GO <- ipr %>%
+    filter(go_terms != "-") %>%
+    dplyr::select(protein_id, go_terms) %>%
+    mutate(go_terms = str_remove_all(go_terms, "\\(.*?\\)")) %>%
+    separate_rows(go_terms, sep="\\|") %>%
+    dplyr::rename(
+        protein_id = protein_id,
+        GO_ID = go_terms
+    ) %>%
+  distinct(protein_id,GO_ID,.keep_all = T)
+
+#Reformat transcriptID to Gene ID
+ipr_GO$geneID=sub("rna-","",sub("-R.*","",ipr_GO$protein_id))
+
+#Remove redundant genes-GO pairs
+ipr_GO <- ipr_GO %>%
+    distinct(geneID, GO_ID, .keep_all = TRUE)
+
+#Propagate GO terms to all ancestors 
+go_terms_unique=unique(ipr_GO$GO_ID)
+
+go_propagated=lapply(go_terms_unique,get_all_ancestors,ontology=go)
+
+# Add original GO IDs as names and convert to table format 
+names(go_propagated) <- go_terms_unique
+go_propagated <- do.call(
+    rbind,
+    lapply(
+        names(go_propagated),
+        function(x){
+            data.frame(
+                GO_ID = x,
+                ancestor_GO = go_propagated[[x]]
+            )
+        }
+    )
+)
+
+
+#Expand gene annotations to all ancestors
+ipr_GO_prop=ipr_GO %>% left_join(go_propagated,by="GO_ID") %>% dplyr::select(geneID,GO_ID=ancestor_GO) %>% distinct()
+
+
+#Retrieve GO terms associated with the ID using GO.db
+go_info <- AnnotationDbi::select(
+    GO.db,
+    keys = unique(ipr_GO_prop$GO_ID),
+    columns = c("TERM", "ONTOLOGY"),
+    keytype = "GOID"
+)
+
+#Add the terms information
+ipr_GO_prop <- ipr_GO_prop %>%
+    left_join(go_info, by = c("GO_ID" = "GOID"))
+
+#Select GO for Biological processes
+ipr_GO_prop=ipr_GO_prop %>% filter(ONTOLOGY=="BP") %>% dplyr::select(geneID,GO_ID,TERM) %>% distinct()
+
+#Remove highly redundant GO terms with >1000 genes
+go_size <- ipr_GO_prop %>%
+    count(GO_ID = GO_ID, name="nGenes")
+
+ipr_GO_prop_filtered <- ipr_GO_prop %>%
+    left_join(go_size, by="GO_ID") %>%
+    filter(
+        nGenes <= 1000
+    ) %>% dplyr::select(geneID,GO_ID,TERM) %>% distinct()
+
+#Prepare the dataframe for setRank
+ipr_GO_prop_filtered=cbind(ipr_GO_prop_filtered[,c("geneID","GO_ID","TERM")],data.frame(dbName="GObp",description="-"))
+colnames(ipr_GO_prop_filtered)=c('geneID', 'termID', 'termName', 'dbName', 'description')
 
 #Create and save the collection 
 options(mc.cores=3)
-collection = buildSetCollection(annotab_all)
+collection = buildSetCollection(ipr_GO_prop_filtered)
 
 #Save collection 
-save(collection, file=paste0(path,'GO_data/Gene2GOcollection.rda'))
-
-load(paste0(path,'GO_data/Gene2GOcollection.rda'))
+save(collection, file=paste0(ref_path,'Amil_scaffolds_final_v3_Gene2GOcollection_propagated.rda'))
 ```
 
-#Annotate top SNPs for a given population and association study 
-#To reduce the computation time, only SNP with a non-adjusted p-value < 0.05 are used 
-
-#First we do it for the GEA
-#To reduce the computation time, only SNP with a non-adjusted p-value < 0.01 are used 
+#Correct the collection to retain only genes that are represented in the different datasets 
+#Genes that have at least one represented SNP Xbp appart 
 ```{r}
-library(GenomicRanges)
-
-Group="1"
-type="RDA"
-#type="pRDA_host_pcs"
 GQ="15"
-r="0.2"
-rda=read.table(paste0(path,"RDA_results/RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,".txt"),header=T) %>% mutate(pos=as.numeric(sub(".*:","",sub("\\[.*","",locus))),chr=sub(":.*","",locus)) %>% subset(p.values<0.02)  %>% arrange(p.values)
+Group="1"
 
-#Annotate SNPs with genes in their proximity 
-r="0.2"
+trait_metric="Chlorophyll_ED25_raw"
+model="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"
+
+snp=fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_Group",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_",model,".assoc.txt"),header=T) 
+snp=snp %>% dplyr::rename(pos=ps)
+snp_dt=as.data.table(snp)
+
 SIZE=10000
 
-#First for each SNP find the genes located within +/- 10kb of their position
-genes_significance=data.frame()
-for(i in 1:nrow(rda)){
-  close_genes=amil_v3 %>% filter(seqid==rda$chr[i],end>rda$pos[i]-SIZE,start<rda$pos[i]+SIZE) %>% mutate(size=end-start)
-  
-  #If a gene is known in this region 
-  if(nrow(close_genes)>0){
-      #Test whether SNP is in a gene
-    inGene=any(close_genes$start <= rda$pos[i] & close_genes$end >= rda$pos[i])
-    
-    #To avoid introducing a bias we retain all genes within this window, even if the SNP is intragenic 
-    
-    #If there are overlaps : multiple annotations of the same gene only keep the longest 
-    ir <- IRanges(start = close_genes$start, end = close_genes$end)
-    red <- reduce(ir, with.revmap = TRUE)
-    grp <- mcols(red)$revmap
-    
-    #Prioritize cds that were annotated in the v2 if there is an overlap
-    priority <- ifelse(!is.na(close_genes$ID_V2), 1, 0)
-    
-    keep <- sapply(grp, function(idx) {
-  idx[which.max(priority[idx] * 1e6 + width(ir[idx]))] 
-  # multiplying priority ensures it outweighs width
-})
-    #keep <- sapply(grp, function(idx) idx[which.max(width(ir[idx]))])
-    collapsed_genes <- close_genes[keep, ]
-    
-    #Remove CDS that completely lack annotation from either helixer or mogsa
-    collapsed_genes=collapsed_genes %>% filter(!is.na(helix_UniKB) | !is.na(mogsa_UniKB) | !is.na(ID_V2))
-    
-    #If they are not all missing
-    if(nrow(collapsed_genes)>0){
-       #1.Get the corresponding NCBI GeneID for genes in the v2
-      amil_v2genes=collapsed_genes %>% subset(!is.na(ID_V2)) %>% merge(cds_mapping %>% dplyr::select(RefSeq,GeneID) %>% distinct(RefSeq,GeneID),by.x="ID_V2",by.y="RefSeq")
-      
-      #If multiple CDS are present from the same locus, retain only one version of the GeneID
-      amil_v2genes=amil_v2genes %>% distinct(GeneID,.keep_all = T)
-      
-      #2.For genes not in the v2 get their GeneID from the custom file 
-      newgenes=collapsed_genes %>% subset(is.na(ID_V2)) %>%   
-      mutate(
-        UniKB = coalesce(mogsa_UniKB, helix_UniKB)
-      ) %>% merge(newcds_mapping,by="UniKB") %>% distinct(GeneID,.keep_all = T)
-      
-      #3. Merge everything together, with the information necessary for SetRank
-      if(nrow(amil_v2genes)>0 | nrow(newgenes)>0){
-        gene_info=data.frame(locus=rda$locus[i],q.values=rda$q.values[i],GeneID=c(amil_v2genes$GeneID,newgenes$GeneID))
-      }
-      
-      
-      #Add to the rest of the data
-      genes_significance=rbind(genes_significance,gene_info)
-      
-      
-      
-    }
-    
-   
-  }
-}
+gtf_dt=as.data.table(gtf_genes %>% filter(!is.na(start) & !is.na(end)))
 
-#Save the result 
-saveRDS(genes_significance,paste0(path,"GO_data/Genes_pVal_0.01_Group",Group,"_GQ",GQ,"_",type,"_v2.rds"))
+
+#Create SNP interval 
+snp_dt[, `:=`(
+    start_snp = pos - SIZE,
+    end_snp   = pos + SIZE
+)]
+
+# Create gene intervals
+gtf_dt[, `:=`(
+    start_gene = start,
+    end_gene   = end
+)]
+
+# Required keys for foverlaps
+setkey(gtf_dt, chr, start_gene, end_gene)
+
+#Find overlap 
+snp_gene_overlap <- foverlaps(
+    snp_dt,
+    gtf_dt,
+    by.x = c("chr", "start_snp", "end_snp"),
+    by.y = c("chr", "start_gene", "end_gene"),
+    nomatch = NULL
+)
+
+# Genes represented by at least one SNP within +/- 10 kb
+represented_genes <- unique(snp_gene_overlap$gene_id)
+
+# Filter GO annotation to represented genes only
+ipr_GO_prop_filtered_represented <- ipr_GO_prop_filtered %>%
+    filter(geneID %in% represented_genes)
+
+# Build SetRank collection
+collection <- buildSetCollection(ipr_GO_prop_filtered_represented)
+
+#Save collection 
+save(collection, file=paste0(ref_path,'Amil_scaffolds_final_v3_Gene2GOcollection_propagated_represented_genes_Group',Group,'_GQ',GQ,"_",SIZE,'bp.rda'))
 ```
 
 
-#Annotate top SNPs for a given population and association study 
-#To reduce the computation time, only SNP with a non-adjusted p-value < 0.05 are used 
+#Annotate genes in vicinity of top SNPs with their GO terms for a given association study for population and trait/env 
 
-#Second do it for the GWAS 
-#To reduce the computation time, only SNP with a non-adjusted p-value < 0.01 are used 
+#for a given population and trait/env association study 
+#To reduce the computation time, only top 1k SNPs are used 
+
 ```{r}
-library(GenomicRanges)
-
-Group="1"
-type="RDA"
-#type="pRDA_host_pcs"
 GQ="15"
-r="0.2"
-rda=read.table(paste0(path,"RDA_results/RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,".txt"),header=T) %>% mutate(pos=as.numeric(sub(".*:","",sub("\\[.*","",locus))),chr=sub(":.*","",locus)) %>% subset(p.values<0.02)  %>% arrange(p.values)
+Group="2"
 
-#Annotate SNPs with genes in their proximity 
-r="0.2"
+trait_metric="Chlorophyll_ED25_raw"
+model="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"
+model="lmm_covar_Symb_PCo2_Symb_PCo3"
+
+# model="lmm_covar_Symb_PCo2_Symb_PCo3"
+# 
+# trait_metric="In_situ_mortality_binary"
+# model="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"
+# # 
+# trait_metric="In_situ_MIG_raw"
+# model="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"
+
+#Annotate the SNPs with genes in their vicinity 
+snp=read.table(paste0(path,"top_hits/","aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_Group",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_",model,"_top1k.txt"),header=T)
+
+# snp=fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_Group",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_",model,".assoc.txt"),header=T) %>% subset(p_wald<0.01)
+# snp=data.frame(snp)
+# snp=snp %>% dplyr::rename(pos=ps)
+
+
 SIZE=10000
 
-#First for each SNP find the genes located within +/- 10kb of their position
-genes_significance=data.frame()
-for(i in 1:nrow(rda)){
-  close_genes=amil_v3 %>% filter(seqid==rda$chr[i],end>rda$pos[i]-SIZE,start<rda$pos[i]+SIZE) %>% mutate(size=end-start)
+snp_annotation=data.frame()
+  for(i in 1:nrow(snp)){
+    close_genes=gtf_genes %>% filter(chr==snp$chr[i],end>snp$pos[i]-SIZE,start<snp$pos[i]+SIZE)
+    
+    snp_sub=snp[i,]
+    snp_sub=cbind(
+    snp_sub[rep(1, nrow(close_genes)), ],
+    close_genes %>%
+        dplyr::select(start, end, gene_id)
+)
   
-  #If a gene is known in this region 
-  if(nrow(close_genes)>0){
-      #Test whether SNP is in a gene
-    inGene=any(close_genes$start <= rda$pos[i] & close_genes$end >= rda$pos[i])
+    snp_annotation=rbind(snp_annotation,snp_sub)
     
-    #To avoid introducing a bias we retain all genes within this window, even if the SNP is intragenic 
-    
-    #If there are overlaps : multiple annotations of the same gene only keep the longest 
-    ir <- IRanges(start = close_genes$start, end = close_genes$end)
-    red <- reduce(ir, with.revmap = TRUE)
-    grp <- mcols(red)$revmap
-    
-    #Prioritize cds that were annotated in the v2 if there is an overlap
-    priority <- ifelse(!is.na(close_genes$ID_V2), 1, 0)
-    
-    keep <- sapply(grp, function(idx) {
-  idx[which.max(priority[idx] * 1e6 + width(ir[idx]))] 
-  # multiplying priority ensures it outweighs width
-})
-    #keep <- sapply(grp, function(idx) idx[which.max(width(ir[idx]))])
-    collapsed_genes <- close_genes[keep, ]
-    
-    #Remove CDS that completely lack annotation from either helixer or mogsa
-    collapsed_genes=collapsed_genes %>% filter(!is.na(helix_UniKB) | !is.na(mogsa_UniKB) | !is.na(ID_V2))
-    
-    #If they are not all missing
-    if(nrow(collapsed_genes)>0){
-       #1.Get the corresponding NCBI GeneID for genes in the v2
-      amil_v2genes=collapsed_genes %>% subset(!is.na(ID_V2)) %>% merge(cds_mapping %>% dplyr::select(RefSeq,GeneID) %>% distinct(RefSeq,GeneID),by.x="ID_V2",by.y="RefSeq")
-      
-      #If multiple CDS are present from the same locus, retain only one version of the GeneID
-      amil_v2genes=amil_v2genes %>% distinct(GeneID,.keep_all = T)
-      
-      #2.For genes not in the v2 get their GeneID from the custom file 
-      newgenes=collapsed_genes %>% subset(is.na(ID_V2)) %>%   
-      mutate(
-        UniKB = coalesce(mogsa_UniKB, helix_UniKB)
-      ) %>% merge(newcds_mapping,by="UniKB") %>% distinct(GeneID,.keep_all = T)
-      
-      #3. Merge everything together, with the information necessary for SetRank
-      if(nrow(amil_v2genes)>0 | nrow(newgenes)>0){
-        gene_info=data.frame(locus=rda$locus[i],q.values=rda$q.values[i],GeneID=c(amil_v2genes$GeneID,newgenes$GeneID))
-      }
-      
-      
-      #Add to the rest of the data
-      genes_significance=rbind(genes_significance,gene_info)
-      
-      
-      
-    }
-    
-   
   }
-}
 
-#Save the result 
-saveRDS(genes_significance,paste0(path,"GO_data/Genes_pVal_0.01_Group",Group,"_GQ",GQ,"_",type,"_v2.rds"))
+#Arrange genes by their minimum p.values and remove duplicates 
+geneset = snp_annotation %>% arrange(p_wald) %>% distinct(gene_id,.keep_all=T) %>% dplyr::select(gene_id,p_wald)
 ```
 
-
-
-#Alternative version using only intragenic SNPs
-```{r}
-
-Group="1"
-type="RDA"
-#type="pRDA_host_pcs"
-GQ="15"
-r="0.2"
-rda=read.table(paste0(path,"RDA_results/RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,".txt"),header=T) %>% mutate(pos=as.numeric(sub(".*:","",sub("\\[.*","",locus))),chr=sub(":.*","",locus)) %>% subset(p.values<0.02)  %>% arrange(p.values)
-
-#Annotate SNPs with genes in their proximity 
-r="0.2"
-SIZE=0
-
-#First for each SNP find the genes located within +/- 10kb of their position
-genes_significance=data.frame()
-for(i in 1:nrow(rda)){
-  close_genes=amil_v3 %>% filter(seqid==rda$chr[i],end>rda$pos[i]-SIZE,start<rda$pos[i]+SIZE) %>% mutate(size=end-start)
-  
-  #If a gene is known in this region 
-  if(nrow(close_genes)>0){
-      #Test whether SNP is in a gene
-    inGene=any(close_genes$start <= rda$pos[i] & close_genes$end >= rda$pos[i])
-    
-    #To avoid introducing a bias we retain all genes within this window, even if the SNP is intragenic 
-    
-    #If there are overlaps : multiple annotations of the same gene only keep the longest 
-    ir <- IRanges(start = close_genes$start, end = close_genes$end)
-    red <- reduce(ir, with.revmap = TRUE)
-    grp <- mcols(red)$revmap
-    
-    #Prioritize cds that were annotated in the v2 if there is an overlap
-    priority <- ifelse(!is.na(close_genes$ID_V2), 1, 0)
-    
-    keep <- sapply(grp, function(idx) {
-  idx[which.max(priority[idx] * 1e6 + width(ir[idx]))] 
-  # multiplying priority ensures it outweighs width
-})
-    #keep <- sapply(grp, function(idx) idx[which.max(width(ir[idx]))])
-    collapsed_genes <- close_genes[keep, ]
-    
-    #Remove CDS that completely lack annotation from either helixer or mogsa
-    collapsed_genes=collapsed_genes %>% filter(!is.na(helix_UniKB) | !is.na(mogsa_UniKB) | !is.na(ID_V2))
-    
-    #If they are not all missing
-    if(nrow(collapsed_genes)>0){
-       #1.Get the corresponding NCBI GeneID for genes in the v2
-      amil_v2genes=collapsed_genes %>% subset(!is.na(ID_V2)) %>% merge(cds_mapping %>% dplyr::select(RefSeq,GeneID) %>% distinct(RefSeq,GeneID),by.x="ID_V2",by.y="RefSeq")
-      
-      #If multiple CDS are present from the same locus, retain only one version of the GeneID
-      amil_v2genes=amil_v2genes %>% distinct(GeneID,.keep_all = T)
-      
-      #2.For genes not in the v2 get their GeneID from the custom file 
-      newgenes=collapsed_genes %>% subset(is.na(ID_V2)) %>%   
-      mutate(
-        UniKB = coalesce(mogsa_UniKB, helix_UniKB)
-      ) %>% merge(newcds_mapping,by="UniKB") %>% distinct(GeneID,.keep_all = T)
-      
-      #3. Merge everything together, with the information necessary for SetRank
-      if(nrow(amil_v2genes)>0 | nrow(newgenes)>0){
-        gene_info=data.frame(locus=rda$locus[i],q.values=rda$q.values[i],GeneID=c(amil_v2genes$GeneID,newgenes$GeneID))
-      }
-      
-      
-      #Add to the rest of the data
-      genes_significance=rbind(genes_significance,gene_info)
-      
-      
-      
-    }
-    
-   
-  }
-}
-
-#Save the result 
-saveRDS(genes_significance,paste0(path,"GO_data/Genes_pVal_0.01_Group",Group,"_GQ",GQ,"_",type,"_intragenic.rds"))
-```
-
-
-#Perform the SetRank GO enrichment analysis for a given set of markers 
+#Perform the SetRank GO enrichment analysis
 ```{r}
 #Load collection 
-load(paste0(path,'GO_data/Gene2GOcollection.rda'))
-
-#Load a set of top significant genes
-geneset=readRDS(paste0(path,"GO_data/Genes_pVal_0.01_Group",Group,"_GQ",GQ,"_",type,"_intragenic.rds"))
-
-#Remove genes if there are multiple SNPs found within it and order by q.values
-geneset=geneset %>% arrange(q.values) %>% distinct(GeneID,.keep_all=T)
+load(paste0(ref_path,'Amil_scaffolds_final_v3_Gene2GOcollection_propagated_represented_genes_Group',Group,'_GQ',GQ,"_",SIZE,'bp.rda'))
 
 # set p-value and q-value threshold for enrichment analysis
-pt = 0.01 
-qt = 0.1
+pt = 0.01
+qt = 0.05
 
 options(mc.cores=3)
 #Run the SetRank analysis 
-enrichmentSR = setRankAnalysis(geneset$GeneID, collection, use.ranks = T, setPCutoff = pt, fdrCutoff = qt)
-exportSingleResult(network = enrichmentSR, selectedGenes = geneset$GeneID, collection = collection, networkName = paste0('setrank_Group',Group,"_GQ",GQ,"_",type,"_intragenic"),IDConverter = NULL, outputPath = paste0(path,'GO_data/'))
+enrichmentSR = setRankAnalysis(geneset$gene_id, collection, use.ranks = T, setPCutoff = pt, fdrCutoff = qt)
+
+exportSingleResult(network = enrichmentSR,
+                   selectedGenes = geneset$gene_id,
+                   collection = collection,
+                   networkName = paste0("aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_Group",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_",model,"_",SIZE,"bp"),
+                   IDConverter = NULL,
+                   outputPath = outpath)
+
+#Print result
+description <- igraph::V(enrichmentSR)$description
+name <- igraph::V(enrichmentSR)$name
+
+data.frame(
+    GO_ID = name,
+    Description = description
+)
 ```
 
-#Second do it for the GWAS results 
+#Test whether filtering SNPs by significant windows (to limit the effect of genotyping errors) changes the resuls
 ```{r}
-Group="1"
-GQ="15"
-trait="Chl_ED50_quantile_normalized"
-#trait="In_situ_mortality_binary"
-model="lmm_covar"
+SIZE=5000
 
-r="0.2"
-SIZE=10000
+bed=read.table(paste0(ref_path,"Amil_scaffolds_final_v3_windows_",SIZE,"bp.bed"),col.names=c("chr","window_start","window_end","gene"))
 
-gemma=data.table::fread(paste0(path,"GWAS_results/Group",Group,"_GQ",GQ,"_relat",r,"_",trait,"_",model,".assoc.txt")) %>% subset(p_wald<0.02)
+wza=read.csv(paste0(path,"WZA/","GWAS_Group",Group,"_GQ",GQ,"_",trait_metric,"_",model,"_WZA_",SIZE,"bp.csv"),header=T)
+wza$Z_qVal=p.adjust(wza$Z_pVal,method="BH")
+wza=wza %>% 
+  merge(bed %>% dplyr::select(gene,window_start,window_end,chr),by="gene") %>%
+  subset(Z_qVal<0.5)
 
-#First for each SNP find the genes located within +/- 10kb of their position
-genes_significance=data.frame()
-for(i in 1:nrow(gemma)){
-  close_genes=amil_v3 %>% filter(seqid==gemma$chr[i],end>gemma$ps[i]-SIZE,start<gemma$ps[i]+SIZE) %>% mutate(size=end-start)
-  
-  #If a gene is known in this region 
-  if(nrow(close_genes)>0){
-      #Test whether SNP is in a gene
-    inGene=any(close_genes$start <= rda$pos[i] & close_genes$end >= rda$pos[i])
-    
-    #To avoid introducing a bias we retain all genes within this window, even if the SNP is intragenic 
-    
-    #If there are overlaps : multiple annotations of the same gene only keep the longest 
-    ir <- IRanges(start = close_genes$start, end = close_genes$end)
-    red <- reduce(ir, with.revmap = TRUE)
-    grp <- mcols(red)$revmap
-    
-    #Prioritize cds that were annotated in the v2 if there is an overlap
-    priority <- ifelse(!is.na(close_genes$ID_V2), 1, 0)
-    
-    keep <- sapply(grp, function(idx) {
-  idx[which.max(priority[idx] * 1e6 + width(ir[idx]))] 
-  # multiplying priority ensures it outweighs width
-})
-    #keep <- sapply(grp, function(idx) idx[which.max(width(ir[idx]))])
-    collapsed_genes <- close_genes[keep, ]
-    
-    #Remove CDS that completely lack annotation from either helixer or mogsa
-    collapsed_genes=collapsed_genes %>% filter(!is.na(helix_UniKB) | !is.na(mogsa_UniKB) | !is.na(ID_V2))
-    
-    #If they are not all missing
-    if(nrow(collapsed_genes)>0){
-       #1.Get the corresponding NCBI GeneID for genes in the v2
-      amil_v2genes=collapsed_genes %>% subset(!is.na(ID_V2)) %>% merge(cds_mapping %>% dplyr::select(RefSeq,GeneID) %>% distinct(RefSeq,GeneID),by.x="ID_V2",by.y="RefSeq")
-      
-      #If multiple CDS are present from the same locus, retain only one version of the GeneID
-      amil_v2genes=amil_v2genes %>% distinct(GeneID,.keep_all = T)
-      
-      #2.For genes not in the v2 get their GeneID from the custom file 
-      newgenes=collapsed_genes %>% subset(is.na(ID_V2)) %>%   
-      mutate(
-        UniKB = coalesce(mogsa_UniKB, helix_UniKB)
-      ) %>% merge(newcds_mapping,by="UniKB") %>% distinct(GeneID,.keep_all = T)
-      
-      #3. Merge everything together, with the information necessary for SetRank
-      if(nrow(amil_v2genes)>0 | nrow(newgenes)>0){
-        gene_info=data.frame(locus=rda$locus[i],q.values=rda$q.values[i],GeneID=c(amil_v2genes$GeneID,newgenes$GeneID))
-        #Add to the rest of the data
-        genes_significance=rbind(genes_significance,gene_info)
-      }
-      
-    }
-    
-   
-  }
-}
+snp_annotation_filtered=snp_annotation %>%
+    inner_join(
+        wza,
+        by = join_by(
+            chr,
+            between(pos, window_start, window_end)
+        )
+    )
 
-#Save the result 
-saveRDS(genes_significance,paste0(path,"GO_data/Genes_pVal_0.03_Group",Group,"_GQ",GQ,"_GWAS_",trait,"_",model,".rds"))
-```
-
-#Perform the SetRank GO enrichment analysis for a given set of markers 
-```{r}
-trait="In_situ_mortality_binary"
-trait="In_situ_bleaching_untransformed"
+geneset = snp_annotation_filtered %>% arrange(p_wald) %>% distinct(gene_id,.keep_all=T) %>% dplyr::select(gene_id,p_wald)
 
 #Load collection 
-load(paste0(path,'GO_data/Gene2GOcollection.rda'))
-
-#Load a set of top significant genes
-geneset=readRDS(paste0(path,"GO_data/Genes_pVal_0.03_Group",Group,"_GQ",GQ,"_GWAS_",trait,"_",model,".rds"))
-
-#Remove genes if there are multiple SNPs found within it and order by q.values
-geneset=geneset %>% arrange(q.values) %>% distinct(GeneID,.keep_all=T)
+load(paste0(ref_path,'Amil_scaffolds_final_v3_Gene2GOcollection_propagated_represented_genes_Group',Group,'_GQ',GQ,"_",SIZE,'bp.rda'))
 
 # set p-value and q-value threshold for enrichment analysis
 pt = 0.01 
@@ -438,268 +346,488 @@ qt = 0.05
 
 options(mc.cores=3)
 #Run the SetRank analysis 
-enrichmentSR = setRankAnalysis(geneset$GeneID, collection, use.ranks = T, setPCutoff = pt, fdrCutoff = qt)
-exportSingleResult(network = enrichmentSR, selectedGenes = geneset$GeneID, collection = collection, networkName = paste0('setrank_Group',Group,"_GQ",GQ,"_GWAS_",trait,"_",model,'_v3'),IDConverter = NULL, outputPath = paste0(path,'GO_data/'))
-```
+enrichmentSR = setRankAnalysis(geneset$gene_id, collection, use.ranks = T, setPCutoff = pt, fdrCutoff = qt)
 
-#Do it for SNP identified by IA students 
+exportSingleResult(network = enrichmentSR,
+                   selectedGenes = geneset$gene_id,
+                   collection = collection,
+                   networkName = paste0("aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_Group",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_",model,"_",SIZE,"bp","WZAfiltered"),
+                   IDConverter = NULL,
+                   outputPath = outpath)
 
-```{r}
+#Print result
+description <- igraph::V(enrichmentSR)$description
+name <- igraph::V(enrichmentSR)$name
 
-IA_candidates=read.csv(paste0(path,"GO_data/IA_classement_ecart_absolu_vs_maxperm.csv"),sep=";") %>% mutate(pos=as.numeric(sub(".*:","",sub("\\[.*","",X))),chr=sub(":.*","",X))
-
-SIZE=10000
-
-#First for each SNP find the genes located within +/- 10kb of their position
-genes_significance=data.frame()
-for(i in 1:nrow(IA_candidates)){
-  close_genes=amil_v3 %>% filter(seqid==IA_candidates$chr[i],end>IA_candidates$pos[i]-SIZE,start<IA_candidates$pos[i]+SIZE) %>% mutate(size=end-start)
-  
-  #If a gene is known in this region 
-  if(nrow(close_genes)>0){
-      #Test whether SNP is in a gene
-    
-    #To avoid introducing a bias we retain all genes within this window, even if the SNP is intragenic 
-    
-    #If there are overlaps : multiple annotations of the same gene only keep the longest 
-    ir <- IRanges(start = close_genes$start, end = close_genes$end)
-    red <- reduce(ir, with.revmap = TRUE)
-    grp <- mcols(red)$revmap
-    
-    #Prioritize cds that were annotated in the v2 if there is an overlap
-    priority <- ifelse(!is.na(close_genes$ID_V2), 1, 0)
-    
-    keep <- sapply(grp, function(idx) {
-  idx[which.max(priority[idx] * 1e6 + width(ir[idx]))] 
-  # multiplying priority ensures it outweighs width
-})
-    #keep <- sapply(grp, function(idx) idx[which.max(width(ir[idx]))])
-    collapsed_genes <- close_genes[keep, ]
-    
-    #Remove CDS that completely lack annotation from either helixer or mogsa
-    collapsed_genes=collapsed_genes %>% filter(!is.na(helix_UniKB) | !is.na(mogsa_UniKB) | !is.na(ID_V2))
-    
-    #If they are not all missing
-    if(nrow(collapsed_genes)>0){
-       #1.Get the corresponding NCBI GeneID for genes in the v2
-      amil_v2genes=collapsed_genes %>% subset(!is.na(ID_V2)) %>% merge(cds_mapping %>% dplyr::select(RefSeq,GeneID) %>% distinct(RefSeq,GeneID),by.x="ID_V2",by.y="RefSeq")
-      
-      #If multiple CDS are present from the same locus, retain only one version of the GeneID
-      amil_v2genes=amil_v2genes %>% distinct(GeneID,.keep_all = T)
-      
-      #2.For genes not in the v2 get their GeneID from the custom file 
-      newgenes=collapsed_genes %>% subset(is.na(ID_V2)) %>%   
-      mutate(
-        UniKB = coalesce(mogsa_UniKB, helix_UniKB)
-      ) %>% merge(newcds_mapping,by="UniKB") %>% distinct(GeneID,.keep_all = T)
-      
-      #3. Merge everything together, with the information necessary for SetRank
-      if(nrow(amil_v2genes)>0 | nrow(newgenes)>0){
-        gene_info=data.frame(locus=IA_candidates$X[i],ecart=IA_candidates$ecart[i],GeneID=c(amil_v2genes$GeneID,newgenes$GeneID))
-        #Add to the rest of the data
-        genes_significance=rbind(genes_significance,gene_info)
-      }
-      
-    }
-    
-   
-  }
-}
-
-#Save the result 
-saveRDS(genes_significance,paste0(path,"GO_data/Genes_IA_all_groups.rds"))
-```
-
-#Perform the SetRank GO enrichment analysis for a given set of markers 
-```{r}
-#Load collection 
-load(paste0(path,'GO_data/Gene2GOcollection.rda'))
-
-#Load a set of top significant genes
-geneset=readRDS(paste0(path,"GO_data/Genes_IA_all_groups.rds"))
-
-#Remove genes if there are multiple SNPs found within it and order by q.values
-geneset=geneset %>% arrange(q.values) %>% distinct(GeneID,.keep_all=T)
-
-# set p-value and q-value threshold for enrichment analysis
-pt = 0.01 
-qt = 0.05
-
-options(mc.cores=3)
-#Run the SetRank analysis 
-enrichmentSR = setRankAnalysis(geneset$GeneID, collection, use.ranks = T, setPCutoff = pt, fdrCutoff = qt)
-exportSingleResult(network = enrichmentSR, selectedGenes = geneset$GeneID, collection = collection, networkName = paste0('setrank_Group',Group,"_GQ",GQ,"_GWAS_",trait,"_",model,'_v3'),IDConverter = NULL, outputPath = paste0(path,'GO_data/'))
-```
-
-
-#Visualizion of results
-
-#Make figure of significant GO terms across GEA results 
-#For GEA analyses 
-```{r}
-gea_go=list.files(paste0(path,"Go_data/"),pattern="RDA_v3_pathways.txt",full.names=T) %>% lapply(function(x)read.table(x,header=T,sep="\t") %>% mutate(Group=sub("_GQ.*","",sub(".*setrank_","",basename(x))))) %>% bind_rows()
-
-#Find redundant GO terms
-gea_go %>% subset(adjustedPValue<0.05) %>% group_by(name) %>% mutate(nGroups=n_distinct(Group)) %>% subset(nGroups>1)
-
-top_go=gea_go %>% subset(adjustedPValue<0.05) %>% subset(!grepl("microtubule",description)) %>% arrange(adjustedPValue) %>% group_by(Group) %>% slice_head(n=10) 
-
-write.table(top_go,paste0(path,"Go_data/Go_enrichment_top10_GEA_RDA.txt"),row.names=F,quote=F)
-```
-
-#Make figure for acute stress analyses 
-```{r}
-redundant_GO_Acute_GWAS=Acute_GWAS_GO %>% subset(adjustedPValue<0.05) %>% group_by(name) %>% mutate(NGroups=n_distinct(Group),Groups = paste(unique(Group), collapse = ";")) %>% subset(NGroups>1)
-
-df_heatmap <- redundant_GO_Acute_GWAS %>%
-  group_by(name, Group) %>%
-  summarise(present = n(), .groups = "drop") %>%  # count occurrences per group
-  mutate(present = 1) %>%  # convert count to presence (1)
-  pivot_wider(
-    names_from = Group,
-    values_from = present,
-    values_fill = list(present = 0)  # fill missing as 0 (absent)
-  )
-
-df_heatmap_long <- df_heatmap %>%
-  pivot_longer(-name, names_to = "Group", values_to = "present")
-
-GO_group_counts <- df_heatmap_long %>%
-  group_by(name, description) %>%
-  summarise(n_groups = n_distinct(Group), .groups = "drop") %>%
-  arrange(desc(n_groups))
-
-df_heatmap_long=df_heatmap_long %>% mutate(name_Group=paste0(name,"_",Group)) %>% merge(redundant_GO_Acute_GWAS %>% mutate(name_Group=paste0(name,"_",Group)) %>% ungroup() %>% dplyr::select(name_Group,adjustedPValue,description) ,by="name_Group",all.x=T) %>%
-  filter(!is.na(description)) %>%  # remove NAs
-  mutate(description = factor(description, levels = GO_group_counts$description))
-
-heatmap_plot <- ggplot(df_heatmap_long, aes(x = Group, y = description, fill = adjustedPValue)) +
-  geom_tile(color = "black", size = 0.5) +
-  scale_fill_gradient(low = "red", high = "blue")  +
-  theme_minimal() +
-  theme(
-    axis.text.y = element_text(size = 40,color="black"),
-    legend.title = element_text(size = 30,color="black"),
-    legend.text = element_text(size = 30,color="black"),
-    axis.text.x = element_text(angle = 0, hjust = 0.5,size=40,color="black"),
-    plot.background = element_rect(color="transparent",fill="white"),
-    legend.position = "bottom",legend.justification = "left",
-  ) +
-  ylab("") +
-  xlab("") +
-  labs(fill = "Adj. p-value")+
-  scale_x_discrete(position = "top",labels=as_labeller(c("Group1"="C/N GBR","Group2"="S GBR","Group3"="NC")))+
-  guides(fill = guide_colorbar(barwidth = 20, barheight = 1.5))
-
-ggsave(heatmap_plot,filename=paste0(figpath,"Go_enrichment_Chl_ED50.png"),width=20,height=9,dpi=320)
-
-
-for(g in unique(redundant_GO_Acute_GWAS$name)){
-  
-}
-```
-
-#Do a plot to test if GO terms identified are more than expected by chance 
-```{r}
-
+data.frame(
+    GO_ID = name,
+    Description = description
+)
 ```
 
 
 
-#Test using hypergeometric tests whether the number of GO terms found in common is greater than expected by chance 
-```{r}
-
-```
+############# OLD SCRIPT VERSION ##################
 
 
 
-#Find enriched GO shared across comparisons
-```{r}
-#1. Comparison of GO terms across populations
-GEA_GO=list.files(paste0(path,"GO_data/"),"RDA_MMMonly_pathways",full.names = T) %>% lapply(function(x)read_tsv(x) %>% mutate(Group=paste0("Group",sub("_.*","",sub(".*Group","",basename(x)))))) %>% bind_rows()
 
-redundant_GO_GEA=GEA_GO %>% group_by(name) %>% mutate(NGroups=n_distinct(Group),Groups = paste(unique(Group), collapse = ";")) %>% subset(NGroups>1) %>% distinct(name,.keep_all = T)
+<!-- #First we do it for the GEA -->
+<!-- #To reduce the computation time, only SNP with a non-adjusted p-value < 0.01 are used  -->
+<!-- ```{r} -->
+<!-- library(GenomicRanges) -->
 
-#2. Test for GO terms redundant across types of heat stress response in the same population 
-GWAS_GO_Group1=intersect(list.files(paste0(path,"GO_data/"),"setrank_Group1_GQ15_GWAS",full.names = T),list.files(paste0(path,"GO_data/"),"pathways",full.names = T)) %>% lapply(function(x)read_tsv(x) %>% mutate(Trait=sub("_pathways.*","",sub(".*GWAS_","",basename(x)))))  %>% bind_rows()
-GWAS_GO_Group1=GWAS_GO_Group1 %>% subset(Trait!="In_situ_mortality_binary_lmm_covar_v2") %>% mutate(Trait=sub("_lmm.*","",Trait))
+<!-- Group="1" -->
+<!-- type="RDA" -->
+<!-- #type="pRDA_host_pcs" -->
+<!-- GQ="15" -->
+<!-- r="0.2" -->
+<!-- rda=read.table(paste0(path,"RDA_results/RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,".txt"),header=T) %>% mutate(pos=as.numeric(sub(".*:","",sub("\\[.*","",locus))),chr=sub(":.*","",locus)) %>% subset(p.values<0.02)  %>% arrange(p.values) -->
 
-redundant_GWAS_GO_Group1=GWAS_GO_Group1 %>% group_by(name) %>% mutate(NGroups=n_distinct(Trait),Groups = paste(unique(Trait), collapse = ";")) %>% subset(NGroups>1) %>% distinct(name,.keep_all = T)
+<!-- #Annotate SNPs with genes in their proximity  -->
+<!-- r="0.2" -->
+<!-- SIZE=10000 -->
 
-#3. Test whether there are redundant pathways in acute stress among populatiosn
-Acute_GWAS_GO=intersect(list.files(paste0(path,"GO_data/"),"GWAS_Chl_ED50",full.names = T),list.files(paste0(path,"GO_data/"),"pathways",full.names = T)) %>% lapply(function(x)read_tsv(x) %>% mutate(Group=paste0("Group",sub("_.*","",sub(".*Group","",basename(x)))))) %>% bind_rows()
+<!-- #First for each SNP find the genes located within +/- 10kb of their position -->
+<!-- genes_significance=data.frame() -->
+<!-- for(i in 1:nrow(rda)){ -->
+<!--   close_genes=amil_v3 %>% filter(seqid==rda$chr[i],end>rda$pos[i]-SIZE,start<rda$pos[i]+SIZE) %>% mutate(size=end-start) -->
 
-redundant_GO_Acute_GWAS=Acute_GWAS_GO %>% subset(adjustedPValue<0.05) %>% group_by(name) %>% mutate(NGroups=n_distinct(Group),Groups = paste(unique(Group), collapse = ";")) %>% subset(NGroups>1) %>% distinct(name,.keep_all = T)
+<!--   #If a gene is known in this region  -->
+<!--   if(nrow(close_genes)>0){ -->
+<!--       #Test whether SNP is in a gene -->
+<!--     inGene=any(close_genes$start <= rda$pos[i] & close_genes$end >= rda$pos[i]) -->
 
-#4. Test intersection between GEA and in-situ responses
-Long_term_GO=rbind(read_tsv(paste0(path,"GO_data/setrank_Group1_GQ15_RDA_MMMonly_pathways.txt")) %>% mutate(source="GEA_MMMonly"),read_tsv(paste0(path,"GO_data/setrank_Group1_GQ15_GWAS_In_situ_mortality_binary_lmm_covar_pathways.txt"))%>% mutate(source="Mortality"),read_tsv(paste0(path,"GO_data/setrank_Group1_GQ15_GWAS_In_situ_bleaching_untransformed_lmm_covar_pathways.txt"))%>% mutate(source="Binary"))
+<!--     #To avoid introducing a bias we retain all genes within this window, even if the SNP is intragenic  -->
 
-redundant_GO_long_term=Long_term_GO %>% group_by(name) %>% mutate(NGroups=n_distinct(source),Groups = paste(unique(source), collapse = ";")) %>% subset(NGroups>1) %>% distinct(name,.keep_all = T)
+<!--     #If there are overlaps : multiple annotations of the same gene only keep the longest  -->
+<!--     ir <- IRanges(start = close_genes$start, end = close_genes$end) -->
+<!--     red <- reduce(ir, with.revmap = TRUE) -->
+<!--     grp <- mcols(red)$revmap -->
 
-#Save these sets of redundant GO terms 
-write.table(redundant_GO_GEA,paste0(path,"GO_data/Redudant_GO_FDR0.1_GEA_RDA_MMMonly.txt"),row.names=F,quote=F)
-write.table(redundant_GO_Acute_GWAS,paste0(path,"GO_data/Redudant_GO_FDR0.05_Acute_GWAS.txt"),row.names=F,quote=F)
-write.table(redundant_GWAS_GO_Group1,paste0(path,"GO_data/Redudant_GO_FDR0.1_Group1.txt"),row.names=F,quote=F)
-```
+<!--     #Prioritize cds that were annotated in the v2 if there is an overlap -->
+<!--     priority <- ifelse(!is.na(close_genes$ID_V2), 1, 0) -->
 
-#Save list of most significant GO terms in populations 
-```{r}
-topGO=GEA_GO %>% subset(adjustedPValue<0.05) %>% arrange(Group,adjustedPValue)
-write.table(topGO,paste0(path,"GO_data/GO_FDR0.05_GEA_RDA_MMMonly.txt"),quote=F,row.names=F)
+<!--     keep <- sapply(grp, function(idx) { -->
+<!--   idx[which.max(priority[idx] * 1e6 + width(ir[idx]))]  -->
+<!--   # multiplying priority ensures it outweighs width -->
+<!-- }) -->
+<!--     #keep <- sapply(grp, function(idx) idx[which.max(width(ir[idx]))]) -->
+<!--     collapsed_genes <- close_genes[keep, ] -->
 
-topGO=Acute_GWAS_GO %>% subset(adjustedPValue<0.05) %>% arrange(Group,adjustedPValue)
-write.table(topGO,paste0(path,"GO_data/GO_FDR0.05_GWAS_Acute.txt"),quote=F,row.names=F)
+<!--     #Remove CDS that completely lack annotation from either helixer or mogsa -->
+<!--     collapsed_genes=collapsed_genes %>% filter(!is.na(helix_UniKB) | !is.na(mogsa_UniKB) | !is.na(ID_V2)) -->
 
-topGO=GWAS_GO_Group1 %>% subset(adjustedPValue<0.05) %>% arrange(Trait,adjustedPValue)
-write.table(topGO,paste0(path,"GO_data/GO_FDR0.05_GWAS_Alltraits_Group1.txt"),quote=F,row.names=F)
-```
+<!--     #If they are not all missing -->
+<!--     if(nrow(collapsed_genes)>0){ -->
+<!--        #1.Get the corresponding NCBI GeneID for genes in the v2 -->
+<!--       amil_v2genes=collapsed_genes %>% subset(!is.na(ID_V2)) %>% merge(cds_mapping %>% dplyr::select(RefSeq,GeneID) %>% distinct(RefSeq,GeneID),by.x="ID_V2",by.y="RefSeq") -->
 
+<!--       #If multiple CDS are present from the same locus, retain only one version of the GeneID -->
+<!--       amil_v2genes=amil_v2genes %>% distinct(GeneID,.keep_all = T) -->
 
+<!--       #2.For genes not in the v2 get their GeneID from the custom file  -->
+<!--       newgenes=collapsed_genes %>% subset(is.na(ID_V2)) %>%    -->
+<!--       mutate( -->
+<!--         UniKB = coalesce(mogsa_UniKB, helix_UniKB) -->
+<!--       ) %>% merge(newcds_mapping,by="UniKB") %>% distinct(GeneID,.keep_all = T) -->
 
-#Visualize individually the most significant GO terms for each Groups 
-```{r}
-a=GEA_GO %>% subset(adjustedPValue<0.05)
-
-hsGO <- godata('org.Hs.eg.db', ont="BP", computeIC=TRUE)
-
-sim_matrix <- mgeneSim(unique(GEA_GO$name), semData=hsGO, measure="Wang", combine="BMA")
-
-# Create a list of GO terms per group
-go_list <- GEA_GO %>% subset(adjustedPValue<0.05) %>% 
-  group_by(Group) %>% 
-  summarise(GOs = list(name))
-
-# Build edges: connect every pair of GO terms within each group
-edges <- lapply(go_list$GOs, function(go_vec) {
-  if(length(go_vec) > 1) {
-    t(combn(go_vec, 2)) %>% as.data.frame()
-  }
-}) %>% bind_rows()
-
-# Name columns for igraph
-colnames(edges) <- c("from", "to")
-
-library(igraph)
-
-# Add node attributes from your original dataframe
-nodes <- GEA_GO %>%
-  group_by(name) %>%
-  summarise(Group = paste(unique(Group), collapse=";"),
-            FDR = min(adjustedPValue)) %>%  # or other summary for size
-  ungroup()
-
-g <- graph_from_data_frame(edges, vertices = nodes, directed = FALSE)
-
-ggraph(g, layout="fr") +
-  geom_edge_link(alpha=0.4) +
-  geom_node_point(aes(color=Group, size=-log10(FDR))) +
-  geom_node_text(aes(label=name), repel=TRUE, size=3) +
-  theme_void()
-```
+<!--       #3. Merge everything together, with the information necessary for SetRank -->
+<!--       if(nrow(amil_v2genes)>0 | nrow(newgenes)>0){ -->
+<!--         gene_info=data.frame(locus=rda$locus[i],q.values=rda$q.values[i],GeneID=c(amil_v2genes$GeneID,newgenes$GeneID)) -->
+<!--       } -->
 
 
-#Find back genes that were linked to the significant GO terms 
-```{r}
+<!--       #Add to the rest of the data -->
+<!--       genes_significance=rbind(genes_significance,gene_info) -->
 
-```
+
+
+<!--     } -->
+
+
+<!--   } -->
+<!-- } -->
+
+<!-- #Save the result  -->
+<!-- saveRDS(genes_significance,paste0(path,"GO_data/Genes_pVal_0.01_Group",Group,"_GQ",GQ,"_",type,"_v2.rds")) -->
+<!-- ``` -->
+
+
+<!-- #Annotate genes in vicinity of top SNPs with their GO terms for a given association study for population and trait/env  -->
+
+<!-- for a given population and trait/env association study  -->
+<!-- #To reduce the computation time, only top 1k SNPs are used  -->
+
+<!-- #Second do it for the GWAS  -->
+<!-- #To reduce the computation time, only SNP with a non-adjusted p-value < 0.01 are used  -->
+<!-- ```{r} -->
+<!-- library(GenomicRanges) -->
+
+<!-- Group="1" -->
+<!-- type="RDA" -->
+<!-- #type="pRDA_host_pcs" -->
+<!-- GQ="15" -->
+<!-- r="0.2" -->
+<!-- rda=read.table(paste0(path,"RDA_results/RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,".txt"),header=T) %>% mutate(pos=as.numeric(sub(".*:","",sub("\\[.*","",locus))),chr=sub(":.*","",locus)) %>% subset(p.values<0.02)  %>% arrange(p.values) -->
+
+<!-- #Annotate SNPs with genes in their proximity  -->
+<!-- r="0.2" -->
+<!-- SIZE=10000 -->
+
+<!-- #First for each SNP find the genes located within +/- 10kb of their position -->
+<!-- genes_significance=data.frame() -->
+<!-- for(i in 1:nrow(rda)){ -->
+<!--   close_genes=amil_v3 %>% filter(seqid==rda$chr[i],end>rda$pos[i]-SIZE,start<rda$pos[i]+SIZE) %>% mutate(size=end-start) -->
+
+<!--   #If a gene is known in this region  -->
+<!--   if(nrow(close_genes)>0){ -->
+<!--       #Test whether SNP is in a gene -->
+<!--     inGene=any(close_genes$start <= rda$pos[i] & close_genes$end >= rda$pos[i]) -->
+
+<!--     #To avoid introducing a bias we retain all genes within this window, even if the SNP is intragenic  -->
+
+<!--     #If there are overlaps : multiple annotations of the same gene only keep the longest  -->
+<!--     ir <- IRanges(start = close_genes$start, end = close_genes$end) -->
+<!--     red <- reduce(ir, with.revmap = TRUE) -->
+<!--     grp <- mcols(red)$revmap -->
+
+<!--     #Prioritize cds that were annotated in the v2 if there is an overlap -->
+<!--     priority <- ifelse(!is.na(close_genes$ID_V2), 1, 0) -->
+
+<!--     keep <- sapply(grp, function(idx) { -->
+<!--   idx[which.max(priority[idx] * 1e6 + width(ir[idx]))]  -->
+<!--   # multiplying priority ensures it outweighs width -->
+<!-- }) -->
+<!--     #keep <- sapply(grp, function(idx) idx[which.max(width(ir[idx]))]) -->
+<!--     collapsed_genes <- close_genes[keep, ] -->
+
+<!--     #Remove CDS that completely lack annotation from either helixer or mogsa -->
+<!--     collapsed_genes=collapsed_genes %>% filter(!is.na(helix_UniKB) | !is.na(mogsa_UniKB) | !is.na(ID_V2)) -->
+
+<!--     #If they are not all missing -->
+<!--     if(nrow(collapsed_genes)>0){ -->
+<!--        #1.Get the corresponding NCBI GeneID for genes in the v2 -->
+<!--       amil_v2genes=collapsed_genes %>% subset(!is.na(ID_V2)) %>% merge(cds_mapping %>% dplyr::select(RefSeq,GeneID) %>% distinct(RefSeq,GeneID),by.x="ID_V2",by.y="RefSeq") -->
+
+<!--       #If multiple CDS are present from the same locus, retain only one version of the GeneID -->
+<!--       amil_v2genes=amil_v2genes %>% distinct(GeneID,.keep_all = T) -->
+
+<!--       #2.For genes not in the v2 get their GeneID from the custom file  -->
+<!--       newgenes=collapsed_genes %>% subset(is.na(ID_V2)) %>%    -->
+<!--       mutate( -->
+<!--         UniKB = coalesce(mogsa_UniKB, helix_UniKB) -->
+<!--       ) %>% merge(newcds_mapping,by="UniKB") %>% distinct(GeneID,.keep_all = T) -->
+
+<!--       #3. Merge everything together, with the information necessary for SetRank -->
+<!--       if(nrow(amil_v2genes)>0 | nrow(newgenes)>0){ -->
+<!--         gene_info=data.frame(locus=rda$locus[i],q.values=rda$q.values[i],GeneID=c(amil_v2genes$GeneID,newgenes$GeneID)) -->
+<!--       } -->
+
+
+<!--       #Add to the rest of the data -->
+<!--       genes_significance=rbind(genes_significance,gene_info) -->
+
+
+
+<!--     } -->
+
+
+<!--   } -->
+<!-- } -->
+
+<!-- #Save the result  -->
+<!-- saveRDS(genes_significance,paste0(path,"GO_data/Genes_pVal_0.01_Group",Group,"_GQ",GQ,"_",type,"_v2.rds")) -->
+<!-- ``` -->
+
+
+
+<!-- #Alternative version using only intragenic SNPs -->
+<!-- ```{r} -->
+
+<!-- Group="1" -->
+<!-- type="RDA" -->
+<!-- #type="pRDA_host_pcs" -->
+<!-- GQ="15" -->
+<!-- r="0.2" -->
+<!-- rda=read.table(paste0(path,"RDA_results/RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,".txt"),header=T) %>% mutate(pos=as.numeric(sub(".*:","",sub("\\[.*","",locus))),chr=sub(":.*","",locus)) %>% subset(p.values<0.02)  %>% arrange(p.values) -->
+
+<!-- #Annotate SNPs with genes in their proximity  -->
+<!-- r="0.2" -->
+<!-- SIZE=0 -->
+
+<!-- #First for each SNP find the genes located within +/- 10kb of their position -->
+<!-- genes_significance=data.frame() -->
+<!-- for(i in 1:nrow(rda)){ -->
+<!--   close_genes=amil_v3 %>% filter(seqid==rda$chr[i],end>rda$pos[i]-SIZE,start<rda$pos[i]+SIZE) %>% mutate(size=end-start) -->
+
+<!--   #If a gene is known in this region  -->
+<!--   if(nrow(close_genes)>0){ -->
+<!--       #Test whether SNP is in a gene -->
+<!--     inGene=any(close_genes$start <= rda$pos[i] & close_genes$end >= rda$pos[i]) -->
+
+<!--     #To avoid introducing a bias we retain all genes within this window, even if the SNP is intragenic  -->
+
+<!--     #If there are overlaps : multiple annotations of the same gene only keep the longest  -->
+<!--     ir <- IRanges(start = close_genes$start, end = close_genes$end) -->
+<!--     red <- reduce(ir, with.revmap = TRUE) -->
+<!--     grp <- mcols(red)$revmap -->
+
+<!--     #Prioritize cds that were annotated in the v2 if there is an overlap -->
+<!--     priority <- ifelse(!is.na(close_genes$ID_V2), 1, 0) -->
+
+<!--     keep <- sapply(grp, function(idx) { -->
+<!--   idx[which.max(priority[idx] * 1e6 + width(ir[idx]))]  -->
+<!--   # multiplying priority ensures it outweighs width -->
+<!-- }) -->
+<!--     #keep <- sapply(grp, function(idx) idx[which.max(width(ir[idx]))]) -->
+<!--     collapsed_genes <- close_genes[keep, ] -->
+
+<!--     #Remove CDS that completely lack annotation from either helixer or mogsa -->
+<!--     collapsed_genes=collapsed_genes %>% filter(!is.na(helix_UniKB) | !is.na(mogsa_UniKB) | !is.na(ID_V2)) -->
+
+<!--     #If they are not all missing -->
+<!--     if(nrow(collapsed_genes)>0){ -->
+<!--        #1.Get the corresponding NCBI GeneID for genes in the v2 -->
+<!--       amil_v2genes=collapsed_genes %>% subset(!is.na(ID_V2)) %>% merge(cds_mapping %>% dplyr::select(RefSeq,GeneID) %>% distinct(RefSeq,GeneID),by.x="ID_V2",by.y="RefSeq") -->
+
+<!--       #If multiple CDS are present from the same locus, retain only one version of the GeneID -->
+<!--       amil_v2genes=amil_v2genes %>% distinct(GeneID,.keep_all = T) -->
+
+<!--       #2.For genes not in the v2 get their GeneID from the custom file  -->
+<!--       newgenes=collapsed_genes %>% subset(is.na(ID_V2)) %>%    -->
+<!--       mutate( -->
+<!--         UniKB = coalesce(mogsa_UniKB, helix_UniKB) -->
+<!--       ) %>% merge(newcds_mapping,by="UniKB") %>% distinct(GeneID,.keep_all = T) -->
+
+<!--       #3. Merge everything together, with the information necessary for SetRank -->
+<!--       if(nrow(amil_v2genes)>0 | nrow(newgenes)>0){ -->
+<!--         gene_info=data.frame(locus=rda$locus[i],q.values=rda$q.values[i],GeneID=c(amil_v2genes$GeneID,newgenes$GeneID)) -->
+<!--       } -->
+
+
+<!--       #Add to the rest of the data -->
+<!--       genes_significance=rbind(genes_significance,gene_info) -->
+
+
+
+<!--     } -->
+
+
+<!--   } -->
+<!-- } -->
+
+<!-- #Save the result  -->
+<!-- saveRDS(genes_significance,paste0(path,"GO_data/Genes_pVal_0.01_Group",Group,"_GQ",GQ,"_",type,"_intragenic.rds")) -->
+<!-- ``` -->
+
+
+<!-- #Perform the SetRank GO enrichment analysis for a given set of markers  -->
+<!-- ```{r} -->
+<!-- #Load collection  -->
+<!-- load(paste0(path,'GO_data/Gene2GOcollection.rda')) -->
+
+<!-- #Load a set of top significant genes -->
+<!-- geneset=readRDS(paste0(path,"GO_data/Genes_pVal_0.01_Group",Group,"_GQ",GQ,"_",type,"_intragenic.rds")) -->
+
+<!-- #Remove genes if there are multiple SNPs found within it and order by q.values -->
+<!-- geneset=geneset %>% arrange(q.values) %>% distinct(GeneID,.keep_all=T) -->
+
+<!-- # set p-value and q-value threshold for enrichment analysis -->
+<!-- pt = 0.01  -->
+<!-- qt = 0.1 -->
+
+<!-- options(mc.cores=3) -->
+<!-- #Run the SetRank analysis  -->
+<!-- enrichmentSR = setRankAnalysis(geneset$GeneID, collection, use.ranks = T, setPCutoff = pt, fdrCutoff = qt) -->
+<!-- exportSingleResult(network = enrichmentSR, selectedGenes = geneset$GeneID, collection = collection, networkName = paste0('setrank_Group',Group,"_GQ",GQ,"_",type,"_intragenic"),IDConverter = NULL, outputPath = paste0(path,'GO_data/')) -->
+<!-- ``` -->
+
+<!-- #Second do it for the GWAS results  -->
+<!-- ```{r} -->
+<!-- Group="1" -->
+<!-- GQ="15" -->
+<!-- trait="Chl_ED50_quantile_normalized" -->
+<!-- #trait="In_situ_mortality_binary" -->
+<!-- model="lmm_covar" -->
+
+<!-- r="0.2" -->
+<!-- SIZE=10000 -->
+
+<!-- gemma=data.table::fread(paste0(path,"GWAS_results/Group",Group,"_GQ",GQ,"_relat",r,"_",trait,"_",model,".assoc.txt")) %>% subset(p_wald<0.02) -->
+
+<!-- #First for each SNP find the genes located within +/- 10kb of their position -->
+<!-- genes_significance=data.frame() -->
+<!-- for(i in 1:nrow(gemma)){ -->
+<!--   close_genes=amil_v3 %>% filter(seqid==gemma$chr[i],end>gemma$ps[i]-SIZE,start<gemma$ps[i]+SIZE) %>% mutate(size=end-start) -->
+
+<!--   #If a gene is known in this region  -->
+<!--   if(nrow(close_genes)>0){ -->
+<!--       #Test whether SNP is in a gene -->
+<!--     inGene=any(close_genes$start <= rda$pos[i] & close_genes$end >= rda$pos[i]) -->
+
+<!--     #To avoid introducing a bias we retain all genes within this window, even if the SNP is intragenic  -->
+
+<!--     #If there are overlaps : multiple annotations of the same gene only keep the longest  -->
+<!--     ir <- IRanges(start = close_genes$start, end = close_genes$end) -->
+<!--     red <- reduce(ir, with.revmap = TRUE) -->
+<!--     grp <- mcols(red)$revmap -->
+
+<!--     #Prioritize cds that were annotated in the v2 if there is an overlap -->
+<!--     priority <- ifelse(!is.na(close_genes$ID_V2), 1, 0) -->
+
+<!--     keep <- sapply(grp, function(idx) { -->
+<!--   idx[which.max(priority[idx] * 1e6 + width(ir[idx]))]  -->
+<!--   # multiplying priority ensures it outweighs width -->
+<!-- }) -->
+<!--     #keep <- sapply(grp, function(idx) idx[which.max(width(ir[idx]))]) -->
+<!--     collapsed_genes <- close_genes[keep, ] -->
+
+<!--     #Remove CDS that completely lack annotation from either helixer or mogsa -->
+<!--     collapsed_genes=collapsed_genes %>% filter(!is.na(helix_UniKB) | !is.na(mogsa_UniKB) | !is.na(ID_V2)) -->
+
+<!--     #If they are not all missing -->
+<!--     if(nrow(collapsed_genes)>0){ -->
+<!--        #1.Get the corresponding NCBI GeneID for genes in the v2 -->
+<!--       amil_v2genes=collapsed_genes %>% subset(!is.na(ID_V2)) %>% merge(cds_mapping %>% dplyr::select(RefSeq,GeneID) %>% distinct(RefSeq,GeneID),by.x="ID_V2",by.y="RefSeq") -->
+
+<!--       #If multiple CDS are present from the same locus, retain only one version of the GeneID -->
+<!--       amil_v2genes=amil_v2genes %>% distinct(GeneID,.keep_all = T) -->
+
+<!--       #2.For genes not in the v2 get their GeneID from the custom file  -->
+<!--       newgenes=collapsed_genes %>% subset(is.na(ID_V2)) %>%    -->
+<!--       mutate( -->
+<!--         UniKB = coalesce(mogsa_UniKB, helix_UniKB) -->
+<!--       ) %>% merge(newcds_mapping,by="UniKB") %>% distinct(GeneID,.keep_all = T) -->
+
+<!--       #3. Merge everything together, with the information necessary for SetRank -->
+<!--       if(nrow(amil_v2genes)>0 | nrow(newgenes)>0){ -->
+<!--         gene_info=data.frame(locus=rda$locus[i],q.values=rda$q.values[i],GeneID=c(amil_v2genes$GeneID,newgenes$GeneID)) -->
+<!--         #Add to the rest of the data -->
+<!--         genes_significance=rbind(genes_significance,gene_info) -->
+<!--       } -->
+
+<!--     } -->
+
+
+<!--   } -->
+<!-- } -->
+
+<!-- #Save the result  -->
+<!-- saveRDS(genes_significance,paste0(path,"GO_data/Genes_pVal_0.03_Group",Group,"_GQ",GQ,"_GWAS_",trait,"_",model,".rds")) -->
+<!-- ``` -->
+
+<!-- #Perform the SetRank GO enrichment analysis for a given set of markers  -->
+<!-- ```{r} -->
+<!-- trait="In_situ_mortality_binary" -->
+<!-- trait="In_situ_bleaching_untransformed" -->
+
+<!-- #Load collection  -->
+<!-- load(paste0(path,'GO_data/Gene2GOcollection.rda')) -->
+
+<!-- #Load a set of top significant genes -->
+<!-- geneset=readRDS(paste0(path,"GO_data/Genes_pVal_0.03_Group",Group,"_GQ",GQ,"_GWAS_",trait,"_",model,".rds")) -->
+
+<!-- #Remove genes if there are multiple SNPs found within it and order by q.values -->
+<!-- geneset=geneset %>% arrange(q.values) %>% distinct(GeneID,.keep_all=T) -->
+
+<!-- # set p-value and q-value threshold for enrichment analysis -->
+<!-- pt = 0.01  -->
+<!-- qt = 0.05 -->
+
+<!-- options(mc.cores=3) -->
+<!-- #Run the SetRank analysis  -->
+<!-- enrichmentSR = setRankAnalysis(geneset$GeneID, collection, use.ranks = T, setPCutoff = pt, fdrCutoff = qt) -->
+<!-- exportSingleResult(network = enrichmentSR, selectedGenes = geneset$GeneID, collection = collection, networkName = paste0('setrank_Group',Group,"_GQ",GQ,"_GWAS_",trait,"_",model,'_v3'),IDConverter = NULL, outputPath = paste0(path,'GO_data/')) -->
+<!-- ``` -->
+
+<!-- #Do it for SNP identified by IA students  -->
+
+<!-- ```{r} -->
+
+<!-- IA_candidates=read.csv(paste0(path,"GO_data/IA_classement_ecart_absolu_vs_maxperm.csv"),sep=";") %>% mutate(pos=as.numeric(sub(".*:","",sub("\\[.*","",X))),chr=sub(":.*","",X)) -->
+
+<!-- SIZE=10000 -->
+
+<!-- #First for each SNP find the genes located within +/- 10kb of their position -->
+<!-- genes_significance=data.frame() -->
+<!-- for(i in 1:nrow(IA_candidates)){ -->
+<!--   close_genes=amil_v3 %>% filter(seqid==IA_candidates$chr[i],end>IA_candidates$pos[i]-SIZE,start<IA_candidates$pos[i]+SIZE) %>% mutate(size=end-start) -->
+
+<!--   #If a gene is known in this region  -->
+<!--   if(nrow(close_genes)>0){ -->
+<!--       #Test whether SNP is in a gene -->
+
+<!--     #To avoid introducing a bias we retain all genes within this window, even if the SNP is intragenic  -->
+
+<!--     #If there are overlaps : multiple annotations of the same gene only keep the longest  -->
+<!--     ir <- IRanges(start = close_genes$start, end = close_genes$end) -->
+<!--     red <- reduce(ir, with.revmap = TRUE) -->
+<!--     grp <- mcols(red)$revmap -->
+
+<!--     #Prioritize cds that were annotated in the v2 if there is an overlap -->
+<!--     priority <- ifelse(!is.na(close_genes$ID_V2), 1, 0) -->
+
+<!--     keep <- sapply(grp, function(idx) { -->
+<!--   idx[which.max(priority[idx] * 1e6 + width(ir[idx]))]  -->
+<!--   # multiplying priority ensures it outweighs width -->
+<!-- }) -->
+<!--     #keep <- sapply(grp, function(idx) idx[which.max(width(ir[idx]))]) -->
+<!--     collapsed_genes <- close_genes[keep, ] -->
+
+<!--     #Remove CDS that completely lack annotation from either helixer or mogsa -->
+<!--     collapsed_genes=collapsed_genes %>% filter(!is.na(helix_UniKB) | !is.na(mogsa_UniKB) | !is.na(ID_V2)) -->
+
+<!--     #If they are not all missing -->
+<!--     if(nrow(collapsed_genes)>0){ -->
+<!--        #1.Get the corresponding NCBI GeneID for genes in the v2 -->
+<!--       amil_v2genes=collapsed_genes %>% subset(!is.na(ID_V2)) %>% merge(cds_mapping %>% dplyr::select(RefSeq,GeneID) %>% distinct(RefSeq,GeneID),by.x="ID_V2",by.y="RefSeq") -->
+
+<!--       #If multiple CDS are present from the same locus, retain only one version of the GeneID -->
+<!--       amil_v2genes=amil_v2genes %>% distinct(GeneID,.keep_all = T) -->
+
+<!--       #2.For genes not in the v2 get their GeneID from the custom file  -->
+<!--       newgenes=collapsed_genes %>% subset(is.na(ID_V2)) %>%    -->
+<!--       mutate( -->
+<!--         UniKB = coalesce(mogsa_UniKB, helix_UniKB) -->
+<!--       ) %>% merge(newcds_mapping,by="UniKB") %>% distinct(GeneID,.keep_all = T) -->
+
+<!--       #3. Merge everything together, with the information necessary for SetRank -->
+<!--       if(nrow(amil_v2genes)>0 | nrow(newgenes)>0){ -->
+<!--         gene_info=data.frame(locus=IA_candidates$X[i],ecart=IA_candidates$ecart[i],GeneID=c(amil_v2genes$GeneID,newgenes$GeneID)) -->
+<!--         #Add to the rest of the data -->
+<!--         genes_significance=rbind(genes_significance,gene_info) -->
+<!--       } -->
+
+<!--     } -->
+
+
+<!--   } -->
+<!-- } -->
+
+<!-- #Save the result  -->
+<!-- saveRDS(genes_significance,paste0(path,"GO_data/Genes_IA_all_groups.rds")) -->
+<!-- ``` -->
+
+<!-- #Perform the SetRank GO enrichment analysis for a given set of markers  -->
+<!-- ```{r} -->
+<!-- #Load collection  -->
+<!-- load(paste0(path,'GO_data/Gene2GOcollection.rda')) -->
+
+<!-- #Load a set of top significant genes -->
+<!-- geneset=readRDS(paste0(path,"GO_data/Genes_IA_all_groups.rds")) -->
+
+<!-- #Remove genes if there are multiple SNPs found within it and order by q.values -->
+<!-- geneset=geneset %>% arrange(q.values) %>% distinct(GeneID,.keep_all=T) -->
+
+<!-- # set p-value and q-value threshold for enrichment analysis -->
+<!-- pt = 0.01  -->
+<!-- qt = 0.05 -->
+
+<!-- options(mc.cores=3) -->
+<!-- #Run the SetRank analysis  -->
+<!-- enrichmentSR = setRankAnalysis(geneset$GeneID, collection, use.ranks = T, setPCutoff = pt, fdrCutoff = qt) -->
+<!-- exportSingleResult(network = enrichmentSR, selectedGenes = geneset$GeneID, collection = collection, networkName = paste0('setrank_Group',Group,"_GQ",GQ,"_GWAS_",trait,"_",model,'_v3'),IDConverter = NULL, outputPath = paste0(path,'GO_data/')) -->
+<!-- ``` -->
+
 

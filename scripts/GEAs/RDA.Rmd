@@ -61,9 +61,9 @@ figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/GEAs/"
 genotypes=data.table::fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_",MISS,"mis_imiss_relat0.2_Group",Group,"_",filt,".raw"),sep=" ")
 
 if(Group=="1"){
-  genotypes_meta=data.table::fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_",MISS,"mis_imiss_relat0.2_Group",Group,"_",filt,".meta.raw"))
-
-genotypes[,1:6]=genotypes_meta
+ genotypes_meta=data.table::fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_",MISS,"mis_imiss_relat0.2_Group",Group,"_",filt,".meta.raw"))
+ 
+ genotypes[,1:6]=genotypes_meta
 }
 
 
@@ -97,19 +97,21 @@ center_env=attr(env,'scaled:center')
 #Perform the RDA based Genome scan 
 ```{r run RDA model}
 if(type=="multivariate"){
- formula=as.formula(paste("genotypes",paste(colnames(env),collapse="+"),sep="~"))
+ formula=as.formula(paste("genotypes",paste(vars,collapse="+"),sep="~"))
  RDAfull=vegan::rda(formula,env)
  
  #Save model as RDS object
- saveRDS(RDAfull,paste0(outpath,"RDA_fullmodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,".rds"))
+ #saveRDS(RDAfull,paste0(outpath,"RDA_fullmodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,".rds"))
+ saveRDS(RDAfull,paste0(outpath,"RDA_",paste(vars,collapse="_"),"_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,".rds"))
  
  #Save model summary 
  out=capture.output(summary(RDAfull))
- cat(out,file=paste0(outpath,"RDA_fullmodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,"_summary.txt"),sep="\n",quote=F,row.names=F)
+ #cat(out,file=paste0(outpath,"RDA_fullmodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,"_summary.txt"),sep="\n",quote=F,row.names=F)
+ cat(out,file=paste0(outpath,"RDA_",paste(vars,collapse="_"),"_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,"_summary.txt"),sep="\n",quote=F,row.names=F)
  
  #Test model significance
- signif=vegan::anova.cca(RDAfull,permutations=100,parallel=5)
- write.table(data.frame(signif),paste0(outpath,"RDA_fullmodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,"_significance.txt"),quote=F,row.names=F)
+# signif=vegan::anova.cca(RDAfull,permutations=100,parallel=5)
+# write.table(data.frame(signif),paste0(outpath,"RDA_fullmodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,"_significance.txt"),quote=F,row.names=F)
  
 }else if(type=="univariate"){
  formula=as.formula(paste("genotypes",paste(vars[1],collapse="+"),sep="~"))
@@ -162,7 +164,7 @@ compute_pvalue_1dimension=function(RDAfinal){
 
 #Compute loci p-values of association with environmental gradients and save results 
 ```{r compute p-values}
-RDAfull=readRDS(paste0(outpath,"RDA_fullmodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,".rds"))
+#RDAfull=readRDS(paste0(outpath,"RDA_fullmodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,".rds"))
 
 source(paste0("/home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/","rdadapt.R"))
 
@@ -172,7 +174,8 @@ if(type=="multivariate"){
   results<-rdadapt(RDAfull, K)
   
   results$locus=colnames(genotypes)
-  write.table(results,paste0(outpath,"RDA_fullmodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,"_locus_pvalues.txt"),quote=F,row.names=F)
+  #write.table(results,paste0(outpath,"RDA_fullmodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,"_locus_pvalues.txt"),quote=F,row.names=F)
+  write.table(results,paste0(outpath,"RDA_",paste(vars,collapse="_"),"_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,"_locus_pvalues.txt"),quote=F,row.names=F)
  
 }else if(type=="univariate"){
  #In the case of univariate RDA, use the 1D function

@@ -25,7 +25,7 @@
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
 #SBATCH --cpus-per-task=1		# number of cores per job
 
-#SBATCH --array=1-100%4  	# job array 1-6%2      
+#SBATCH --array=1-100%1  	# job array 1-6%2      
 
 ### Ressources
 
@@ -64,18 +64,26 @@ rm $PBS_NODEFILE
 #1.1 Perform genome scans based on RDA 
 
 G=${SLURM_ARRAY_TASK_ID} #Group ID : to select appropriate genotype file
-GQ=20 #Genotype quality filter
+GQ=15 #Genotype quality filter
 MISS=30 #Missingness filter before imputation
 analysis="multivariate" #Type of RDA (multivariate/univariate)
 vars="DHW_max" #Predictors considered in the RDA model, only relevant if type=="univariate"
 vars="SST_mean"
+vars="DHW_max,SST_mean"
 axes=2 #Number of RDA axes retained to detect outlier loci 
 filt="sp_bg_imputed_maf0.05_gf95" #Post-imputation filter information
 
 #Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/RDA.Rmd', params = list(Group = '${G}', GQ = '${GQ}', MISS = '${MISS}', type = '${analysis}', vars = '${vars}',axes='${axes}',filt='${filt}'))"
 
+#1.1.1 Dense SNP regions with many correlated SNPs cause issue in the RDA framework causing extreme SNP loadings. 
+#To prevent this we first downsample the most dense SNP region prior to performing the analysis 
+#filt="sp_bg_imputed_maf0.05_gf95_LD0.9"
+#
+#Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/RDA.Rmd', params = list(Group = '${G}', GQ = '${GQ}', MISS = '${MISS}', type = '${analysis}', vars = '${vars}',axes='${axes}',filt='${filt}'))"
+
 #1.2 Perform a RDA with environmental permutations to generate a null distribution
 #G=3
+#filt="sp_bg_imputed_maf0.05_gf95_LD0.9"
 #permut=${SLURM_ARRAY_TASK_ID}
 #
 #Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/RDA_permutation.Rmd', params = list(Group = '${G}', GQ = '${GQ}', MISS = '${MISS}', type = '${analysis}', vars = '${vars}',axes='${axes}',filt='${filt}',permutation='${permut}'))"
@@ -100,19 +108,19 @@ filt="sp_bg_imputed_maf0.05_gf95" #Post-imputation filter information
 #GQ=15 #Genotype quality filter
 #MISS=30 #Missingness filter before imputation
 #analysis="multivariate" #Type of RDA (multivariate/univariate)
-#filt="sp_bg_imputed_maf0.05_gf95" #Post-imputation filter information
+#filt="sp_bg_imputed_maf0.05_gf95_LD0.9" #Post-imputation filter information
 #method="RDA"
 #
 #VCF="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_${filt}"
 #
-#RDA_OUTPUT="RDA_fullmodel_Group${G}_GQ${GQ}_${MISS}miss_${filt}_locus_pvalues.txt"
+#RDA_OUTPUT="RDA_DHW_max_SST_mean_Group${G}_GQ${GQ}_${MISS}miss_${filt}_locus_pvalues.txt"
 #
 #WINDOW_SIZES=(5000 10000 20000)
 #
 #for SIZE in "${WINDOW_SIZES[@]}"; do
-#  WZA_FILE="RDA_fullmodel_Group${G}_GQ${GQ}_${MISS}miss_${filt}_locus_pvalues_WZA_format_${SIZE}bp.csv"
+#  WZA_FILE="RDA_DHW_max_SST_mean_Group${G}_GQ${GQ}_${MISS}miss_${filt}_locus_pvalues_WZA_format_${SIZE}bp.csv"
 #  
-#  WZA_OUTPUT="RDA_fullmodel_Group${G}_GQ${GQ}_${MISS}miss_${filt}_WZA_${SIZE}bp.csv"
+#  WZA_OUTPUT="RDA_DHW_max_SST_mean_Group${G}_GQ${GQ}_${MISS}miss_${filt}_WZA_${SIZE}bp.csv"
 #
 #  bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/WZA_slurm.sh \
 #  $SIZE \
@@ -127,34 +135,35 @@ filt="sp_bg_imputed_maf0.05_gf95" #Post-imputation filter information
 
 
 #2.2 Then we compute it for RDA based on environmental permutations
-#GQ=15 #Genotype quality filter
-#MISS=30 #Missingness filter before imputation
-#analysis="multivariate" #Type of RDA (multivariate/univariate)
-#filt="sp_bg_imputed_maf0.05_gf95" #Post-imputation filter information
-#
-#G=3
-#VCF="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_${filt}"
-#
-#permut=${SLURM_ARRAY_TASK_ID}
-#
-#RDA_OUTPUT="RDA_fullmodel_Group${G}_GQ${GQ}_${MISS}miss_${filt}_locus_pvalues_permut${permut}.txt"
-#
-#WINDOW_SIZES=(5000 10000 20000)
-#
-#for SIZE in "${WINDOW_SIZES[@]}"; do
-#  WZA_FILE="RDA_fullmodel_Group${G}_GQ${GQ}_${MISS}miss_${filt}_locus_pvalues_permut${permut}_WZA_format_${SIZE}bp.csv"
-#  
-#  WZA_OUTPUT="RDA_fullmodel_Group${G}_GQ${GQ}_${MISS}miss_${filt}_permut${permut}_WZA_${SIZE}bp.csv"
-#
-#  bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/WZA_slurm.sh \
-#  $SIZE \
-#  $VCF \
-#  $WZA_FILE \
-#  $RDA_OUTPUT \
-#  $WZA_OUTPUT \
-#  T \
-#  $method
-#done
+GQ=15 #Genotype quality filter
+MISS=30 #Missingness filter before imputation
+analysis="multivariate" #Type of RDA (multivariate/univariate)
+filt="sp_bg_imputed_maf0.05_gf95_LD0.9" #Post-imputation filter information
+method="RDA"
+
+G=4
+VCF="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_${filt}"
+
+permut=${SLURM_ARRAY_TASK_ID}
+
+RDA_OUTPUT="RDA_DHW_max_SST_mean_Group${G}_GQ${GQ}_${MISS}miss_${filt}_locus_pvalues_permut${permut}.txt"
+
+WINDOW_SIZES=(5000 10000 20000)
+
+for SIZE in "${WINDOW_SIZES[@]}"; do
+  WZA_FILE="RDA_DHW_max_SST_mean_Group${G}_GQ${GQ}_${MISS}miss_${filt}_locus_pvalues_permut${permut}_WZA_format_${SIZE}bp.csv"
+  
+  WZA_OUTPUT="RDA_DHW_max_SST_mean_Group${G}_GQ${GQ}_${MISS}miss_${filt}_permut${permut}_WZA_${SIZE}bp.csv"
+
+  bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/WZA_slurm.sh \
+  $SIZE \
+  $VCF \
+  $WZA_FILE \
+  $RDA_OUTPUT \
+  $WZA_OUTPUT \
+  T \
+  $method
+done
 
 #2.3 Apply the WZA method to the output of Kendall thau correlation
 #G=${SLURM_ARRAY_TASK_ID} #Group ID : to select appropriate genotype file
@@ -188,37 +197,37 @@ filt="sp_bg_imputed_maf0.05_gf95" #Post-imputation filter information
 #done
 
 #Same for permutations 
-G=4
-permut=${SLURM_ARRAY_TASK_ID}
-
-GQ=15 #Genotype quality filter
-MISS=30 #Missingness filter before imputation
-filt="sp_bg_imputed_maf0.05_gf95" #Post-imputation filter information
-method="kendall"
-vars="DHW_max"
-vars="SST_mean"
-
-VCF="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_${filt}"
-
-KENDALL_OUTPUT="Kendall_thau_correlation_${vars}_Group${G}_GQ${GQ}_${MISS}miss_${filt}_permut${permut}.txt"
-
-WINDOW_SIZES=(5000 10000 20000)
-
-for SIZE in "${WINDOW_SIZES[@]}"; do
-  WZA_FILE="Kendall_thau_correlation_${vars}_Group${G}_GQ${GQ}_${MISS}miss_${filt}_permut${permut}_locus_pvalues_WZA_format_${SIZE}bp.csv"
-  
-  WZA_OUTPUT="Kendall_thau_correlation_${vars}_Group${G}_GQ${GQ}_${MISS}miss_${filt}_WZA_permut${permut}_${SIZE}bp.csv"
-
-  bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/WZA_slurm.sh \
-  $SIZE \
-  $VCF \
-  $WZA_FILE \
-  $KENDALL_OUTPUT \
-  $WZA_OUTPUT \
-  "T" \
-  $method
-  
-done
+#G=4
+#permut=${SLURM_ARRAY_TASK_ID}
+#
+#GQ=15 #Genotype quality filter
+#MISS=30 #Missingness filter before imputation
+#filt="sp_bg_imputed_maf0.05_gf95" #Post-imputation filter information
+#method="kendall"
+#vars="DHW_max"
+#vars="SST_mean"
+#
+#VCF="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_${filt}"
+#
+#KENDALL_OUTPUT="Kendall_thau_correlation_${vars}_Group${G}_GQ${GQ}_${MISS}miss_${filt}_permut${permut}.txt"
+#
+#WINDOW_SIZES=(5000 10000 20000)
+#
+#for SIZE in "${WINDOW_SIZES[@]}"; do
+#  WZA_FILE="Kendall_thau_correlation_${vars}_Group${G}_GQ${GQ}_${MISS}miss_${filt}_permut${permut}_locus_pvalues_WZA_format_${SIZE}bp.csv"
+#  
+#  WZA_OUTPUT="Kendall_thau_correlation_${vars}_Group${G}_GQ${GQ}_${MISS}miss_${filt}_WZA_permut${permut}_${SIZE}bp.csv"
+#
+#  bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/WZA_slurm.sh \
+#  $SIZE \
+#  $VCF \
+#  $WZA_FILE \
+#  $KENDALL_OUTPUT \
+#  $WZA_OUTPUT \
+#  "T" \
+#  $method
+#  
+#done
 
 ############### OLD VERSION OF THE SCRIPT #################""
 
