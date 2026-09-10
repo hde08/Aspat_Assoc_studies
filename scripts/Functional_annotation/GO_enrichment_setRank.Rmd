@@ -55,7 +55,7 @@ colnames(ipr) <- c(
 ipr=data.frame(ipr)
 
 #Load annotated GTF file from Amil_v3
-gtf_genes=read.csv(paste0(ref_path,"Amil_scaffolds_final_v3_gtf_formatted.csv"),header=T)
+gtf_genes=read.table(paste0(ref_path,"Amil_scaffolds_final_v3_gtf_formatted.txt"),header=T,sep="\t",quote="",comment.char="",na.strings="")
 
 #Load GO hiearchy 
 go=get_ontology(paste0(ref_path,"go-basic.obo"),extract_tags="everything")
@@ -181,12 +181,14 @@ save(collection, file=paste0(ref_path,'Amil_scaffolds_final_v3_Gene2GOcollection
 #Genes that have at least one represented SNP Xbp appart 
 ```{r}
 GQ="15"
-Group="1"
+Group="123"
 
 trait_metric="Chlorophyll_ED25_raw"
 model="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"
 
 snp=fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_Group",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_",model,".assoc.txt"),header=T) 
+
+# snp=fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_Group",Group,"_sp_bg_imputed_maf0.05_gf95_",trait_metric,"_",model,".assoc.txt"),header=T) 
 snp=snp %>% dplyr::rename(pos=ps)
 snp_dt=as.data.table(snp)
 
@@ -233,6 +235,7 @@ collection <- buildSetCollection(ipr_GO_prop_filtered_represented)
 save(collection, file=paste0(ref_path,'Amil_scaffolds_final_v3_Gene2GOcollection_propagated_represented_genes_Group',Group,'_GQ',GQ,"_",SIZE,'bp.rda'))
 ```
 
+#Enrichment analysis for GWAS results 
 
 #Annotate genes in vicinity of top SNPs with their GO terms for a given association study for population and trait/env 
 
@@ -241,22 +244,27 @@ save(collection, file=paste0(ref_path,'Amil_scaffolds_final_v3_Gene2GOcollection
 
 ```{r}
 GQ="15"
-Group="2"
+Group="12"
 
 trait_metric="Chlorophyll_ED25_raw"
 model="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"
 model="lmm_covar_Symb_PCo2_Symb_PCo3"
-
+model="lmm_covar_Symb_PCo2_Symb_PCo3_DHW_collection"
+model="lmm_covar_Symb_PCo2_Symb_PCo3_DHW_collection"
+model="lmm_covar_locationID"
 # model="lmm_covar_Symb_PCo2_Symb_PCo3"
 # 
-# trait_metric="In_situ_mortality_binary"
-# model="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"
+trait_metric="In_situ_mortality_binary"
+model="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"
 # # 
-# trait_metric="In_situ_MIG_raw"
-# model="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"
+trait_metric="In_situ_MIG_raw"
+model="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"
 
 #Annotate the SNPs with genes in their vicinity 
 snp=read.table(paste0(path,"top_hits/","aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_Group",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_",model,"_top1k.txt"),header=T)
+
+#For Group12 and 123
+# snp=read.table(paste0(path,"top_hits/","aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_Group",Group,"_sp_bg_imputed_maf0.05_gf95_",trait_metric,"_",model,"_top1k.txt"),header=T)
 
 # snp=fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_Group",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_",model,".assoc.txt"),header=T) %>% subset(p_wald<0.01)
 # snp=data.frame(snp)
@@ -354,6 +362,75 @@ exportSingleResult(network = enrichmentSR,
                    networkName = paste0("aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_Group",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_",model,"_",SIZE,"bp","WZAfiltered"),
                    IDConverter = NULL,
                    outputPath = outpath)
+
+#Print result
+description <- igraph::V(enrichmentSR)$description
+name <- igraph::V(enrichmentSR)$name
+
+data.frame(
+    GO_ID = name,
+    Description = description
+)
+```
+
+#Enrichment analysis for GEAs results 
+
+#Annotate genes in vicinity of top SNPs with their GO terms for a given association study for population and trait/env 
+
+#for a given population and trait/env association study 
+#To reduce the computation time, only top 1k SNPs are used 
+
+```{r}
+GQ="15"
+Group="4"
+
+model="RDA_DHW_max_SST_mean"
+
+#Annotate the SNPs with genes in their vicinity 
+snp=fread(paste0(sub("gwas","geas",path),model,"_Group",Group,"_GQ",GQ,"_30miss_sp_bg_imputed_maf0.05_gf95_LD0.9_locus_pvalues.txt"),header=T)
+snp=data.frame(snp) %>% arrange(p.values) %>% slice_head(n=1000) %>% mutate(chr=sub(":.*","",locus),pos=as.numeric(sub("\\[.*","",sub(".*:","",locus))))
+
+
+SIZE=10000
+
+snp_annotation=data.frame()
+  for(i in 1:nrow(snp)){
+    close_genes=gtf_genes %>% filter(chr==snp$chr[i],end>snp$pos[i]-SIZE,start<snp$pos[i]+SIZE)
+    
+    snp_sub=snp[i,]
+    snp_sub=cbind(
+    snp_sub[rep(1, nrow(close_genes)), ],
+    close_genes %>%
+        dplyr::select(start, end, gene_id)
+)
+  
+    snp_annotation=rbind(snp_annotation,snp_sub)
+    
+  }
+
+#Arrange genes by their minimum p.values and remove duplicates 
+geneset = snp_annotation %>% arrange(p.values) %>% distinct(gene_id,.keep_all=T) %>% dplyr::select(gene_id,p.values)
+```
+
+#Perform the SetRank GO enrichment analysis
+```{r}
+#Load collection 
+load(paste0(ref_path,'Amil_scaffolds_final_v3_Gene2GOcollection_propagated_represented_genes_Group',Group,'_GQ',GQ,"_",SIZE,'bp.rda'))
+
+# set p-value and q-value threshold for enrichment analysis
+pt = 0.01
+qt = 0.05
+
+options(mc.cores=3)
+#Run the SetRank analysis 
+enrichmentSR = setRankAnalysis(geneset$gene_id, collection, use.ranks = T, setPCutoff = pt, fdrCutoff = qt)
+
+exportSingleResult(network = enrichmentSR,
+                   selectedGenes = geneset$gene_id,
+                   collection = collection,
+                   networkName = paste0("aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_Group",Group,"_sp_bg_imputed_maf0.05_gf95_LD0.9","_",model,"_",SIZE,"bp"),
+                   IDConverter = NULL,
+                   outputPath = sub("gwas_GO_enrichment","geas_GO_enrichment",outpath))
 
 #Print result
 description <- igraph::V(enrichmentSR)$description

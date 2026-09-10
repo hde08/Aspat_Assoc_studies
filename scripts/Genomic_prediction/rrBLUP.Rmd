@@ -47,7 +47,14 @@ covariate_path="/home/hdenis/Github/Aspat_Assoc_studies/data/GWAS_covariates/"
 
 #Genotype data
 genotype=fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,".raw"))
-genotype=data.frame(genotype)
+
+if(Group=="Group1"){
+ genotypes_meta=fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,".fam"),check.names = F)
+ 
+ genotype[,1:6]=genotypes_meta
+}
+
+genotype=data.frame(genotype,check.names=F)
 
 #Remove individuals with missing phenotypes
 genotype=genotype %>% subset(PHENOTYPE!=-9) 

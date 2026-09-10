@@ -1,0 +1,165 @@
+---
+title: "RDA"
+author: "Hugo DENIS"
+date: "2025-03-10"
+output: html_document
+params: 
+  Group: "1"
+  GQ: 15
+  MISS: 30
+  filt: "sp_bg_imputed_maf0.05_gf95"
+  vars: "MMM_5km,DHW_avg_5km,SST_AR,SSTmean_change,DHW_max_5km,DHW_freq_sup8,DHW_freq_sup4_5km"
+  axes: 2
+  type: "multivariate"
+  index: 1
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Rscript to identify SNPs with allelic frequency significantly associated with environmental gradients 
+#Implementing a leave one out approach 
+
+#ADD FURTHER DESCRIPTION
+
+```{r import packages}
+library(vegan)
+library(dplyr)
+library(data.table)
+library(ggplot2)
+library(dplyr)
+library(robust)
+library(qvalue)
+#library(parallel)
+#library(foreach)
+#library(doParallel)
+library(tidyr)
+# library(sp,lib.loc="/home/hdenis/R/x86_64-pc-linux-gnu-library/4.3")
+# library(adegenet)
+# library(dartR)
+```
+
+#Convert input parameters to be read in the script 
+```{r import parameters}
+Group=as.character(params$Group)
+GQ=as.character(params$GQ)
+MISS=as.character(params$MISS)
+K=as.numeric(params$axes)
+vars=as.character(strsplit(params$vars, ",")[[1]])
+filt=as.character(params$filt)
+type=as.character(params$type)
+index=as.numeric(params$index)
+```
+
+
+#Load data 
+```{r load the data}
+path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Postfilter_data/"
+env_path="/home/hdenis/Github/Aspat_Assoc_studies/data/GEAs/"
+outpath="/home/hdenis/Github/Aspat_Assoc_studies/results/geas/leave_one_out/"
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/GEAs/"
+
+#Genotype data
+genotypes=data.table::fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_",MISS,"mis_imiss_relat0.2_Group",Group,"_",filt,".raw"),sep=" ")
+
+genotypes=data.frame(genotypes,check.names = F)
+
+#Create subset cor code troubleshooting
+#genotypes=genotypes[,1:1000]
+
+#Load Environmental data and subset dataset to requested variables 
+env=read.csv(paste0(env_path,"Group",Group,"_RDA_predictors_values.csv"))
+rownames(env)=env$IID
+
+#Remove individuals genotypes from reef sites with < 5 individuals 
+rownames(genotypes)=genotypes$IID
+genotypes=genotypes %>% dplyr::select(-c(FID,IID,PAT,MAT,SEX,PHENOTYPE))
+
+#Get list of reefs and remove one corresponding to index
+reef_sites=unique(env$locationID)
+leave_out_reef=reef_sites[index]
+
+env=env %>% filter(locationID!=leave_out_reef)
+
+genotypes=genotypes[env$IID,]
+env=env %>% dplyr::select(-c(IID,locationID))
+```
+
+#Standardize environmental predictors
+```{r standardize env}
+env=scale(env,center=TRUE,scale=TRUE)
+env=data.frame(env)
+
+#Recover scaling coefficients
+scale_env=attr(env,'scaled:scale')
+center_env=attr(env,'scaled:center')
+```
+
+#Perform the RDA based Genome scan 
+```{r run RDA model}
+if(type=="multivariate"){
+ formula=as.formula(paste("genotypes",paste(vars,collapse="+"),sep="~"))
+ RDAfull=vegan::rda(formula,env)
+ 
+ 
+}else if(type=="univariate"){
+ formula=as.formula(paste("genotypes",paste(vars[1],collapse="+"),sep="~"))
+ RDAreduced=vegan::rda(formula,env)
+ 
+}else{
+ print("Type of model mispecified")
+}
+```
+
+#Function to compute p.value for univariate RDA
+```{r import functions}
+compute_pvalue_1dimension=function(RDAfinal){
+  K=1
+  #The radapt function is no longer valid since we are working only in 1 dimension
+  zscores<-RDAfinal$CCA$v[,1:as.numeric(K)]
+  resscale <- scale(zscores)
+  
+  z <- resscale[, 1]
+  z2 <- z^2
+  
+  #Variance inflation factor (lambda)
+  lambda <- median(z2, na.rm = TRUE) / qchisq(0.5, df = 1)
+  
+  #Adjusted p-values
+  reschi2test <- pchisq(z2 / lambda, df = 1, lower.tail = FALSE)
+  reschi2test[reschi2test==0]=.Machine$double.xmin
+  
+  #Q-values
+  qval <- qvalue(reschi2test)
+  q.values_rdadapt <- qval$qvalues
+  
+  results=data.frame(p.values=reschi2test, q.values=q.values_rdadapt)
+  
+  
+  return(results)
+}
+```
+
+#Compute loci p-values of association with environmental gradients and save results 
+```{r compute p-values}
+#RDAfull=readRDS(paste0(outpath,"RDA_fullmodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,".rds"))
+
+source(paste0("/home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/","rdadapt.R"))
+
+if(type=="multivariate"){
+   #Compute SNPs p.valus and q.values using the method of Caplancq 2021
+  #Append locus information
+  results<-rdadapt(RDAfull, K)
+  
+  results$locus=colnames(genotypes)
+  #write.table(results,paste0(outpath,"RDA_fullmodel_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,"_locus_pvalues.txt"),quote=F,row.names=F)
+  write.table(results,paste0(outpath,"RDA_",paste(vars,collapse="_"),"_Group",Group,"_GQ",GQ,"_",MISS,"miss_",filt,"_",leave_out_reef,"_removed_locus_pvalues.txt"),quote=F,row.names=F)
+ 
+}else if(type=="univariate"){
+ #In the case of univariate RDA, use the 1D function
+ 
+}else{
+ print("Type of model mispecified")
+}
+```

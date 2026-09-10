@@ -18,17 +18,7 @@ knitr::opts_chunk$set(echo = TRUE)
 library(dplyr)
 library(ggplot2)
 library(data.table)
-```
-
-#Convert input parameters to be read in the script 
-```{r}
-trait_metric=as.character(params$trait_metric)
-index=as.character(params$index)
-Group=as.character(params$Group)
-GQ=as.character(params$GQ)
-fold=as.numeric(params$fold)
-model=as.character(params$model)
-covar=as.character(params$covar)
+library(pROC)
 ```
 
 
@@ -36,22 +26,33 @@ covar=as.character(params$covar)
 ```{r load data}
 path="/home/hdenis/Github/Aspat_Assoc_studies/results/genomic_prediction/PRS/gwas/"
 pheno_path="/home/hdenis/Github/Aspat_Assoc_studies/data/Phenotypic_data/"
-figpath=""
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/genomic_prediction/"
+covariate_path="/home/hdenis/Github/Aspat_Assoc_studies/data/GWAS_covariates/"
 
 Group="Group1"
 trait_metric="Chlorophyll_ED25_raw"
 
+trait_metric="In_situ_MIG_raw"
+
+trait_metric="In_situ_mortality_binary"
+
+trait_colors=c("#A67C52","#4E7B61","#6C8EBF")
+names(trait_colors)=c("Chlorophyll_ED25_raw","In_situ_MIG_raw","In_situ_mortality_binary")
+
 #Load phenotypic data
 pheno=read.table(paste0(pheno_path,trait_metric,"_",Group,".txt"),header=T)
 
+#Load covariate data
+covariate=read.table(paste0(covariate_path,trait_metric,"_",Group,"_","genomic_prediction_covariates.txt"),header=T)
+
 #Load PRS Add info on permutation and folds
-prs_train=intersect(list.files(path,pattern="train",full.names=T),list.files(path,pattern=".profile",full.names=T)) %>%
+prs_train=intersect(list.files(path,pattern=trait_metric,full.names=T),intersect(list.files(path,pattern="train",full.names=T),list.files(path,pattern=".profile",full.names=T))) %>%
   lapply(function(x)read.table(x,header=T) %>% mutate(Fold=sub("_PRS.*","",sub(".*fold","",basename(x))),
                                                   INDEX=sub(".*_","",sub("_train.*","",basename(x))),
                                                       P=sub(".*_","",sub(".profile","",basename(x))))) %>%
   bind_rows()
 
-prs_test=intersect(list.files(path,pattern="test",full.names=T),list.files(path,pattern=".profile",full.names=T)) %>%
+prs_test=intersect(list.files(path,pattern=trait_metric,full.names=T),intersect(list.files(path,pattern="test",full.names=T),list.files(path,pattern=".profile",full.names=T))) %>%
   lapply(function(x)read.table(x,header=T) %>% mutate(Fold=sub("_PRS.*","",sub(".*fold","",basename(x))),
                                                   INDEX=sub(".*_","",sub("_test.*","",basename(x))),
                                                       P=sub(".*_","",sub(".profile","",basename(x))))) %>%
@@ -61,26 +62,270 @@ prs_test=intersect(list.files(path,pattern="test",full.names=T),list.files(path,
 prs_train=prs_train %>% merge(pheno %>% dplyr::select(IID,Phenotype),by="IID") %>% subset(Phenotype!=-9)
 prs_test=prs_test %>% merge(pheno %>% dplyr::select(IID,Phenotype),by="IID") %>% subset(Phenotype!=-9)
 
+#For continuous traits 
 accuracy=data.frame()
-for(p in unique(prs_train$P)){
-  df_train=prs_train %>% filter(P==p)
-  df_test=prs_test %>% filter(P==p)
-  
-  R_train=cor(df_train$Phenotype,df_train$SCORE)
-  R_test=cor(df_test$Phenotype,df_test$SCORE)
-  
-  R2_train=cor(df_train$Phenotype,df_train$SCORE)^2
-  R2_test=cor(df_test$Phenotype,df_test$SCORE)^2
-  
-  lm_train=lm(Phenotype~SCORE,data=df_train)
-  R2_train_lm=summary(lm_train)$r.squared
-  
-  lm_test=lm(Phenotype~SCORE,data=df_test)
-  R2_test_lm=summary(lm_test)$r.squared
-  
-  accuracy=rbind(accuracy,data.frame(P=p,R_train=R_train,R_test=R_test,R2_train=R2_train,R2_test=R2_test,R2_train_lm=R2_train_lm,R2_test_lm=R2_test_lm))
+for(i in unique(prs_train$INDEX)){
+  for(f in unique(prs_train$Fold)){
+    for(p in unique(prs_train$P)){
+      df_train=prs_train %>% filter(P==p & INDEX==i & Fold==f)
+      df_test=prs_test %>% filter(P==p & INDEX==i & Fold==f)
+      
+      R_train=cor(df_train$Phenotype,df_train$SCORE)
+      R_test=cor(df_test$Phenotype,df_test$SCORE)
+      
+      R2_train=cor(df_train$Phenotype,df_train$SCORE)^2
+      R2_test=cor(df_test$Phenotype,df_test$SCORE)^2
+      
+      accuracy=rbind(accuracy,data.frame(INDEX=i,FOLD=f,P=p,R_train=R_train,R_test=R_test,R2_train=R2_train,R2_test=R2_test))
   
 }
+    
+  }
+  
+}
+
+#For binary traits 
+accuracy=data.frame()
+for(i in unique(prs_train$INDEX)){
+  for(f in unique(prs_train$Fold)){
+    for(p in unique(prs_train$P)){
+      df_train=prs_train %>% filter(P==p & INDEX==i & Fold==f)
+      df_test=prs_test %>% filter(P==p & INDEX==i & Fold==f)
+      
+      if(nrow(df_train>0)){
+        AUC_train=auc(response=df_train$Phenotype,predictor=df_train$SCORE)
+        AUC_test=auc(response=df_test$Phenotype,predictor=df_test$SCORE)
+        
+        accuracy=rbind(accuracy,data.frame(INDEX=i,FOLD=f,P=p,AUC_train=AUC_train,AUC_test=AUC_test))
+        
+      }
+      
+      
+  
+}
+    
+  }
+}
+
+```
+
+#Theme for plotting
+```{r}
+my_theme=theme_linedraw() +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 30),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 35,margin=margin(t=15,unit="pt")),
+    axis.title.y = element_text(color = "black", size = 35, margin = margin(r = 15,unit="pt")),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "none",
+    legend.text=element_text(color = "black", size = 25,margin=margin(b=5,t=5)),
+    legend.title=element_text(color = "black", size = 30,margin=margin(b=10)))
+```
+
+
+#Plot R2 of PRS only for different p-value thresholds
+```{r}
+accuracy$P=factor(accuracy$P,levels=c("1e-6","1e-5","1e-4","1e-3","1e-2","1e-1"))
+accuracy$trait_metric=trait_metric
+
+#For continuous traits 
+prs_plot <- accuracy %>%
+  ggplot(aes(x = P, y = R2_test,fill=trait_metric)) +
+    stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+    geom_boxplot(color = "black", outlier.shape = NA, size = 1)+
+    geom_point(size=6,color="black",position = position_jitter(width = 0.05))+
+    labs(x = "p-value threshold", y = expression(Predictive~variance~italic(R^2))) +
+    my_theme +
+    theme(axis.text.x = element_text(size = 25, color = "black")) + 
+    ylim(c(-0.02,0.1)) +
+  geom_hline(yintercept = 0,linetype="dashed",size=1,color="black")+
+  scale_fill_manual(values=trait_colors)
+
+#For binary traits 
+prs_plot <- accuracy %>%
+  ggplot(aes(x = P, y = AUC_test,fill=trait_metric)) +
+    stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+    geom_boxplot(color = "black", outlier.shape = NA, size = 1)+
+    geom_point(size=6,color="black",position = position_jitter(width = 0.05))+
+    labs(x = "p-value threshold", y = "AUC") +
+    my_theme +
+    theme(axis.text.x = element_text(size = 25, color = "black")) + 
+    ylim(c(0.3,1)) +
+  geom_hline(yintercept = 0.5,linetype="dashed",size=1,color="black")+
+  scale_fill_manual(values=trait_colors)
+  
+ggsave(prs_plot,filename=paste0(figpath,trait_metric,"_",Group,"_PRS_pvalue.png"),width=12,height=10,dpi=320)
+```
+
+#Compare accuracy of model with PRS vs full model + PRS 
+```{r}
+prs_test=prs_test %>% merge(covariate %>% dplyr::select(-c(Phenotype)),by="IID")
+
+#For Chlorophyll ED25
+prs_test=prs_test %>% merge(covariate ,by="IID")
+
+accuracy_multimodel=data.frame()
+popt="1e-5"
+for(i in unique(prs_test$INDEX)){
+  for(f in unique(prs_test$Fold)){
+    prs_test_sub=prs_test %>% subset(INDEX==i & Fold==f & P==popt)
+    
+    model2=lm(Phenotype~Depth_corrected+DHW_collection+Env_PC1+Env_PC2+Symb_PCo2+Symb_PCo3+SCORE,data=prs_test_sub)
+    r22=summary(model2)$r.squared
+    
+    model1=lm(Phenotype~Depth_corrected+DHW_collection+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3,data=prs_test_sub)
+    r21=summary(model1)$r.squared
+    
+    accuracy_multimodel=rbind(accuracy_multimodel,data.frame(INDEX=i,Fold=f,R2=c(r21,r22),Model=c("model1","model2")))
+    
+    
+  }
+}
+
+colors=c("#B8A1C9", "#A67C52")
+names(colors)=c("model1","model2")
+
+my_comparisons=list(c("model1","model2"))
+
+
+accuracy_multimodel_plot=accuracy_multimodel %>%
+  mutate(index_fold=paste0(INDEX,"_",Fold)) %>%
+  ggplot(aes(x = Model, y = R2, fill = Model)) +
+  geom_hline(yintercept = 0,linetype="dashed",linewidth=1,color="black")+
+  geom_line(aes(group = index_fold), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.3),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x = "", y = expression(Predictive~variance~italic(R^2))) +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) +
+  scale_y_continuous(breaks=c(0,0.2,0.4,0.6),limits=c(0,0.6)) +
+  scale_fill_manual(values = colors) +
+  scale_x_discrete(labels = c("model1" = "All covariates",
+                              "model2" = "All covariates\n+PRS"))
+
+ggsave(accuracy_multimodel_plot,filename=paste0(figpath,"Chlorophyll_ED25_raw_","Group1","_multimodel_PRS.png"),width=15,height=10,dpi=320)
+
+
+#For in-situ bleaching
+accuracy_multimodel=data.frame()
+popt="1e-4"
+for(i in unique(prs_test$INDEX)){
+  for(f in unique(prs_test$Fold)){
+    prs_test_sub=prs_test %>% subset(INDEX==i & Fold==f & P==popt)
+    
+    model2=lm(Phenotype~SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3+SCORE,data=prs_test_sub)
+    r22=summary(model2)$r.squared
+    
+    model1=lm(Phenotype~SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3,data=prs_test_sub)
+    r21=summary(model1)$r.squared
+    
+    accuracy_multimodel=rbind(accuracy_multimodel,data.frame(INDEX=i,Fold=f,R2=c(r21,r22),Model=c("model1","model2")))
+    
+    
+  }
+}
+
+colors=c("#8DAA91", "#4E7B61")
+names(colors)=c("model1","model2")
+
+my_comparisons=list(c("model1","model2"))
+
+
+accuracy_multimodel_plot=accuracy_multimodel %>%
+  mutate(index_fold=paste0(INDEX,"_",Fold)) %>%
+  ggplot(aes(x = Model, y = R2, fill = Model)) +
+  geom_hline(yintercept = 0,linetype="dashed",linewidth=1,color="black")+
+  geom_line(aes(group = index_fold), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.7),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x = "", y = expression(Predictive~variance~italic(R^2))) +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) +
+  scale_y_continuous(breaks=c(0,0.2,0.4,0.6,0.8),limits=c(0,0.8)) +
+  scale_fill_manual(values = colors) +
+  scale_x_discrete(labels = c("model1" = "All covariates",
+                              "model2" = "All covariates\n+PRS"))
+
+ggsave(accuracy_multimodel_plot,filename=paste0(figpath,"In_situ_bleaching_raw_","Group1","_multimodel_PRS.png"),width=15,height=10,dpi=320)
+
+#For binary traits 
+accuracy_multimodel=data.frame()
+popt="1e-5"
+for(i in unique(prs_test$INDEX)){
+  for(f in unique(prs_test$Fold)){
+    prs_test_sub=prs_test %>% subset(INDEX==i & Fold==f & P==popt)
+    
+    model2=glm(Phenotype~SST_peak+DHW_peak+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3+SCORE,data=prs_test_sub)
+    auc2=auc(roc(prs_test_sub$Phenotype,predict(model2,type="response")))
+    
+    model1=glm(Phenotype~SST_peak+DHW_peak+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3,data=prs_test_sub)
+    auc1=auc(roc(prs_test_sub$Phenotype,predict(model1,type="response")))
+    
+    accuracy_multimodel=rbind(accuracy_multimodel,data.frame(INDEX=i,Fold=f,AUC=c(auc1,auc2),Model=c("model1","model2")))
+    
+    
+  }
+}
+
+colors=c("#6C8EBF", "#3E4F6E")
+names(colors)=c("model2","model1")
+
+my_comparisons=list(c("model1","model2"))
+
+
+accuracy_multimodel_plot=accuracy_multimodel %>%
+  mutate(index_fold=paste0(INDEX,"_",Fold)) %>%
+  ggplot(aes(x = Model, y = AUC, fill = Model)) +
+  geom_hline(yintercept = 0.5,linetype="dashed",linewidth=1,color="black")+
+  geom_line(aes(group = index_fold), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(1),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x = "", y = "AUC") +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) +
+  scale_y_continuous(breaks=c(0.5,0.6,0.7,0.8,0.9,1),limits=c(0.6,1.05)) +
+  scale_fill_manual(values = colors) +
+  scale_x_discrete(labels = c("model1" = "All covariates",
+                              "model2" = "All covariates\n+PRS"))
+
+ggsave(accuracy_multimodel_plot,filename=paste0(figpath,"In_situ_mortality_binary_","Group1","_multimodel_PRS.png"),width=15,height=10,dpi=320)
+
 ```
 
 

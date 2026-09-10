@@ -30,13 +30,21 @@ library(ggplot2)
 
 #Load data 
 ```{r load data}
-path="/home/hdenis/Github/Aspat_Assoc_studies/results/genomic_prediction/rrBLUP/"
+path="/home/hdenis/Github/Aspat_Assoc_studies/results/genomic_prediction/"
 figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/genomic_prediction/"
 
-GQ="20"
+GQ="15"
 
-accuracy=intersect(list.files(path,pattern=".txt",full.names = T),list.files(path,pattern=paste0("GQ",GQ),full.names = T)) %>%
+#Standard rrBLUP accuracy
+accuracy=intersect(list.files(paste0(path,"rrBLUP/"),pattern=".txt",full.names = T),list.files(paste0(path,"rrBLUP/"),pattern=paste0("GQ",GQ),full.names = T)) %>%
   lapply(function(x)read.table(x,header=T) %>% mutate(file=basename(x))) %>% bind_rows
+
+#Accuracy for rrBLUP with GEA prioritization
+accuracy_gea=intersect(list.files(paste0(path,"rrBLUP_gea/"),pattern="index",full.names = T),intersect(list.files(paste0(path,"rrBLUP_gea/"),pattern=".txt",full.names = T),list.files(paste0(path,"rrBLUP_gea/"),pattern=paste0("GQ",GQ),full.names = T))) %>%
+  lapply(function(x)read.table(x,header=T,sep=" ") %>% mutate(file=basename(x))) %>% bind_rows
+
+fdr=0.05
+accuracy_gea=accuracy_gea %>% filter(grepl(fdr,file))
 ```
 
 #Define general theme for plotting 
@@ -60,26 +68,55 @@ my_theme=theme_linedraw() +
 
 #Plots for acute heat stress assays genomic prediction 
 ```{r}
+accuracy=rbind(accuracy,accuracy_gea)
 accuracy_ed=accuracy %>% subset(trait_metric=="Chlorophyll_ED25_raw")
+accuracy_ed$Model[grepl("geno_covar",accuracy_ed$file)]="geno_covar"
 accuracy_ed$covariate[accuracy_ed$Model=="geno_covar"]="full_model"
+accuracy_ed$covariate[accuracy_ed$Model=="gea_fixed_multivariate"]="full_model"
+accuracy_ed$covariate[accuracy_ed$Model=="gea_random_multivariate"]="full_model"
+accuracy_ed$covariate[accuracy_ed$Model=="gea_fixed"]="none"
+accuracy_ed$covariate[accuracy_ed$Model=="gea_random"]="none"
+accuracy_ed$covariate[accuracy_ed$Model=="geno"]="none"
 accuracy_ed$index_fold=paste0(accuracy_ed$Index,"_",accuracy_ed$Fold)
 
-colors=c("lightgrey","#B8A1C9","#7B5A9E","#3B2F4F","#A67C52")
-names(colors)=c("Env_PC1+Env_PC2","Env_PC1+Env_PC2+Depth_corrected","Env_PC1+Env_PC2+Depth_corrected+DHW_collection","Env_PC1+Env_PC2+Depth_corrected+DHW_collection+Symb_PCo2+Symb_PCo3","full_model")
-
-accuracy_ed$covariate=factor(accuracy_ed$covariate,levels=names(colors))
-
-
-my_comparisons=list(c("Env_PC1+Env_PC2", "Env_PC1+Env_PC2+Depth_corrected"),
-                    c("Env_PC1+Env_PC2+Depth_corrected","Env_PC1+Env_PC2+Depth_corrected+DHW_collection"),
-                    c("Env_PC1+Env_PC2+Depth_corrected+DHW_collection","Env_PC1+Env_PC2+Depth_corrected+DHW_collection+Symb_PCo2+Symb_PCo3"),
-                    c("Env_PC1+Env_PC2+Depth_corrected+DHW_collection+Symb_PCo2+Symb_PCo3","full_model"))
 
 for(group in c("Group1","Group2","Group3")){
   
+  if(group=="Group1"){
+    colors=c("lightgrey","#B8A1C9","#7B5A9E","#3B2F4F","#A67C52")
+    names(colors)=c("Env_PC1+Env_PC2","Env_PC1+Env_PC2+Depth_corrected","Env_PC1+Env_PC2+Depth_corrected+DHW_collection","Env_PC1+Env_PC2+Depth_corrected+DHW_collection+Symb_PCo2+Symb_PCo3","full_model")
+    
+    accuracy_ed$covariate=factor(accuracy_ed$covariate,levels=names(colors))
+    
+    my_comparisons=list(c("Env_PC1+Env_PC2", "Env_PC1+Env_PC2+Depth_corrected"),
+                        c("Env_PC1+Env_PC2+Depth_corrected","Env_PC1+Env_PC2+Depth_corrected+DHW_collection"),
+                        c("Env_PC1+Env_PC2+Depth_corrected+DHW_collection","Env_PC1+Env_PC2+Depth_corrected+DHW_collection+Symb_PCo2+Symb_PCo3"),
+                        c("Env_PC1+Env_PC2+Depth_corrected+DHW_collection+Symb_PCo2+Symb_PCo3","full_model")
+                        )
+    lab=c("Env_PC1+Env_PC2" = "Env\nPCs",
+                              "Env_PC1+Env_PC2+Depth_corrected" = "+Depth",
+                              "Env_PC1+Env_PC2+Depth_corrected+DHW_collection"="+ DHW\nsampling",
+                              "Env_PC1+Env_PC2+Depth_corrected+DHW_collection+Symb_PCo2+Symb_PCo3"="+Symbiont\nPCs",
+                              "full_model"="+GEBV")
+  } else{
+    colors=c("lightgrey","#B8A1C9","#3B2F4F","#A67C52","transparent")
+    names(colors)=c("Env_PC1+Env_PC2","Env_PC1+Env_PC2+Depth_corrected","Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3","full_model","none")
+    
+    accuracy_ed$covariate=factor(accuracy_ed$covariate,levels=names(colors))
+    
+    my_comparisons=list(c("Env_PC1+Env_PC2", "Env_PC1+Env_PC2+Depth_corrected"),
+                        c("Env_PC1+Env_PC2+Depth_corrected","Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"),
+                        c("Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3","full_model")
+                        )
+    lab=c("Env_PC1+Env_PC2" = "Env\nPCs",
+                              "Env_PC1+Env_PC2+Depth_corrected" = "+Depth",
+                              "Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"="+Symbiont\nPCs",
+                              "full_model"="+GEBV")
+  }
+  
   #Plot change in predictive correlation across models of increasing complexity 
   ed_plot <- accuracy_ed %>%
-                subset(Model!="geno") %>%
+                subset(Model %in% c("env","geno_covar")) %>%
     subset(Group==group) %>%
   ggplot(aes(x = covariate, y = Pearson_r_test, fill = covariate)) +
   geom_line(aes(group = index_fold), color = "grey50", alpha = 0.3, size = 0.5)+
@@ -98,13 +135,59 @@ for(group in c("Group1","Group2","Group3")){
   labs(x = "", y = expression(Predictive~correlation~italic(R))) +
   my_theme +
   theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0,0.8)) +scale_fill_manual(values = colors) +
-  scale_x_discrete(labels = c("Env_PC1+Env_PC2" = "Env\nPCs",
-                              "Env_PC1+Env_PC2+Depth_corrected" = "+Depth",
-                              "Env_PC1+Env_PC2+Depth_corrected+DHW_collection"="+ DHW\nsampling",
-                              "Env_PC1+Env_PC2+Depth_corrected+DHW_collection+Symb_PCo2+Symb_PCo3"="+Symbiont\nPCs",
-                              "full_model"="+GEBV"))
+  scale_x_discrete(labels = lab)
 
   ggsave(ed_plot,filename=paste0(figpath,"Chlorophyll_ED25_raw_",group,"_multimodel_GEBV_GQ",GQ,".png"),width=15,height=10,dpi=320)
+  
+  #Same plot for the GEA- GEBV fixed
+  ed_plot <- accuracy_ed %>%
+                subset(Model %in% c("gea_fixed_multivariate","gea_fixed_multivariate_env")) %>%
+    subset(Group==group) %>%
+  ggplot(aes(x = covariate, y = Pearson_r_test, fill = covariate)) +
+  geom_line(aes(group = index_fold), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.5,0.54,0.58,0.62),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x = "", y = expression(Predictive~correlation~italic(R))) +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0,0.8)) +scale_fill_manual(values = colors) +
+  scale_x_discrete(labels = lab)
+
+  ggsave(ed_plot,filename=paste0(figpath,"Chlorophyll_ED25_raw_",group,"_multimodel_GEBV_GEA_fixed_GQ",GQ,".png"),width=15,height=10,dpi=320)
+  
+  #Same plot for the GEA- GEBV fixed
+  ed_plot <- accuracy_ed %>%
+                subset(Model %in% c("gea_random_multivariate","gea_random_multivariate_env")) %>%
+    subset(Group==group) %>%
+  ggplot(aes(x = covariate, y = Pearson_r_test, fill = covariate)) +
+  geom_line(aes(group = index_fold), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.5,0.54,0.58,0.62),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x = "", y = expression(Predictive~correlation~italic(R))) +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0,0.8)) +scale_fill_manual(values = colors) +
+  scale_x_discrete(labels = lab)
+
+  ggsave(ed_plot,filename=paste0(figpath,"Chlorophyll_ED25_raw_",group,"_multimodel_GEBV_GEA_random_GQ",GQ,".png"),width=15,height=10,dpi=320)
   
   #Plot predictive correlation of the GEBV alone
   ed_geno_plot <- accuracy_ed %>%
@@ -123,6 +206,39 @@ for(group in c("Group1","Group2","Group3")){
   
   ggsave(ed_geno_plot,filename=paste0(figpath,"Chlorophyll_ED25_raw_",group,"_GEBV_GQ",GQ,".png"),width=12,height=10,dpi=320)
   
+  #Plot predictive correlation of the GEBV -GEA fixed alone
+  ed_geno_plot <- accuracy_ed %>%
+                subset(Model=="gea_fixed") %>%
+    subset(Group==group) %>%
+  ggplot(aes(x = covariate, y = Pearson_r_test)) +
+    stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+    geom_boxplot(color = "black", outlier.shape = NA, size = 1,fill="#A67C52")+
+    geom_point(size=6,color="black",position = position_jitter(width = 0.05))+
+    labs(x = "", y = expression(Predictive~correlation~italic(R))) +
+    my_theme +
+    theme(axis.text.x = element_text(size = 25, color = "black")) + 
+    ylim(c(-0.2,0.8)) +
+    geom_hline(yintercept = 0,linetype="dashed",size=1,color="black")+
+    scale_x_discrete(labels = c("GEBV"))
+  
+  ggsave(ed_geno_plot,filename=paste0(figpath,"Chlorophyll_ED25_raw_",group,"_GEBV_GEA_fixed_GQ",GQ,".png"),width=12,height=10,dpi=320)
+  
+  #Plot predictive correlation of the GEBV -GEA fixed alone
+  ed_geno_plot <- accuracy_ed %>%
+                subset(Model=="gea_random") %>%
+    subset(Group==group) %>%
+  ggplot(aes(x = covariate, y = Pearson_r_test)) +
+    stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+    geom_boxplot(color = "black", outlier.shape = NA, size = 1,fill="#A67C52")+
+    geom_point(size=6,color="black",position = position_jitter(width = 0.05))+
+    labs(x = "", y = expression(Predictive~correlation~italic(R))) +
+    my_theme +
+    theme(axis.text.x = element_text(size = 25, color = "black")) + 
+    ylim(c(-0.2,0.8)) +
+    geom_hline(yintercept = 0,linetype="dashed",size=1,color="black")+
+    scale_x_discrete(labels = c("GEBV"))
+  
+  ggsave(ed_geno_plot,filename=paste0(figpath,"Chlorophyll_ED25_raw_",group,"_GEBV_GEA_random_GQ",GQ,".png"),width=12,height=10,dpi=320)
 }
 ```
 
@@ -191,6 +307,53 @@ ed_pred_observed_plot <- prediction_ed25 %>%
 ggsave(ed_pred_observed_plot,filename=paste0(figpath,"Chlorophyll_ED25_raw_","Group1","_GEBV_GQ",GQ,"_pred_observed_full_model.png"),width=15,height=10,dpi=320)
 ```
 
+#Compare genomic prediction accuracy for simple GEBV vs GEBV random and fixed
+```{r}
+
+colors=c("#B8A1C9","#7B5A9E","#3B2F4F")
+names(colors)=c("geno","gea_random","gea_fixed")
+
+accuracy_ed$Model=factor(accuracy_ed$Model,levels=names(colors))
+
+
+my_comparisons=list(c("geno", "gea_random"),
+                    c("geno","gea_fixed")
+                    )
+
+for(group in unique(accuracy_ed$Group)){
+    
+  ed_geno_plot <- accuracy_ed %>%
+                  subset(Model %in% names(colors)) %>%
+                  subset(Group==group) %>%
+    ggplot(aes(x = Model, y = Pearson_r_test,fill=Model)) +
+      stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+      geom_boxplot(color = "black", outlier.shape = NA, size = 1)+
+      geom_point(size=6,color="black",position = position_jitter(width = 0.05))+
+      labs(x = "", y = expression(Predictive~correlation~italic(R))) +
+      my_theme +
+      theme(axis.text.x = element_text(size = 25, color = "black")) + 
+    geom_hline(yintercept = 0,linetype="dashed",size=1,color="black")+
+    stat_compare_means(
+      method = "wilcox.test",
+      comparisons = my_comparisons,
+      label = "p.format",           # formats as scientific
+      label.y = c(0.6,0.7),
+      size=8,
+      bracket.size=1,
+      tip.length = 0.03,
+      aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+    )  +
+    labs(x = "", y = expression(Predictive~correlation~italic(R))) +
+    my_theme +
+    theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(-0.2,0.8)) +scale_fill_manual(values = colors) +
+    scale_x_discrete(labels = c("geno"="GEBV","gea_fixed"="GEBV\nGEA-fixed","gea_random"="GEBV\nGEA-random"))
+    
+  ggsave(ed_geno_plot,filename=paste0(figpath,"Chlorophyll_ED25_raw_",group,"_GEBV_method_comparison_random_GQ",GQ,".png"),width=12,height=10,dpi=320)
+  
+  
+}
+
+```
 
 #Plots for in-situ bleaching prediction 
 ```{r}
@@ -198,6 +361,9 @@ ggsave(ed_pred_observed_plot,filename=paste0(figpath,"Chlorophyll_ED25_raw_","Gr
 accuracy_mig=accuracy %>% subset(trait_metric=="In_situ_MIG_raw")
 accuracy_mig$Model[grepl("geno_covar",accuracy_mig$file)]="geno_covar"
 accuracy_mig$covariate[accuracy_mig$Model=="geno_covar"]="full_model"
+accuracy_mig$covariate[accuracy_mig$Model=="gea_random_multivariate"]="full_model"
+accuracy_mig$covariate[accuracy_mig$Model=="gea_fixed_multivariate"]="full_model"
+
 accuracy_mig$index_fold=paste0(accuracy_mig$Index,"_",accuracy_mig$Fold)
 
 colors=c("lightgrey","#8DAA91", "#4E7B61","#2F4F4F","#1B2E2E")
@@ -215,10 +381,41 @@ my_comparisons=list(c("SST_peak_before_survey+DHW_peak_before_survey", "SST_peak
                     c("SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected","SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"),
                     c("SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3","full_model"))
 
+ylabel=expression(Predictive~variance~italic(R^2))
+#ylabel=expression(Predictive~correlation~italic(R))
 
 mig_plot <- accuracy_mig %>%
-                subset(Model!="geno") %>%
-  ggplot(aes(x = covariate, y = Pearson_r_test, fill = covariate)) +
+                subset(Model %in% c("env","geno_covar")) %>%
+  ggplot(aes(x = covariate, y = Pearson_r_test^2, fill = covariate)) +
+  geom_line(aes(group = index_fold), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.2,0.5,0.6,0.7),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x = "", y = ylabel) +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0,1)) +scale_fill_manual(values = colors) +
+  scale_x_discrete(labels = c("SST_peak_before_survey+DHW_peak_before_survey" = "Heat stress\n(DHW & SST)",
+                              "SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2" = "+Env\nPCs",
+                              "SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected"="+Depth",
+                              "SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"="+Symbiont\nPCs",
+                              "full_model"="+GEBV"))
+
+  ggsave(mig_plot,filename=paste0(figpath,"In_situ_MIG_raw_","Group1","_multimodel_GEBV_GQ",GQ,".png"),width=15,height=10,dpi=320)
+  
+#Same for the GEBV - GEA fixed
+  
+mig_plot <- accuracy_mig %>%
+                subset(Model %in% c("gea_fixed_multivariate_env","gea_fixed_multivariate")) %>%
+  ggplot(aes(x = covariate, y = Pearson_r_test^2, fill = covariate)) +
   geom_line(aes(group = index_fold), color = "grey50", alpha = 0.3, size = 0.5)+
   stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
   geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
@@ -232,16 +429,45 @@ mig_plot <- accuracy_mig %>%
     tip.length = 0.03,
     aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
   )  +
-  labs(x = "", y = expression(Predictive~correlation~italic(R))) +
+  labs(x = "", y = ylabel) +
   my_theme +
   theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0,1)) +scale_fill_manual(values = colors) +
   scale_x_discrete(labels = c("SST_peak_before_survey+DHW_peak_before_survey" = "Heat stress\n(DHW & SST)",
                               "SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2" = "+Env\nPCs",
                               "SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected"="+Depth",
                               "SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"="+Symbiont\nPCs",
-                              "full_model"="+GEBV"))
+                              "full_model"="+GEBV\nGEA"))
 
-  ggsave(mig_plot,filename=paste0(figpath,"In_situ_MIG_raw_","Group1","_multimodel_GEBV_GQ",GQ,".png"),width=15,height=10,dpi=320)
+  ggsave(mig_plot,filename=paste0(figpath,"In_situ_MIG_raw_","Group1","_multimodel_GEBV_GEA_fixed_GQ",GQ,".png"),width=15,height=10,dpi=320)
+  
+#Same for the GEBV - GEA random
+  
+mig_plot <- accuracy_mig %>%
+                subset(Model %in% c("gea_random_multivariate_env","gea_random_multivariate")) %>%
+  ggplot(aes(x = covariate, y = Pearson_r_test^2, fill = covariate)) +
+  geom_line(aes(group = index_fold), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.4,0.7,0.8,0.9),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x = "", y = ylabel) +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0,1)) +scale_fill_manual(values = colors) +
+  scale_x_discrete(labels = c("SST_peak_before_survey+DHW_peak_before_survey" = "Heat stress\n(DHW & SST)",
+                              "SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2" = "+Env\nPCs",
+                              "SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected"="+Depth",
+                              "SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"="+Symbiont\nPCs",
+                              "full_model"="+GEBV\nGEA"))
+
+ggsave(mig_plot,filename=paste0(figpath,"In_situ_MIG_raw_","Group1","_multimodel_GEBV_GEA_random_GQ",GQ,"_fdr",fdr,".png"),width=15,height=10,dpi=320)
   
 #Plot predictive correlation of the GEBV alone
 mig_geno_plot <- accuracy_mig %>%
@@ -258,8 +484,80 @@ mig_geno_plot <- accuracy_mig %>%
     scale_x_discrete(labels = c("GEBV"))
   
 ggsave(mig_geno_plot,filename=paste0(figpath,"In_situ_MIG_raw_","Group1","_GEBV_GQ",GQ,".png"),width=12,height=10,dpi=320)
+
+#Plot predictive correlation of the GEBV - GEA fixed alone
+mig_geno_plot <- accuracy_mig %>%
+                subset(Model=="gea_fixed") %>%
+  ggplot(aes(x = covariate, y = Pearson_r_test)) +
+    stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+    geom_boxplot(color = "black", outlier.shape = NA, size = 1,fill="#1B2E2E")+
+    geom_point(size=6,color="black",position = position_jitter(width = 0.05))+
+    labs(x = "", y = expression(Predictive~correlation~italic(R))) +
+    my_theme +
+    theme(axis.text.x = element_text(size = 25, color = "black")) + 
+    ylim(c(-0.2,0.8)) +
+  geom_hline(yintercept = 0,linetype="dashed",size=1,color="black")+
+    scale_x_discrete(labels = c("GEBV"))
   
+ggsave(mig_geno_plot,filename=paste0(figpath,"In_situ_MIG_raw_","Group1","_GEBV_GEA_fixed_GQ",GQ,".png"),width=12,height=10,dpi=320)
+
+mig_geno_plot <- accuracy_mig %>%
+                subset(Model=="gea_random") %>%
+  ggplot(aes(x = covariate, y = Pearson_r_test)) +
+    stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+    geom_boxplot(color = "black", outlier.shape = NA, size = 1,fill="#1B2E2E")+
+    geom_point(size=6,color="black",position = position_jitter(width = 0.05))+
+    labs(x = "", y = expression(Predictive~correlation~italic(R))) +
+    my_theme +
+    theme(axis.text.x = element_text(size = 25, color = "black")) + 
+    ylim(c(-0.2,0.8)) +
+  geom_hline(yintercept = 0,linetype="dashed",size=1,color="black")+
+    scale_x_discrete(labels = c("GEBV"))
+  
+ggsave(mig_geno_plot,filename=paste0(figpath,"In_situ_MIG_raw_","Group1","_GEBV_GEA_random_GQ",GQ,"_fdr",fdr,".png"),width=12,height=10,dpi=320)
 ```
+
+#Compare genomic prediction accuracy for simple GEBV vs GEBV random and fixed
+```{r}
+
+colors=c("#8DAA91", "#4E7B61","#2F4F4F")
+names(colors)=c("geno","gea_random","gea_fixed")
+
+accuracy_mig$Model=factor(accuracy_mig$Model,levels=names(colors))
+
+
+my_comparisons=list(c("geno", "gea_random"),
+                    c("geno","gea_fixed")
+                    )
+
+mig_geno_plot <- accuracy_mig %>%
+                subset(Model %in% names(colors)) %>%
+  ggplot(aes(x = Model, y = Pearson_r_test,fill=Model)) +
+    stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+    geom_boxplot(color = "black", outlier.shape = NA, size = 1)+
+    geom_point(size=6,color="black",position = position_jitter(width = 0.05))+
+    labs(x = "", y = expression(Predictive~correlation~italic(R))) +
+    my_theme +
+    theme(axis.text.x = element_text(size = 25, color = "black")) + 
+  geom_hline(yintercept = 0,linetype="dashed",size=1,color="black")+
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.6,0.7),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x = "", y = expression(Predictive~correlation~italic(R))) +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(-0.2,0.8)) +scale_fill_manual(values = colors) +
+  scale_x_discrete(labels = c("geno"="GEBV","gea_fixed"="GEBV\nGEA-fixed","gea_random"="GEBV\nGEA-random"))
+  
+ggsave(mig_geno_plot,filename=paste0(figpath,"In_situ_MIG_raw_","Group1","_GEBV_method_comparison_random_GQ",GQ,".png"),width=12,height=10,dpi=320)
+```
+
 
 #Plot observations against GEBV 
 ```{r}

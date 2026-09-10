@@ -41,7 +41,7 @@ colnames(gtf) <- c(
 )
 
 
-
+#Retain only coding and regulatory sequences 
 gtf_genes=gtf %>% subset(feature=="gene")
 
 #Parse attributes 
@@ -57,8 +57,12 @@ attr_dt <- rbindlist(
 )
 
 gtf_genes <- cbind(gtf_genes, attr_dt)
-# gtf_genes=data.frame(gtf_genes)
-# write.csv(gtf_genes,paste0(path,"Amil_scaffolds_final_v3_gtf_formatted.csv"),quote=F,row.names=F)
+gtf_genes=data.frame(gtf_genes)
+
+#Filter out non-coding and pseudogenes
+gtf_genes=gtf_genes %>% filter(gene_biotype=="protein_coding") %>% dplyr::select(-c(attributes))
+
+write.table(gtf_genes,paste0(path,"Amil_scaffolds_final_v3_gtf_formatted.txt"),quote=F,row.names=F,sep="\t",na="",col.names=T)
 
 #GeneID mapping between original assemblyID in Amil v2 (used in Dixon meta-analysis), NCBI GeneID and RefSeq ID
 cds_mapping=read.table(paste0(path,"NCBI_REFseq_assemblyID_UniProtKB_mapping.txt"),header=T)
@@ -84,26 +88,28 @@ dixon$allStressStudies_q=p.adjust(dixon$allStressStudies_p,method="BH")
 
 #1. From GWAS 
 ```{r}
-GQ="20"
+GQ="15"
 trait_metric="Chlorophyll_ED25_raw"
 Group="Group1"
 model="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"
 model="lmm_covar_Symb_PCo2_Symb_PCo3"
+model="lmm_covar_Symb_PCo2_Symb_PCo3_DHW_collection"
+model="lmm_covar_locationID"
 
-trait_metric="In_situ_MIG_raw"
-model="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"
-
-trait_metric="In_situ_mortality_binary"
-model="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"
+ trait_metric="In_situ_MIG_raw"
+ model="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"
+# 
+ trait_metric="In_situ_mortality_binary"
+ model="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"
 
 snp=read.table(paste0(inpath,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,"_",model,"_top1k.txt"),header=T) %>% dplyr::select(chr,pos,rs,p_wald)
 
-
+#snp=read.table(paste0(inpath,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_",trait_metric,"_",model,"_top1k.txt"),header=T) %>% dplyr::select(chr,pos,rs,p_wald)
 ```
 
 #Annotate each individual SNP 
 ```{r}
-SIZE=10000
+SIZE=5000
 
 snp_annotation=data.frame()
   for(i in 1:nrow(snp)){
