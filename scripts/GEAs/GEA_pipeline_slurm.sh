@@ -25,7 +25,7 @@
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
 #SBATCH --cpus-per-task=1		# number of cores per job
 
-#SBATCH --array=1-100%1  	# job array 1-6%2      
+#SBATCH --array=1,3,4  	# job array 1-6%2      
 
 ### Ressources
 
@@ -135,35 +135,73 @@ filt="sp_bg_imputed_maf0.05_gf95" #Post-imputation filter information
 
 
 #2.2 Then we compute it for RDA based on environmental permutations
-GQ=15 #Genotype quality filter
-MISS=30 #Missingness filter before imputation
-analysis="multivariate" #Type of RDA (multivariate/univariate)
-filt="sp_bg_imputed_maf0.05_gf95_LD0.9" #Post-imputation filter information
-method="RDA"
+#GQ=15 #Genotype quality filter
+#MISS=30 #Missingness filter before imputation
+#analysis="multivariate" #Type of RDA (multivariate/univariate)
+#filt="sp_bg_imputed_maf0.05_gf95_LD0.9" #Post-imputation filter information
+#method="RDA"
+#
+#G=4
+#VCF="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_${filt}"
+#
+#permut=${SLURM_ARRAY_TASK_ID}
+#
+#RDA_OUTPUT="RDA_DHW_max_SST_mean_Group${G}_GQ${GQ}_${MISS}miss_${filt}_locus_pvalues_permut${permut}.txt"
+#
+#WINDOW_SIZES=(5000 10000 20000)
+#
+#for SIZE in "${WINDOW_SIZES[@]}"; do
+#  WZA_FILE="RDA_DHW_max_SST_mean_Group${G}_GQ${GQ}_${MISS}miss_${filt}_locus_pvalues_permut${permut}_WZA_format_${SIZE}bp.csv"
+#  
+#  WZA_OUTPUT="RDA_DHW_max_SST_mean_Group${G}_GQ${GQ}_${MISS}miss_${filt}_permut${permut}_WZA_${SIZE}bp.csv"
+#
+#  bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/WZA_slurm.sh \
+#  $SIZE \
+#  $VCF \
+#  $WZA_FILE \
+#  $RDA_OUTPUT \
+#  $WZA_OUTPUT \
+#  T \
+#  $method
+#done
 
-G=4
-VCF="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_${filt}"
+#2.3 Apply the WZA method by gene rather than by genomic window 
+#GQ=15 #Genotype quality filter
+#MISS=30 #Missingness filter before imputation
+#analysis="multivariate" #Type of RDA (multivariate/univariate)
+#filt="sp_bg_imputed_maf0.05_gf95_LD0.9" #Post-imputation filter information
+#method="RDA"
+#
+#G=${SLURM_ARRAY_TASK_ID}
+#VCF="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_${filt}"
+#
+#RDA_OUTPUT="RDA_DHW_max_SST_mean_Group${G}_GQ${GQ}_${MISS}miss_${filt}_locus_pvalues.txt"
+#
+#WZA_FILE="RDA_DHW_max_SST_mean_Group${G}_GQ${GQ}_${MISS}miss_${filt}_locus_pvalues_permut${permut}_WZA_format_Gene.csv"
+#  
+#WZA_OUTPUT="RDA_DHW_max_SST_mean_Group${G}_GQ${GQ}_${MISS}miss_${filt}_WZA_Gene.csv"
+#
+#SIZE=0
+#
+#bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/WZA_Gene_slurm.sh \
+#$SIZE \
+#$VCF \
+#$WZA_FILE \
+#$RDA_OUTPUT \
+#$WZA_OUTPUT \
+#F \
+#$method
 
-permut=${SLURM_ARRAY_TASK_ID}
 
-RDA_OUTPUT="RDA_DHW_max_SST_mean_Group${G}_GQ${GQ}_${MISS}miss_${filt}_locus_pvalues_permut${permut}.txt"
 
-WINDOW_SIZES=(5000 10000 20000)
 
-for SIZE in "${WINDOW_SIZES[@]}"; do
-  WZA_FILE="RDA_DHW_max_SST_mean_Group${G}_GQ${GQ}_${MISS}miss_${filt}_locus_pvalues_permut${permut}_WZA_format_${SIZE}bp.csv"
-  
-  WZA_OUTPUT="RDA_DHW_max_SST_mean_Group${G}_GQ${GQ}_${MISS}miss_${filt}_permut${permut}_WZA_${SIZE}bp.csv"
 
-  bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/WZA_slurm.sh \
-  $SIZE \
-  $VCF \
-  $WZA_FILE \
-  $RDA_OUTPUT \
-  $WZA_OUTPUT \
-  T \
-  $method
-done
+
+
+
+
+
+
 
 #2.3 Apply the WZA method to the output of Kendall thau correlation
 #G=${SLURM_ARRAY_TASK_ID} #Group ID : to select appropriate genotype file
@@ -172,7 +210,7 @@ done
 #filt="sp_bg_imputed_maf0.05_gf95" #Post-imputation filter information
 #method="kendall"
 #vars="DHW_max"
-#vars="SST_mean"
+##vars="SST_mean"
 #
 #VCF="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_${filt}"
 #
@@ -195,6 +233,36 @@ done
 #  $method
 #  
 #done
+
+
+#Aggregate by gene for kendall thau
+GQ=15 #Genotype quality filter
+MISS=30 #Missingness filter before imputation
+analysis="multivariate" #Type of RDA (multivariate/univariate)
+filt="sp_bg_imputed_maf0.05_gf95" #Post-imputation filter information
+method="kendall"
+vars="DHW_max"
+#vars="SST_mean"
+G=${SLURM_ARRAY_TASK_ID}
+
+VCF="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss_relat0.2_Group${G}_${filt}"
+
+KENDALL_OUTPUT="Kendall_thau_correlation_${vars}_Group${G}_GQ${GQ}_${MISS}miss_${filt}.txt"
+
+WZA_FILE="Kendall_thau_correlation_${vars}_Group${G}_GQ${GQ}_${MISS}miss_${filt}_locus_pvalues_WZA_format_Gene.csv"
+  
+WZA_OUTPUT="Kendall_thau_correlation_${vars}_Group${G}_GQ${GQ}_${MISS}miss_${filt}_WZA_Gene.csv"
+
+SIZE=0
+
+bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GEAs/WZA_Gene_slurm.sh \
+$SIZE \
+$VCF \
+$WZA_FILE \
+$KENDALL_OUTPUT \
+$WZA_OUTPUT \
+F \
+$method
 
 #Same for permutations 
 #G=4
@@ -229,220 +297,44 @@ done
 #  
 #done
 
-############### OLD VERSION OF THE SCRIPT #################""
+#Extract significant SNPs in one population in other population to look at their allelic frequencies
+INDIR="/home/hdenis/Github/Aspat_Assoc_studies/results/geas/"
+GENO_DIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Postfilter_data/"
 
+GROUP_LIST=(1 3 4)
 
-#1.Compute covariance matrix from vcf file (optional to add if already computed)
-#Rscript /home/hdenis/Coral-Genomics/Analyses_Scripts/Compute_SNP_cov_matrix.R
+for G in "${GROUP_LIST[@]}"; do
+    for G2 in "${GROUP_LIST[@]}"; do
 
-#1.1 Run sensitivity analyses 
-#cd $INDIR
-#
-#Rscript -e 'rmarkdown::render('/home/hdenis/Coral-Genomics/Scripts/Assoc_studies/RDA_sensitivity_analyses.Rmd', params = list(Group = '$G', relat = '$r', GQ='$GQ', type = '$t', vars = '$vars'))'
+            BED="${INDIR}RDA_DHW_max_SST_mean_Group${G2}_signif_SNPs.bed"
 
+            VCF="${GENO_DIR}aspat_clean_all_chr_SNP_GQ15_30mis_imiss_allrelated_Group${G}_shapeit5_phased_beagle_imputed.vcf.gz"
 
-#2.1 Perform a Redundancy analysis 
-#If t = 'RDA' a standard RDA analysis is performed (no neutral structure correction)
-#If t = 'pRDA' a partial RDA analysis is performed, including host principal components as conditional variables
-#INDIR='/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_outputs/RDA/'
-#cd $INDIR
-#Rscript -e 'rmarkdown::render('/home/hdenis/Coral-Genomics/Scripts/Assoc_studies/RDA.Rmd', params = list(Group = '$G', relat = '$r', GQ='$GQ', type = '$t', vars = '$vars'))'
+            OUT="${INDIR}RDA_signifSNPs_Group${G}_identifiedIn_Group${G2}"
 
-#2.2 Perform a Global pRDA model across populations 
-#INDIR='/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_outputs/RDA/'
-#cd $INDIR
-#G='1234'
-#GQ=15 #Genotype quality filter
-#r='0.2' #Max relatedness between individuals 
-#t='pRDA' #Type of RDA model ran 
-#vars='MMM_5km,DHW_avg_5km,SST_AR_5km,SSTmean_change_5km,DHW_max_5km,DHW_freq_sup8_5km,DHW_freq_sup4_5km,SSTmax_99th_percentile_5km' #Predictors considered in the RDA model 
-#axes=2 #Number of RDA axes retained to detect outlier loci 
+            echo "Group${G}: SNPs identified in Group${G2}"
 
-#Rscript -e 'rmarkdown::render('/home/hdenis/Coral-Genomics/Scripts/Assoc_studies/RDA_Global.Rmd', params = list(Group = '$G', relat = '$r', GQ='$GQ', type = '$t', vars = '$vars'))'
+            bcftools view \
+                -R "$BED" \
+                "$VCF" \
+                -Oz \
+                -o "${OUT}.vcf.gz"
 
+            bcftools index -t "${OUT}.vcf.gz"
 
+            plink \
+            --vcf "${OUT}.vcf.gz" \
+            --const-fid \
+            --allow-extra-chr \
+            --keep-allele-order \
+            --set-missing-var-ids @:#[Aspat] \
+            --recode A \
+            --out "$OUT"
+            
+            rm "${OUT}.vcf.gz"
+            rm "${OUT}.vcf.gz.tbi"
+            rm "${OUT}.nosex"
+            rm "${OUT}.log"
 
-#2.2 Create p-values background distribution by running similar RDA models with randomly shuffled environmental values
-#G=3
-#INDEX=${SLURM_ARRAY_TASK_ID}
-#r='0.2' #Max relatedness between individuals 
-#t='RDA' #Type of RDA model ran 
-#Rscript -e 'rmarkdown::render('/home/hdenis/Coral-Genomics/Scripts/Assoc_studies/RDA_permutation.Rmd', params = list(Group = '$G', relat = '$r', GQ='$GQ', type = '$t', vars = '$vars', axes = '$axes',replicate = '$INDEX'))'
-
-#Create background pvalues distribution using global dataset 
-#INDEX=${SLURM_ARRAY_TASK_ID}
-#G='1234'
-#GQ=15 #Genotype quality filter
-#r='0.2' #Max relatedness between individuals 
-#t='pRDA' #Type of RDA model ran 
-#Rscript -e 'rmarkdown::render('/home/hdenis/Coral-Genomics/Scripts/Assoc_studies/RDA_permutation_Global.Rmd', params = list(Group = '$G', relat = '$r', GQ='$GQ', type = '$t', vars = '$vars', axes = '$axes',replicate = '$INDEX'))'
-
-
-
-
-
-
-
-
-
-#Same for the MMMonly RDA
-#OUTDIR='/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_outputs/WZA/'
-#INDIR='/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_outputs/RDA/'
-#INFILE='${INDIR}RDA_locus_pvalues_Group${G}_GQ${GQ}_relat${r}_${t}_MMMonly.txt'
-#
-#WINDOW_SIZES=(5000 10000 20000 30000 40000 50000)
-#WINDOW_SIZES=(20000)
-#for SIZE in '${WINDOW_SIZES[@]}'; do
-#  OUTFILE='${INDIR}RDA_locus_pvalues_Group${G}_GQ${GQ}_relat${r}_${t}_MMMonly_WZA_format_${SIZE}bp.csv'
-#  OUTFILE_SHIFTED='${INDIR}RDA_locus_pvalues_Group${G}_GQ${GQ}_relat${r}_${t}_MMMonly_WZA_format_${SIZE}bp_shifted10kb.csv'
-#  WZA_OUTPUT='${OUTDIR}RDA_Group${G}_GQ${GQ}_relat${r}_${t}_MMMonly_WZA_${SIZE}bp.csv'
-#  WZA_OUTPUT_SHIFTED='${OUTDIR}RDA_Group${G}_GQ${GQ}_relat${r}_${t}_MMMonly_WZA_${SIZE}bp_shifted10kb.csv'
-#  source /home/hdenis/Coral-Genomics/Scripts/Assoc_studies/WZA.sh
-#done
-
-#3.2 Apply the WZA to the permuted datasets 
-#G=3
-#GQ=15
-#r='0.2' #Max relatedness between individuals 
-#t='RDA_MMMonly'
-##t='RDA'
-#INDEX=${SLURM_ARRAY_TASK_ID}
-#OUTDIR='/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_outputs/WZA/Permuted_datasets_WZA/'
-#INDIR='/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_outputs/RDA/Permuted_datasets/'
-#INFILE='${INDIR}RDA_locus_pvalues_Group${G}_GQ${GQ}_relat${r}_${t}_envpermuted_${INDEX}.txt'
-#
-##WINDOW_SIZES=(2000 5000 10000 20000 50000)
-#WINDOW_SIZES=(20000)
-#for SIZE in '${WINDOW_SIZES[@]}'; do
-#  OUTFILE='${INDIR}RDA_locus_pvalues_Group${G}_GQ${GQ}_relat${r}_${t}_envpermuted_${INDEX}_WZA_format_${SIZE}bp.csv'
-#  OUTFILE_SHIFTED='${INDIR}RDA_locus_pvalues_Group${G}_GQ${GQ}_relat${r}_${t}_envpermuted_${INDEX}_WZA_format_${SIZE}bp_shifted10kb.csv'
-#  WZA_OUTPUT='${OUTDIR}RDA_Group${G}_GQ${GQ}_relat${r}_${t}_envpermuted_${INDEX}_WZA_${SIZE}bp.csv'
-#  WZA_OUTPUT_SHIFTED='${OUTDIR}RDA_Group${G}_GQ${GQ}_relat${r}_${t}_envpermuted_${INDEX}_WZA_${SIZE}bp_shifted10kb.csv'
-#  
-#  source /home/hdenis/Coral-Genomics/Scripts/Assoc_studies/WZA.sh
-#done
-#
-
-##Same for MMM only
-#INDEX=${SLURM_ARRAY_TASK_ID}
-#OUTDIR='/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_outputs/WZA/Permuted_datasets_WZA/'
-#INDIR='/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_outputs/RDA/Permuted_datasets/'
-#INFILE='${INDIR}RDA_locus_pvalues_Group${G}_GQ${GQ}_relat${r}_${t}_MMMonly_envpermuted_${INDEX}.txt'
-#
-#WINDOW_SIZES=(5000 10000 20000 30000 40000 50000)
-#WINDOW_SIZES=(20000)
-#for SIZE in '${WINDOW_SIZES[@]}'; do
-#  OUTFILE='${INDIR}RDA_locus_pvalues_Group${G}_GQ${GQ}_relat${r}_${t}_MMMonly_envpermuted_${INDEX}_WZA_format_${SIZE}bp.csv'
-#  OUTFILE_SHIFTED='${INDIR}RDA_locus_pvalues_Group${G}_GQ${GQ}_relat${r}_${t}_MMMonly_envpermuted_${INDEX}_WZA_format_${SIZE}bp_shifted10kb.csv'
-#  WZA_OUTPUT='${OUTDIR}RDA_Group${G}_GQ${GQ}_relat${r}_${t}_MMMonly_envpermuted_${INDEX}_WZA_${SIZE}bp.csv'
-#  WZA_OUTPUT_SHIFTED='${OUTDIR}RDA_Group${G}_GQ${GQ}_relat${r}_${t}_MMMonly_envpermuted_${INDEX}_WZA_${SIZE}bp_shifted10kb.csv'
-#  
-#  source /home/hdenis/Coral-Genomics/Scripts/Assoc_studies/WZA.sh
-##  if [ ! -f '$WZA_OUTPUT_SHIFTED' ]; then
-##  echo 'File does not exist: $WZA_OUTPUT_SHIFTED'
-##    
-##  else
-##    echo 'File exists: $WZA_OUTPUT_SHIFTED'
-##  fi
-#done
-
-#3.3 Create genomic permutations of the WZA method
-#For this approach individual SNPs are randomly assigned to each of the window
-#G=1
-#INDEX=${SLURM_ARRAY_TASK_ID}
-#OUTDIR='/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_outputs/WZA/RDA_permuted_WZA/'
-#INDIR='/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_outputs/RDA/'
-#
-#WINDOW_SIZES=(2000 5000 10000 20000 50000)
-#for SIZE in '${WINDOW_SIZES[@]}'; do
-#  INFILE='${INDIR}RDA_locus_pvalues_Group${G}_GQ${GQ}_relat${r}_${t}_WZA_format_${SIZE}bp.csv'
-#  OUTFILE='${INDIR}Genomic_permutations/RDA_locus_pvalues_Group${G}_GQ${GQ}_relat${r}_${t}_genomicpermuted_${INDEX}_WZA_format_${SIZE}bp.csv'
-#  WZA_OUTPUT='${OUTDIR}RDA_Group${G}_GQ${GQ}_relat${r}_${t}_genomicpermuted_${INDEX}_WZA_${SIZE}bp.csv'
-#  source /home/hdenis/Coral-Genomics/Scripts/Assoc_studies/WZA_genomic_permutations.sh
-#done
-
-
-
-#4. Apply the PicMin method to test for signals of repeated adaptation
-#N=3
-#WINDOW_SIZES=(5000 10000 20000 30000 40000 50000)
-#for SIZE in '${WINDOW_SIZES[@]}'; do
-#  FILE='RDA_Group${G}_GQ${GQ}_relat${r}_${t}_WZA_${SIZE}bp.csv'
-#  OUTFILE='Group134_results_${N}lineages_relat${r}_GQ${GQ}_window_${SIZE}bp'
-#  Rscript -e 'rmarkdown::render('/home/hdenis/Coral-Genomics/Scripts/Assoc_studies/PicMin.Rmd', params = list(size = '$SIZE', r = '$r', GQ='$GQ', type = '$t', file = '$FILE', outfile= '$OUTFILE'))'
-#done
-
-#4.1 Apply PicMin to permuted datasets 
-#10 random environmental permutations for all sample sizes 
-
-#5. Visualize the results using the GEA_plots.Rmd script
-
-
-#5. Grep specific SNPs and genotypes in specific windows of interest based on GEA findings 
-#Here we will get 
-#1/ top SNPs showing signals of association within each population
-#2/ SNps in regions showing signals of repeated adapation among populations
-#Note that extracting genotype data is faster using bcftools on vcf file than from .raw files 
-#INDIR='/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/Imputed_files/'
-#OUTDIR='/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_outputs/PicMin/'
-#
-##5.1. Select top SNPs
-#INDIR='/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/Imputed_files/'
-#OUTDIR='/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_outputs/RDA/'
-#GQ=15 #Genotype quality filter
-#r='0.2' #Max relatedness between individuals 
-#t='RDA'
-#G=${SLURM_ARRAY_TASK_ID}
-#OUTPUT_FILE='${OUTDIR}RDA_top10_kSNPs_genotypes_Group${G}_GQ${GQ}_relat${r}.txt'
-#
-#awk 'NR > 1 {start = $9 - 1; print 'scaffold_' $8 '\t' start '\t' $9}' '${OUTDIR}RDA_top10k_SNPs_Group${G}_GQ${GQ}_relat${r}.txt' > regions${G}.bed
-#
-#INFILE='${INDIR}aspat_clean_all_chr_SNP_filtered_2_GQ${GQ}_0mis_imputed_maf0.05_maxgeno95_Group${G}_relat${r}.vcf.gz'
-#tabix $INFILE 
-#
-#bcftools query -R regions${G}.bed -f '[%CHROM\t%POS\t%SAMPLE\t%GT\n]' $INFILE > $OUTPUT_FILE
-#
-#rm regions${G}.bed
-
-
-
-
-
-##5.2. Select SNPs within repeated windows 
-#SIZE=10000
-#awk 'NR > 1 {print $6 '\t' $7 '\t' $8}' '${OUTDIR}PicMin_RDA_WZA_top_Windows_Group134_GQ15_relat0.2_RDA_${SIZE}bp_BH.txt' > regions${G}.bed
-#OUTPUT_FILE='${OUTDIR}PicMin_top_SNPs_genotypes_subset_Group${G}_relat${r}_${t}_${SIZE}bp_BH.txt'
-#INFILE='${INDIR}aspat_clean_all_chr_SNP_filtered_2_GQ${GQ}_0mis_imputed_maf0.05_Group${G}_relat${r}.vcf.gz'
-#
-#bcftools query -R regions${G}.bed -f '[%CHROM\t%POS\t%SAMPLE\t%GT\n]' $INFILE > $OUTPUT_FILE
-#
-#rm regions${G}.bed
-#
-#aspat_clean_all_chr_SNP_filtered_2_GQ15_0mis_imputed_maf0.05_Group2_relat0.2.vcf.gz
-
-#5.3 Get MAF value from candidate SNPs
-#INDIR='/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Vcf_files/GWAS_files/Imputed_files/'
-#OUTDIR='/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_outputs/RDA/'
-#GQ=15 #Genotype quality filter
-#r='0.2' #Max relatedness between individuals 
-#t='RDA'
-#G=4
-#G2=3
-#
-#plink --vcf '${INDIR}aspat_clean_all_chr_SNP_filtered_2_GQ${GQ}_0mis_imputed_nomaf_Group${G}.vcf.gz' --keep '${INDIR}aspat_clean_filtered2_Group${G}_relat${r}_plinkformat.filelist.txt' --allow-extra-chr --freq --out '${INDIR}aspat_clean_all_chr_SNP_filtered_2_GQ${GQ}_0mis_imputed_nomaf_Group${G}_relat${r}' --const-fid --set-missing-var-ids @:#[Aspat]
-#
-#G_LIST=(1 3 4)
-#G2_LIST=(1 2 3 4)
-#
-#for G in '${G_LIST[@]}'; do
-#  for G2 in '${G2_LIST[@]}'; do
-#      echo 'Running for G=$G vs G2=$G2'
-#      OUTPUT_FILE='${OUTDIR}Candidates_MAF/Significant_SNPs_Group${G}_GQ${GQ}_relat${r}_RDA_MMMonly_q0.01_freq_Group${G2}.txt'
-#
-#      awk -F',' '{sub(/_[^_]*$/, '', $3); print $3}' '${OUTDIR}Significant_SNPs_Group${G}_GQ${GQ}_relat${r}_RDA_MMMonly_q0.01.csv' > locus.txt
-#
-#      cat '${INDIR}aspat_clean_all_chr_SNP_filtered_2_GQ${GQ}_0mis_imputed_nomaf_Group${G2}_relat${r}.frq" | grep -F -f locus.txt > $OUTPUT_FILE
-#      
-#  done
-#done
-
+    done
+done

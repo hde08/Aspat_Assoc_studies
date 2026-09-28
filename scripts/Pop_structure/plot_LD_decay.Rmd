@@ -34,6 +34,10 @@ ld_data$Distance_Bin <- cut(ld_data$Distance, breaks = seq(0, max(ld_data$Distan
 ld_data <- ld_data %>%
     group_by(Group,Distance_Bin) %>%
     summarise(Average_R2 = mean(R2, na.rm = TRUE)) %>% mutate(Distance=as.numeric(sub("]","",sub(".*,", "", Distance_Bin))))
+
+ld_data$Population=if_else(ld_data$Group=="Group1","Central/North GBR",if_else(ld_data$Group=="Group2","South GBR",if_else(ld_data$Group=="Group3","NC","CB")))
+
+write.csv(ld_data %>% ungroup() %>% dplyr::select(Population,Distance_Bin,Distance,Average_R2),file = paste0(path,"aspat_ld_decay_summary.csv"),row.names=F,quote=F)
 ```
 
 #1. Plot LD decay within each population

@@ -17,13 +17,15 @@ library(stringr)
 library(data.table)
 library(adegenet)
 library(dartR)
+library(openxlsx)
 ```
 
 ```{r}
+meta_path="/home/hdenis/Github/Aspat_Assoc_studies/data/"
 path="/home/hdenis/Github/Aspat_Assoc_studies/results/cov_matrices/"
 figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/pop_structure/"
 
-metadata=openxlsx::read.xlsx("/home/hdenis/Github/Aspat_Assoc_studies/data/RECOVER_RRAP_Aspat_GEOME.xlsx",sheet = "Samples")
+metadata=openxlsx::read.xlsx(paste0(meta_path,"RECOVER_ECT1_Aspat_GEOME.xlsx"),sheet = "Samples")
 ```
 
 #2. Repeat PCA analyses within each population
@@ -52,5 +54,95 @@ for(i in 1:2){
   ggsave(pca ,filename=paste0(figpath,paste0("PCA_PC",i,i+1,"_Group",Group,"_GQ20_20mis_maf0.05_LD0.2_relat0.2.png")),height=12,width=14,dpi=500)
   
 }
+```
+
+#Plot PCA from GEMMA GRMS 
+```{r}
+gemma_path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/GEMMA_data/"
+geno_path="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Geno_pheno_data/"
+figpath="/home/hdenis/Github/Aspat_Assoc_studies/figures/GWAS/GRM/"
+
+Group="2"
+trait_metric="Chlorophyll_ED25_raw"
+
+#NOTE to recreate the previous GRM file with all 122 samples it now has the suffix wgrm_outliers
+
+GRM_INPUT=paste0("aspat_clean_all_chr_SNP_GQ15_30mis_imiss_relat0.2_Group",Group,"_sp_bg_imputed_maf0.05_gf95_",trait_metric)
+
+GRM_INPUT=paste0("aspat_clean_all_chr_SNP_GQ15_30mis_imiss_relat0.2_Group",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric)
+
+FAM_INPUT=paste0("aspat_clean_all_chr_SNP_GQ15_30mis_imiss_relat0.2_Group",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric)
+#1. Load GRM from total set of SNPs
+grm=read.table(paste0(gemma_path,GRM_INPUT,".cXX.txt"))
+
+indivs=read.table(paste0(geno_path,FAM_INPUT,".fam"),col.names=c("FID","IID","V3","V4","V5","V6"))
+colnames(grm)=indivs$IID
+rownames(grm)=indivs$IID
+
+
+eig=eigen(grm,symmetric=T)
+
+#Plot PCA results 
+cov.scores=as.data.frame(eig$vectors)
+colnames(cov.scores)=paste0("PC",seq(1,ncol(cov.scores)))
+
+var_exp=eig$values / sum(eig$values)
+cov.scores$ID=indivs$IID
+
+#Add locality information
+cov.scores=cov.scores %>% merge(metadata %>% dplyr::select(materialSampleID,locationID),by.x="ID",by.y="materialSampleID")
+  
+for(i in 1:2){
+  perc1=round(100*var_exp[i],2)
+  perc2=round(100*var_exp[i+1],2)
+  
+  PC1=paste0("PC",as.character(i))
+  PC2=paste0("PC",as.character(i+1))
+  
+  pca = ggplot(data = cov.scores, aes_string(x=PC1, y=PC2,fill="locationID",color="locationID")) + geom_point(size=5.5,alpha=0.8,pch=21) + theme_classic() + theme(axis.text.x = element_text(size=30,colour='black'),axis.text.y = element_text(size=30,colour='black'),axis.title.y = element_text(size=30),axis.title.x = element_text(size=30),legend.text=element_text(size=22),legend.title=element_text(size=25),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(15,"mm"),legend.key.height=unit(20,"mm"),legend.position="right",legend.text.align = 0,legend.background = element_rect(fill="transparent")) + labs(x=paste0(PC1," (",as.character(perc1),"%)"),y=paste0(PC2," (",as.character(perc2),"%)"))
+  
+  ggsave(pca ,filename=paste0(figpath,paste0("PCA_PC",i,i+1,"_",GRM_INPUT,"_grm0.05.png")),height=12,width=16,dpi=250)
+  
+}
+
+#Plot distribution of off diagonal values
+idx <-which(lower.tri(grm), arr.ind = TRUE)
+
+df <- data.frame(
+  ID1 = rownames(grm)[idx[, 1]],
+  ID2 = colnames(grm)[idx[, 2]],
+  kinship = grm[idx]
+)
+
+grm_hist_plot =df %>% 
+  ggplot(aes(x=kinship),fill="lightblue") + 
+  geom_histogram(colour="black",position="identity",show.legend = F,binwidth = 0.001) + 
+  theme_classic()+ 
+  theme(axis.text.x = element_text(size=20,color="black"),
+        axis.text.y = element_text(size=20,color="black"),
+        axis.title.y = element_text(size=20,color="black",margin=margin(r=10,unit="pt")),
+        axis.title.x = element_text(size=20,color="black",margin=margin(t=10,unit="pt")),
+        legend.text=element_text(size=20),
+        legend.title=element_text(size=20),
+        panel.background =element_rect(fill="white"),
+        plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),
+        strip.text=element_text(size=30,color="black"),
+        strip.background = element_rect(fill="white",color="black"),
+        title=element_text(size=21),
+        panel.border=element_rect(colour="black",fill=NA,linewidth=0.5),
+        legend.key.width = unit(5,"mm"),
+        legend.key.height=unit(15,"mm")) + 
+  labs(x="Off diagonal GRM values",y="#")
+
+ggsave(grm_hist_plot ,filename=paste0(figpath,paste0("GRM_hist_",GRM_INPUT,".png")),height=12,width=16,dpi=250)
+
+#Find Group2 outlier samples
+outliers=cov.scores$ID[cov.scores$PC2<(-0.4)]
+
+grm[outliers,outliers]
+
+outliers_df=data.frame(FID=c(0,0),IID=c("RRAP_ECT01_2022_Aspat_CBLM_1634","RRAP_ECT01_2022_Aspat_FITR_1683"))
+
+write.table(outliers_df,file=paste0(geno_path,"Group2_grm_outliers.txt"),quote=F,col.names=F,row.names=F)
 ```
 

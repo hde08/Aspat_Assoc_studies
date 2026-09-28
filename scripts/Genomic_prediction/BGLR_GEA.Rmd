@@ -72,7 +72,7 @@ covariate=covariate[genotype$IID,]
 X=covariate %>% dplyr::select(-c(IID))
 
 #Load list of GEA indexed SNPs
-gea_index=fread(paste0(sub("BGLR","rrBLUP",outpath),"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_LD0.9_FDR",fdr,".clumped"))
+gea_index=fread(paste0(sub("BGLR","rrBLUP",outpath),"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_LD0.9_FDR",fdr,"_nreef12.clumped"))
 ```
 
 #Split the dataset to perform 5-fold CV runs (we run it 20 times through the index)
@@ -87,14 +87,24 @@ Z=as.matrix(Z)
 #Extract GEA candidates
 Zgea=Z[,intersect(gea_index$SNP,colnames(Z)),drop=FALSE]
 
+#Remove GEA candidates rom beaclground matrix
+Z=Z[,setdiff(colnames(Z),gea_index$SNP),drop=FALSE]
+
+#Compute genotype covariance matrix 
+Zscale=scale(Z,center=T,scale=T)
+G=(Zscale %*% t(Zscale))/ncol(Zscale)
+
+Zgea_scale=scale(Zgea,center=T,scale=T)
+Ggea=(Zgea_scale %*% t(Zgea_scale))/ncol(Zgea_scale)
+
 #Create a matrix containing fixed effects
 if(model=="gea_fixed"){
   X_matrix=model.matrix(as.formula(paste0("~",paste0("`",colnames(Zgea),"`",collapse="+"))),data=data.frame(Zgea,check.names=F))
-  #Remove from random effects
-  Z=Z[,setdiff(colnames(Z),gea_index$SNP),drop=FALSE]
+  
 }else if (model=="gea_fixed_multivariate"){
   X=cbind(X,Zgea)
   X_matrix <- model.matrix(as.formula(paste0("~",covar,"+",paste0("`",colnames(Zgea),"`",collapse="+"))), data = X)
+ 
 } else if(model=="gea_random_multivariate"){
   X_matrix <- model.matrix(as.formula(paste0("~",covar)), data = X)
 }
@@ -109,7 +119,7 @@ folds <- sample(rep(1:fold, length.out = n))
 #Train the BGLR model and test on the 5th fold 
 ```{r run BGLR}
 nIter=12000
-burnIn=2000
+burnIn=2000 
 
 
 # Store results
@@ -130,6 +140,12 @@ for (i in 1:fold) {
     if(model=="gea_random"){
       
       ETA=list(MRK=list(X = Zgea, model = "BRR", saveEffects = TRUE))
+      
+      #Instead include the GEA markers on top of others
+      #ETA=list(MRK=list(X = Zgea, model = "BRR", saveEffects = TRUE),BACKGROUND=list(K = G, model = "RKHS"))
+      
+      #Compute genotype matrix from Zgea
+      #ETA=list(MRK=list(K = Ggea, model = "RKHS"))
       
        # Fit BGLR model
       bglr_model <- BGLR(y = Y_train,
@@ -183,6 +199,14 @@ for (i in 1:fold) {
     } else if (model=="gea_random_multivariate"){
       
       ETA=list(FIXED=list(X=X_matrix,model="FIXED"),MRK=list(X = Zgea, model = "BRR"))
+      
+      #Instead include the GEA markers on top of others
+      # ETA=list(FIXED=list(X=X_matrix,model="FIXED"),
+      #          MRK=list(X = Zgea, model = "BRR", saveEffects = TRUE),
+      #          BACKGROUND=list(K = G, model = "RKHS"))
+      
+      # ETA=list(FIXED=list(X=X_matrix,model="FIXED"),
+      #          MRK=list(K = Ggea, model = "RKHS"))
       
       # Fit BGLR model
       bglr_model <- BGLR(y = Y_train,

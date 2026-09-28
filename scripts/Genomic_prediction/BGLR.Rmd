@@ -48,7 +48,14 @@ covariate_path="/home/hdenis/Github/Aspat_Assoc_studies/data/GWAS_covariates/"
 
 #Genotype data
 genotype=fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,".raw"))
-genotype=data.frame(genotype)
+
+if(Group=="Group1"){
+ genotypes_meta=fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,".fam"),check.names = F)
+ 
+ genotype[,1:6]=genotypes_meta
+}
+
+genotype=data.frame(genotype,check.names=F)
 
 #Remove individuals with missing phenotypes
 genotype=genotype %>% subset(PHENOTYPE!=-9) %>% mutate(PHENOTYPE=if_else(PHENOTYPE==2,1,0))
@@ -69,6 +76,10 @@ Y=as.numeric(genotype[,"PHENOTYPE"])
 #Create a matrix with genotypes
 Z=genotype %>% dplyr::select(-c(FID,IID,PAT,MAT,SEX,PHENOTYPE))
 Z=as.matrix(Z)
+
+#Compute genotype covariance matrix 
+Zscale=scale(Z,center=T,scale=T)
+G=(Zscale %*% t(Zscale))/ncol(Zscale)
 
 #Create a matrix containing fixed effects
 covar_list=strsplit(covar,"\\+")[[1]]
@@ -101,7 +112,9 @@ for (i in 1:fold) {
     # Apply the rrBLUP model
     if(model=="geno"){
       
-      ETA=list(MRK=list(X = Z, model = "BRR", saveEffects = TRUE))
+      #ETA=list(MRK=list(X = Z, model = "BRR", saveEffects = TRUE))
+      
+      ETA=list(MRK=list(K = G, model = "RKHS"))
       
        # Fit BGLR model
       bglr_model <- BGLR(y = Y_train,
@@ -154,7 +167,10 @@ for (i in 1:fold) {
       
     } else if (model=="geno_covar"){
       
-      ETA=list(FIXED=list(X=X_matrix,model="FIXED"),MRK=list(X = Z, model = "BRR"))
+      #ETA=list(FIXED=list(X=X_matrix,model="FIXED"),MRK=list(X = Z, model = "BRR"))
+      
+      #To fasten instead fit the genomic covariance matrix
+      ETA=list(FIXED=list(X=X_matrix,model="FIXED"),MRK=list(K = G, model = "RKHS"))
       
       # Fit BGLR model
       bglr_model <- BGLR(y = Y_train,
@@ -275,7 +291,7 @@ BGLR_accuracy_covar=function(X_matrix,Y_train,train_idx,test_idx){
 
 accuracy_results=data.frame()
 #Fit fixed effect models of different increasing
-if(model=="env" & trait_metric=="In_situ_mortality_binary"){
+if(model=="geno_covar" & trait_metric=="In_situ_mortality_binary"){
   for (i in 1:fold) {
       
       #Find indices corresponding to this fold 

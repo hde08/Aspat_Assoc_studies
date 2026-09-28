@@ -25,7 +25,7 @@
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
 #SBATCH --cpus-per-task=1		# number of cores per job
 
-#SBATCH --array=1-100%1 	# job array 1-6%2      
+#SBATCH --array=1,2,3 	# job array 1-6%2      
 
 ### Ressources
 
@@ -357,8 +357,8 @@ fi
 #TRAIT="Chlorophyll"
 #METRIC="ED25_raw"
 #MODEL="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"
-#MODEL="lmm_covar_Symb_PCo2_Symb_PCo3_DHW_collection"
-#MODEL="lmm_covar_Symb_PCo2_Symb_PCo3"
+##MODEL="lmm_covar_Symb_PCo2_Symb_PCo3_DHW_collection"
+##MODEL="lmm_covar_Symb_PCo2_Symb_PCo3"
 ##
 ##TRAIT="In_situ_MIG"
 ##METRIC="raw"
@@ -390,6 +390,37 @@ fi
 #  F \
 #  
 #done
+
+#Aggregate WZA results at gene level
+
+G=${SLURM_ARRAY_TASK_ID}
+
+MISS=30
+GQ=15
+FILT="_relat0.2"
+
+TRAIT="Chlorophyll"
+METRIC="ED25_raw"
+MODEL="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"
+
+VCF="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_hwe1e10_${TRAIT}_${METRIC}"
+
+GWAS_OUTPUT="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_hwe1e10_${TRAIT}_${METRIC}_${MODEL}.assoc.txt"
+
+SIZE=0
+
+WZA_FILE="GWAS_Group${G}_GQ${GQ}_${TRAIT}_${METRIC}_${MODEL}_locus_pvalues_WZA_Gene_format.csv"
+  
+WZA_OUTPUT="GWAS_Group${G}_GQ${GQ}_${TRAIT}_${METRIC}_${MODEL}_WZA_Gene.csv"
+
+bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/WZA_Gene_slurm.sh \
+  $SIZE \
+  $VCF \
+  $WZA_FILE \
+  $GWAS_OUTPUT \
+  $WZA_OUTPUT \
+  F
+
 
 
 #5. Perform permutations for the selected model
@@ -473,42 +504,42 @@ fi
 
 
 #5. Apply the WZA method to permutations 
-G=1
-PERMUT=${SLURM_ARRAY_TASK_ID}
-
-MISS=30
-GQ=15
-FILT="_relat0.2"
-
-TRAIT="Chlorophyll"
-METRIC="ED25_raw"
-MODEL="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"
+#G=1
+#PERMUT=${SLURM_ARRAY_TASK_ID}
 #
-TRAIT="In_situ_MIG"
-METRIC="raw"
-MODEL="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"
-
-TRAIT="In_situ_mortality"
-METRIC="binary"
-MODEL="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"
-
-VCF="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_hwe1e10_${TRAIT}_${METRIC}"
-
-GWAS_OUTPUT="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_hwe1e10_${TRAIT}_${METRIC}_permut${PERMUT}_${MODEL}.assoc.txt"
-
-WINDOW_SIZES=(5000 10000 20000)
-
-for SIZE in "${WINDOW_SIZES[@]}"; do
-  WZA_FILE="GWAS_Group${G}_GQ${GQ}_${TRAIT}_${METRIC}_${MODEL}_permut${PERMUT}_locus_pvalues_WZA_format_${SIZE}bp.csv"
-  
-  WZA_OUTPUT="GWAS_Group${G}_GQ${GQ}_${TRAIT}_${METRIC}_${MODEL}_permut${PERMUT}_WZA_${SIZE}bp.csv"
-
-  bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/WZA_slurm.sh \
-  $SIZE \
-  $VCF \
-  $WZA_FILE \
-  $GWAS_OUTPUT \
-  $WZA_OUTPUT \
-  T
-  
-done
+#MISS=30
+#GQ=15
+#FILT="_relat0.2"
+#
+#TRAIT="Chlorophyll"
+#METRIC="ED25_raw"
+#MODEL="lmm_covar_Symb_PCo2_Symb_PCo3_locationID"
+##
+#TRAIT="In_situ_MIG"
+#METRIC="raw"
+#MODEL="lmm_covar_Depth_Symb_PCo2_Symb_PCo3"
+#
+#TRAIT="In_situ_mortality"
+#METRIC="binary"
+#MODEL="lmm_covar_Depth_SST_peak_Symb_PCo2_Symb_PCo3"
+#
+#VCF="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_hwe1e10_${TRAIT}_${METRIC}"
+#
+#GWAS_OUTPUT="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_hwe1e10_${TRAIT}_${METRIC}_permut${PERMUT}_${MODEL}.assoc.txt"
+#
+#WINDOW_SIZES=(5000 10000 20000)
+#
+#for SIZE in "${WINDOW_SIZES[@]}"; do
+#  WZA_FILE="GWAS_Group${G}_GQ${GQ}_${TRAIT}_${METRIC}_${MODEL}_permut${PERMUT}_locus_pvalues_WZA_format_${SIZE}bp.csv"
+#  
+#  WZA_OUTPUT="GWAS_Group${G}_GQ${GQ}_${TRAIT}_${METRIC}_${MODEL}_permut${PERMUT}_WZA_${SIZE}bp.csv"
+#
+#  bash /home/hdenis/Github/Aspat_Assoc_studies/scripts/GWAS/WZA_slurm.sh \
+#  $SIZE \
+#  $VCF \
+#  $WZA_FILE \
+#  $GWAS_OUTPUT \
+#  $WZA_OUTPUT \
+#  T
+#  
+#done

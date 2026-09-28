@@ -98,9 +98,13 @@ Zgea=Z[,intersect(gea_index$SNP,colnames(Z)),drop=FALSE]
 #Create a matrix containing fixed effects
 if(model=="gea_fixed"){
   X_matrix=model.matrix(as.formula(paste0("~",paste0("`",colnames(Zgea),"`",collapse="+"))),data=data.frame(Zgea,check.names=F))
+  #Remove from random effects
+  Z=Z[,setdiff(colnames(Z),gea_index$SNP),drop=FALSE]
 }else if (model=="gea_fixed_multivariate"){
   X=cbind(X,Zgea)
   X_matrix <- model.matrix(as.formula(paste0("~",covar,"+",paste0("`",colnames(Zgea),"`",collapse="+"))), data = X)
+  #Remove from random effects
+  Z=Z[,setdiff(colnames(Z),gea_index$SNP),drop=FALSE]
 } else if(model=="gea_random_multivariate"){
   X_matrix <- model.matrix(as.formula(paste0("~",covar)), data = X)
 }

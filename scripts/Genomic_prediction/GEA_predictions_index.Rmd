@@ -1,0 +1,2867 @@
+---
+title: "GEA_predictions index "
+author: "Hugo DENIS"
+date: "2025-02-18"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# R script to test whether GEA candidates can predict phenotypes using a simple sum of adaptive index 
+```{r}
+library(ggplot2)
+library(dplyr)
+library(vegan)
+library(tibble)
+library(corrplot)
+library(ggpubr)
+library(ggpmisc)
+library(fuzzyjoin)
+library(data.table)
+library(tidyr)
+```
+
+#Load functions 
+```{r}
+#Function to find which allele is 'heat adapted' at each index SNP position 
+find_adaptive_allele<-function(genotype_df,env_df,vars){
+  
+  #Add reef information to the genotype data
+  genotype_df=genotype_df %>% merge(env,by="IID") 
+  
+  #Compute the major allele frequency at each reef site 
+  genotype_df=genotype_df %>% gather(key = "SNP", value = "Genotype", starts_with("scaffold_"))
+  
+  genotype_df_freq=genotype_df %>% group_by(SNP,locationID) %>% dplyr::summarize(major_freq=(2*sum(Genotype==0)+sum(Genotype==1))/(2*n()),.groups = "drop")
+  
+  #Merge genotypes frequency data with environmental data (thermal variables used in the RDA)
+  genotype_df_freq=genotype_df_freq %>% merge(env_df[,c("locationID",vars)],by="locationID")
+  
+  genotype_df_freq=genotype_df_freq %>% gather(key="Var",value="Value",all_of(vars)) 
+  
+  #Perform kendall thau correlations of allelic frequencies with each variable
+  genotype_df_assoc=genotype_df_freq %>%
+    group_by(SNP, Var) %>%
+    summarise(
+      cor_test = list(cor.test(major_freq, Value,
+                               method = "kendall",
+                               use = "complete.obs",exact=FALSE)),
+      .groups = "drop"
+    ) %>%
+    mutate(
+      rho  = sapply(cor_test, function(x) unname(x$estimate)),
+      pVal = sapply(cor_test, function(x) x$p.value)
+    ) %>%
+    dplyr::select(-cor_test)
+  
+  #Associate each SNP with its most strongly correlated variable 
+  genotype_df_assoc_min=genotype_df_assoc %>%
+    group_by(SNP) %>%
+    slice_min(order_by = pVal, n = 1, with_ties = FALSE)
+  
+  #Now for each SNP, categorize alleles as 'heat adapted' or 'non adapted' based on their distribution of the thermal variable 
+  
+  #We try to option 
+  #1. Simple index where we only count the number of adaptive alleles (=0,1,2) for the ones present at higher SSTmean or DHWmax
+  #2. A more complex index were we account for possible dominance effect through z-score difference of heterozygotes to homozygotes
+  genotype_score=data.frame()
+  
+  for(s in unique(genotype_df$SNP)){
+    
+    genotype_df_sub=genotype_df %>% subset(SNP==s)
+    var=genotype_df_assoc_min$Var[genotype_df_assoc_min$SNP==s]
+    
+    #Simple score
+    if(genotype_df_assoc_min$rho[genotype_df_assoc_min$SNP==s]>0){
+      hom_maj1=2
+      hom_min1=0
+      het1=1
+    } else {
+      hom_maj1=0
+      hom_min1=2
+      het1=1
+    }
+    
+    # #Z-score based scores
+    hom_maj_mean=mean(genotype_df_sub[genotype_df_sub$Genotype==0,var])
+    het_mean=mean(genotype_df_sub[genotype_df_sub$Genotype==1,var])
+    hom_min_mean=mean(genotype_df_sub[genotype_df_sub$Genotype==2,var])
+
+    #Convert to z-scores
+    hom_maj_z=(hom_maj_mean-mean(genotype_df_sub[,var]))/sd(genotype_df_sub[,var])
+    het_z=(het_mean-mean(genotype_df_sub[,var]))/sd(genotype_df_sub[,var])
+    hom_min_z=(hom_min_mean-mean(genotype_df_sub[,var]))/sd(genotype_df_sub[,var])
+    
+    hom_maj2=if_else(hom_maj_z>hom_min_z,2,0)
+    hom_min2=if_else(hom_min_z>hom_maj_z,2,0)
+    het2=if_else(abs(hom_maj_z-het_z)<0.05,hom_maj2,if_else(abs(hom_min_z-het_z)<0.05,hom_min2,1))
+    
+    #3. Multiplication by allele effects
+    hom_maj3=2*genotype_df_assoc_min$rho[genotype_df_assoc_min$SNP==s]
+    hom_min3=0
+    het3=1*genotype_df_assoc_min$rho[genotype_df_assoc_min$SNP==s]
+    
+     genotype_score=rbind(genotype_score,data.frame(SNP=s,Var=var,Genotype=c(0,1,2),Score1=c(hom_maj1,het1,hom_min1),Score2=c(hom_maj2,het2,hom_min2),Score3=c(hom_maj3,het3,hom_min3)))
+    
+    
+  }
+  
+  return(genotype_score)
+  
+}
+#   
+#   adapted_genotype=data.frame()
+#   for(s in unique(genotype_df_thermal$SNP)){
+#     
+#     #Subset the data to each SNP position and the most correlated variable
+#     genotype_outliers_thermal_sub=genotype_df_thermal %>% subset(SNP==s)
+#     var=genotype_df_assoc_min$Var[genotype_df_assoc_min$SNP==s]
+#     
+#     #Compute the mean of the variable distribution for each genotype
+#     
+#     
+#     #COnvert these means to z-scores
+     
+#     
+#     #The genotype with the highest z score is assigned 1
+#     #The one with the lowest 0
+#     #To account for dominance if z heterozygote falls within 0.05 of on of the homozygote zscore it is scored 0/1, otheriwse 0.5
+#     ref_value=if_else(ref_z>mutant_z,1,0)
+#     mutant_value=if_else(ref_z<mutant_z,1,0)
+#     het_value=if_else(abs(ref_z-het_z)<0.05,ref_value,if_else(abs(mutant_z-het_z)<0.05,mutant_value,0.5))
+#     
+#     adapted_genotype=rbind(adapted_genotype,data.frame(SNP=s,Var=var,Genotype=c(0,1,2),Adaptive_score=c(ref_value,het_value,mutant_value)))
+#   }
+#   return(adapted_genotype)
+# }
+
+#Function to compute individuals 'adaptive index' based on the score of their individual index SNPs 
+compute_score<-function(genotype_df,score_df,score){
+ 
+   indiv_scores=genotype_df %>% 
+     gather(key = "SNP", value = "Genotype", starts_with("scaffold_")) %>% 
+     mutate(variant=paste0(SNP,"_",Genotype)) %>% 
+     merge(score_df %>% mutate(variant=paste0(SNP,"_",Genotype)) %>% dplyr::select(variant,Score1,Score2,Score3),by="variant")
+             
+  if(score=="Score1"){
+    indiv_scores=indiv_scores %>% group_by(IID) %>% dplyr::summarize(Index=sum(Score1))
+  } else if(score=="Score2"){
+    indiv_scores=indiv_scores %>% group_by(IID) %>% dplyr::summarize(Index=sum(Score2))
+  } else if(score=="Score3"){
+    indiv_scores=indiv_scores %>% group_by(IID) %>% dplyr::summarize(Index=sum(Score3))
+  } else{
+    print("Model mis-specification")
+  }
+  
+  
+  return(indiv_scores)
+  
+}
+```
+
+
+###1. Prediction of in-situ bleaching 
+
+#Load data 
+```{r load data}
+trait_metric="In_situ_MIG_raw"
+GQ="15"
+Group="Group1"
+fdr="0.01"
+nreef="12"
+
+path="/nvme/bio/data_hdenis/Genomic_prediction/Geno_pheno_data/"
+env_path="/home/hdenis/Github/Aspat_Assoc_studies/data/GEAs/"
+gea_index_path="/home/hdenis/Github/Aspat_Assoc_studies/results/genomic_prediction/BGLR_gea/"
+outpath="/home/hdenis/Github/Aspat_Assoc_studies/results/genomic_prediction/Index/"
+covariate_path="/home/hdenis/Github/Aspat_Assoc_studies/data/GWAS_covariates/"
+
+#Genotype data
+genotype=fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,".raw"),check.names = F)
+
+if(Group=="Group1"){
+ genotypes_meta=fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,".fam"),check.names = F)
+ 
+ genotype[,1:6]=genotypes_meta
+}
+
+genotype=data.frame(genotype,check.names=F)
+colnames(genotype)=sub("].*","]",colnames(genotype))
+
+#Load list of GEA indexed SNPs
+gea_index=fread(paste0(sub("BGLR","rrBLUP",gea_index_path),"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_LD0.9_FDR",fdr,"_nreef",nreef,".clumped"))
+
+genotype_gea=genotype[,intersect(c("FID","IID","PAT","MAT","SEX","PHENOTYPE",gea_index$SNP),colnames(genotype)),drop=FALSE]
+
+#Covariates
+covariate=read.table(paste0(covariate_path,trait_metric,"_",Group,"_","genomic_prediction_covariates.txt"),header=T)
+rownames(covariate)=covariate$IID
+covariate=covariate[genotype$IID,]
+
+X=covariate %>% dplyr::select(-c(IID))
+
+
+#Load original environmental data 
+env=read.csv(paste0(env_path,Group,"_RDA_predictors_values.csv"))
+rownames(env)=env$IID
+env=env[genotype$IID,]
+```
+
+#Identify adaptive allele at each climate associated SNP and compute number of beneficial alleles for each individual 
+```{r}
+#Find and score adaptive alleles at each loci
+genotype_scores=find_adaptive_allele(genotype_gea,env,c("SST_mean","DHW_max"))
+
+#Compute adaptive index for each individual 
+indiv_scores=compute_score(genotype_gea,genotype_scores,"Score3")
+
+#Aggregate scores with observed phenotypes
+indiv_scores=genotype_gea %>% filter(PHENOTYPE!=-9) %>% merge(indiv_scores,by="IID") %>% dplyr::select(IID,PHENOTYPE,Index) %>% merge(covariate,by="IID")
+```
+
+#Simple linear model to test whether index is correlated with phenotypes
+```{r}
+model=lm(PHENOTYPE~Index,data=indiv_scores)
+summary(model)
+cor(indiv_scores$PHENOTYPE,indiv_scores$Index,method="pearson")
+```
+
+
+#Plot correlation of index with observed values 
+```{r}
+scatterplot <- indiv_scores %>%
+  ggplot(aes(x = Index, y = PHENOTYPE)) +
+  geom_point(size = 3, color = "black", alpha = 0.7) +      # scatter points
+  geom_smooth(method = "lm", se = TRUE, color = "#0571b0",size=2) +   # regression line with confidence interval
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(size = 30, color = "black"),
+    axis.text.y = element_text(size = 30, color = "black"),
+    axis.title.y = element_text(size = 35, color = "black"),
+    axis.title.y.right = element_text(margin = margin(t = 0, r = 0, b = 0, l = 10), size = 23, color = "black"),
+    axis.title.x = element_text(size = 35, color = "black"),
+    legend.text = element_text(size = 20),
+    legend.title = element_text(size = 20),
+    panel.background = element_rect(fill = "white"),
+    plot.margin = margin(t = 8, r = 4, b = 10, l = 4, unit = "pt"),
+    title = element_text(size = 21),
+    panel.border = element_rect(colour = "black", fill = NA, size = 0.5),
+    legend.key.width = unit(5, "mm"),
+    legend.key.height = unit(15, "mm"),
+    legend.position = "none",
+    strip.text = element_text(size = 25)
+  )+
+  stat_cor(method = "pearson", aes(label = after_stat(r.label)),label.x = min(indiv_scores$Index), 
+           label.y = max(indiv_scores$PHENOTYPE)-5, size = 12) + labs(y="Bleaching (MIG)",x="Number of 'heat-associated' alleles")
+
+ggsave(scatterplot,filename=paste0(figpath,"Group1_MIG_GEA_index_correlation.png"),width=10,height=8.5,dpi=320)
+```
+
+#Test whether it improves prediction beyond other covariates
+```{r}
+accuracy_multimodel <- data.frame()
+for (rep in 1:20) {
+    
+    # Randomly assign individuals to 5 folds
+    fold <- sample(rep(1:5, length.out = nrow(indiv_scores)))
+    
+    for (k in 1:5) {
+        
+        # Test and training data
+        test_data <- indiv_scores[fold == k, ]
+        train_data <- indiv_scores[fold != k, ]
+        
+        # Model 1
+        model1 <- lm(
+            PHENOTYPE ~ SST_peak_before_survey + DHW_peak_before_survey,
+            data = train_data
+        )
+        pred_test <- predict(model1, newdata = test_data)
+        r21 <- cor(test_data$PHENOTYPE, pred_test)^2
+        
+        # Model 2
+        model2 <- lm(
+            PHENOTYPE ~ SST_peak_before_survey + DHW_peak_before_survey +
+                Env_PC1 + Env_PC2,
+            data = train_data
+        )
+        pred_test <- predict(model2, newdata = test_data)
+        r22 <- cor(test_data$PHENOTYPE, pred_test)^2
+        
+        # Model 3
+        model3 <- lm(
+            PHENOTYPE ~ SST_peak_before_survey + DHW_peak_before_survey +
+                Env_PC1 + Env_PC2 + Depth_corrected,
+            data = train_data
+        )
+        pred_test <- predict(model3, newdata = test_data)
+        r23 <- cor(test_data$PHENOTYPE, pred_test)^2
+        
+        # Model 4
+        model4 <- lm(
+            PHENOTYPE ~ SST_peak_before_survey + DHW_peak_before_survey +
+                Env_PC1 + Env_PC2 + Depth_corrected +
+                Symb_PCo2 + Symb_PCo3,
+            data = train_data
+        )
+        pred_test <- predict(model4, newdata = test_data)
+        r24 <- cor(test_data$PHENOTYPE, pred_test)^2
+        
+        # Model 5
+        model5 <- lm(
+            PHENOTYPE ~ SST_peak_before_survey + DHW_peak_before_survey +
+                Env_PC1 + Env_PC2 + Depth_corrected +
+                Symb_PCo2 + Symb_PCo3 + Index,
+            data = train_data
+        )
+        pred_test <- predict(model5, newdata = test_data)
+        r25 <- cor(test_data$PHENOTYPE, pred_test)^2
+        
+        # Store results
+        accuracy_multimodel <- rbind(
+            accuracy_multimodel,
+            data.frame(
+                Repeat = rep,
+                Fold = k,
+                R2 = c(r21, r22, r23, r24, r25),
+                Model = paste0("model", 1:5)
+            )
+        )
+    }
+}
+
+my_comparisons=list(c("model1", "model2"),c("model2","model3"),c("model3","model4"),c("model4","model5"))
+bleaching_prs_plot_multi <- accuracy_multimodel %>%
+  mutate(CV_set=paste0(Repeat,"_",Fold)) %>%
+  arrange(CV_set,Model) %>%
+  ggplot(aes(x = Model, y = R2, fill = Model)) +
+  geom_line(aes(group = CV_set), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    paired=T,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.2,0.6,0.7,0.8),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x="",y = expression(Predictive~variance~italic(R^2))) +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0,1)) +scale_fill_manual(values = c("lightgrey","#8DAA91", "#4E7B61","#2F4F4F","#1B2E2E")) +
+  scale_x_discrete(labels = c("model1" = "peak SST\n& DHW", "model2" = "+Env\nPCs","model3"="+ Depth","model4"="+Symbiont\nPCs","model5"="+GEA\nalleles"))
+
+ggsave(bleaching_prs_plot_multi,filename=paste0(figpath,"Group1_MIG_GEA_index_multimodel.png"),width=15,height=10,dpi=500)
+```
+
+
+
+
+###2. Prediction of in-situ mortality
+
+#Load data 
+```{r load data}
+trait_metric="In_situ_mortality_binary"
+GQ="15"
+Group="Group1"
+fdr="0.01"
+nreef="12"
+
+path="/nvme/bio/data_hdenis/Genomic_prediction/Geno_pheno_data/"
+env_path="/home/hdenis/Github/Aspat_Assoc_studies/data/GEAs/"
+gea_index_path="/home/hdenis/Github/Aspat_Assoc_studies/results/genomic_prediction/BGLR_gea/"
+outpath="/home/hdenis/Github/Aspat_Assoc_studies/results/genomic_prediction/Index/"
+covariate_path="/home/hdenis/Github/Aspat_Assoc_studies/data/GWAS_covariates/"
+
+#Genotype data
+genotype=fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,".raw"),check.names = F)
+
+if(Group=="Group1"){
+ genotypes_meta=fread(paste0(path,"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_hwe1e10_",trait_metric,".fam"),check.names = F)
+ 
+ genotype[,1:6]=genotypes_meta
+}
+
+genotype=data.frame(genotype,check.names=F)
+colnames(genotype)=sub("].*","]",colnames(genotype))
+
+#Load list of GEA indexed SNPs
+gea_index=fread(paste0(sub("BGLR","rrBLUP",gea_index_path),"aspat_clean_all_chr_SNP_GQ",GQ,"_30mis_imiss_relat0.2_",Group,"_sp_bg_imputed_maf0.05_gf95_LD0.9_FDR",fdr,"_nreef",nreef,".clumped"))
+
+genotype_gea=genotype[,intersect(c("FID","IID","PAT","MAT","SEX","PHENOTYPE",gea_index$SNP),colnames(genotype)),drop=FALSE]
+
+#Covariates
+covariate=read.table(paste0(covariate_path,trait_metric,"_",Group,"_","genomic_prediction_covariates.txt"),header=T)
+rownames(covariate)=covariate$IID
+covariate=covariate[genotype$IID,]
+
+X=covariate %>% dplyr::select(-c(IID))
+
+
+#Load original environmental data 
+env=read.csv(paste0(env_path,Group,"_RDA_predictors_values.csv"))
+rownames(env)=env$IID
+env=env[genotype$IID,]
+```
+
+#Identify adaptive allele at each climate associated SNP and compute number of beneficial alleles for each individual 
+```{r}
+#Find and score adaptive alleles at each loci
+genotype_scores=find_adaptive_allele(genotype_gea,env,c("SST_mean","DHW_max"))
+
+#Compute adaptive index for each individual 
+indiv_scores=compute_score(genotype_gea,genotype_scores,"Score1")
+
+#Aggregate scores with observed phenotypes
+indiv_scores=genotype_gea %>% filter(PHENOTYPE!=-9) %>% mutate(PHENOTYPE=if_else(PHENOTYPE==2,1,0)) %>% merge(indiv_scores,by="IID") %>% dplyr::select(IID,PHENOTYPE,Index) %>% merge(covariate,by="IID")
+```
+
+#Simple linear model to test whether index is correlated with phenotypes
+```{r}
+model_base=glm(PHENOTYPE~ SST_peak, data = indiv_scores, family = binomial)
+summary(model_base)
+
+model1=glm(PHENOTYPE~ Index, data = indiv_scores, family = binomial)
+summary(model1)
+  
+model2=glm(PHENOTYPE~ SST_peak+Index, data = indiv_scores, family = binomial)
+summary(model2)
+
+#Compare both models with delta AIC
+deltaAIC <-AIC(model_base)-AIC(model2)
+
+deltaAIC
+```
+
+```{r}
+library(pROC)
+
+accuracy_multimodel <- data.frame()
+for (rep in 1:20) {
+    
+    # Randomly assign individuals to 5 folds
+    fold <- sample(rep(1:5, length.out = nrow(indiv_scores)))
+    
+    for (k in 1:5) {
+        
+        # Test and training data
+        test_data <- indiv_scores[fold == k, ]
+        train_data <- indiv_scores[fold != k, ]
+        
+        # Model 1
+        model1 <- glm(
+            PHENOTYPE ~ SST_peak + DHW_peak,
+            data = train_data,
+            family=binomial
+        )
+        pred_test <- predict(model1, newdata = test_data)
+        auc1 <- auc(roc(test_data$PHENOTYPE, pred_test))
+        
+        # Model 2
+        model2 <- glm(
+            PHENOTYPE ~ SST_peak + DHW_peak +
+                Env_PC1 + Env_PC2,
+            data = train_data,
+            family=binomial
+        )
+        pred_test <- predict(model2, newdata = test_data)
+        auc2 <- auc(roc(test_data$PHENOTYPE, pred_test))
+        
+        # Model 3
+        model3 <- glm(
+            PHENOTYPE ~ SST_peak + DHW_peak+
+                Env_PC1 + Env_PC2 + Depth_corrected,
+            data = train_data,
+            family=binomial
+        )
+        pred_test <- predict(model3, newdata = test_data)
+        auc3 <- auc(roc(test_data$PHENOTYPE, pred_test))
+        
+        # Model 4
+        model4 <- glm(
+            PHENOTYPE ~ SST_peak+ DHW_peak +
+                Env_PC1 + Env_PC2 + Depth_corrected +
+                Symb_PCo2 + Symb_PCo3,
+            data = train_data,
+            family=binomial
+        )
+        pred_test <- predict(model4, newdata = test_data)
+        auc4 <- auc(roc(test_data$PHENOTYPE, pred_test))
+        
+        # Model 5
+        model5 <- glm(
+            PHENOTYPE ~ SST_peak + DHW_peak +
+                Env_PC1 + Env_PC2 + Depth_corrected +
+                Symb_PCo2 + Symb_PCo3 + Index,
+            data = train_data,
+            family=binomial
+        )
+        pred_test <- predict(model5, newdata = test_data)
+        auc5 <- auc(roc(test_data$PHENOTYPE, pred_test))
+        
+        # Store results
+        accuracy_multimodel <- rbind(
+            accuracy_multimodel,
+            data.frame(
+                Repeat = rep,
+                Fold = k,
+                AUC = c(auc1, auc2, auc3, auc4, auc5),
+                Model = paste0("model", 1:5)
+            )
+        )
+    }
+}
+  
+my_comparisons=list(c("model1", "model2"),c("model2","model3"),c("model3","model4"),c("model4","model5"))
+mortality_prs_plot_multi <- accuracy_multimodel %>%
+  mutate(CV_set=paste0(Repeat,"_",Fold)) %>%
+  arrange(CV_set,Model) %>%
+  ggplot(aes(x = Model, y = AUC, fill = Model)) +
+  geom_line(aes(group = CV_set), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    paired=T,
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.95,1.01,1.05,1.1),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x = "", y = "AUC") +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0.5,1.2)) +scale_fill_manual(values = c("lightgrey","#6C8EBF", "#3E4F6E","#1B2E2E","#A67C52")) +
+  scale_x_discrete(labels = c("model1" = "peak SST\n& DHW", "model2" = "+Env\nPCs","model3"="+ Depth","model4"="+Symbiont\nPCs","model5"="+GEA\nalleles"))
+
+ggsave(mortality_prs_plot_multi,filename=paste0(figpath,"Group1_Mortality_GEA_index_multimodel.png"),width=12,height=10,dpi=500)
+```
+
+
+
+#Check the correlation between adaptive index and in situ responses for different p-values thresholds 
+```{r}
+df_ppower=data.frame()
+files=list.files(paste0(path,"GEA_predictions/"),"^core_snps",full.names=T)
+for(i in 1:length(files)){
+  core_snps=read.table(files[i])
+  
+  genotype_outliers=genotype[,core_snps$locus_short,drop=FALSE]
+  
+  target_q=as.numeric(sub(".txt","",sub(".*GQ15_q","",basename(files[i]))))
+
+  #Perform LD clumping on the most significant SNPs to remove redundant information
+  outliers=rda1 %>% subset(locus_short %in% core_snps$locus_short) %>% mutate(pos=as.numeric(sub(".*\\:","",sub("\\[.*","",locus))),chr=sub("\\:.*","",locus))
+  
+  index_snps=clump_snps(genotype_outliers,outliers,0.5,250)
+  index_genotype=genotype_outliers[,index_snps,drop=FALSE]
+  
+  #Find the presumably heat-adapted genotype at these index SNPs 
+  vars=c("SST_AR_5km","MMM_5km","DHW_avg_5km","kurtosis_5km")
+  
+  adapted_genotype=find_adaptive_allele(index_genotype,env,vars)
+  
+  #USe the scoring of these adaptive alleles to compute individual heat adaptive score 
+  indiv_scores=compute_score(index_genotype,adapted_genotype)
+  
+  #Test whether the index score is predictive of in-situ responses 
+  
+  #Simple model with the adaptive index 
+  pheno_index=indiv_scores %>% merge(mortality_data,by="wgsID_short") %>% mutate(Mortality=if_else(Phenotype==2,"Dead","Alive"),Mortality_Binary=if_else(Phenotype==2,1,0))
+  pheno_index=pheno_index %>% merge(metadata %>% dplyr::select(wgsID_short,locationID)) %>% merge(thermal_summary %>% dplyr::select(locality,SST_peak,DHW_peak) %>% distinct(locality,.keep_all = T),by.x="locationID",by.y="locality")
+  
+  model2=glm(Mortality_Binary ~ SST_peak+Adaptive_index, data = pheno_index, family = binomial)
+  p2=summary(model2)$coefficients["Adaptive_index", "Pr(>|z|)"]
+  
+  pheno_index=indiv_scores %>% merge(bleaching_data,by="wgsID_short")
+  test3=lm(Phenotype~Adaptive_index,data=pheno_index)
+  p3=summary(test3)$coefficients["Adaptive_index", "Pr(>|t|)"]
+  
+  df_ppower=rbind(df_ppower,data.frame(q.thresh=target_q,pMortality_index_SSTpeak=p2,pBleaching=p3,N_SNPs=ncol(genotype_outliers)))
+}
+
+write.table(df_ppower,paste0(path,"GEA_predictions/Group",Group,"_predictive_power_core_snps_",GQ,".txt"),quote=F,row.names=F)
+
+#Plot changes in these values
+significance_plot_bleaching= df_ppower %>% gather(pMortality_index_SSTpeak,pBleaching,key="Trait",value="p.value") %>% ggplot(aes(x=N_SNPs,y=p.value,color=Trait,group=Trait)) + geom_point(size=3,show.legend = F) + geom_hline(yintercept=0.05,size=1,linetype="dashed")+
+  geom_smooth(aes(color=Trait),method = "loess", se = TRUE, size = 1.5) + theme_classic() + theme(axis.text.x = element_text(size=20,angle=45,hjust=0.95,color="black"),axis.text.y = element_text(size=20,color="black"),axis.title.y = element_text(size=23,color="black"),axis.title.y.right=element_text(margin=margin(t=0,r=0,b=0,l=10),size=23,color="black"),axis.title.x = element_text(size=23,color="black"),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(10,"mm"),legend.key.height=unit(15,"mm"),legend.position=c(0.7,0.7),strip.text = element_text(size = 25)) + labs(y="p-value of association with in-situ responses",x="N SNPs in adaptive index")+ scale_color_manual(values=c("red","blue"),labels=c("Bleaching (MIG)","Mortality"))
+
+ggsave(significance_plot_bleaching,filename=paste0(figpath,"RDA_GEA_predictions_core_snps_Group1_significance_threshold.png"),width=14,height=8.5,dpi=320)
+
+#There is an inflexion point around q=0.01 therefore we will use this threshold in follow up analyses
+qbleaching=df_ppower$q.thresh[df_ppower$pMortality_index_SSTpeak==min(df_ppower$pMortality_index_SSTpeak)]
+qmortality=df_ppower$q.thresh[df_ppower$pBleaching==min(df_ppower$pBleaching)]
+
+significance_plot_bleaching= df_ppower %>% gather(pMortality_index_SSTpeak,pBleaching,key="Trait",value="p.value") %>% ggplot(aes(x=N_SNPs,y=p.value,color=Trait,group=Trait)) + geom_point(size=3,show.legend = F) + geom_hline(yintercept=0.05,size=1,linetype="dashed") + theme_classic() + theme(axis.text.x = element_text(size=20,angle=45,hjust=0.95,color="black"),axis.text.y = element_text(size=20,color="black"),axis.title.y = element_text(size=23,color="black"),axis.title.y.right=element_text(margin=margin(t=0,r=0,b=0,l=10),size=23,color="black"),axis.title.x = element_text(size=23,color="black"),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(10,"mm"),legend.key.height=unit(15,"mm"),legend.position=c(0.7,0.7),strip.text = element_text(size = 25)) + labs(y="p-value of association with in-situ responses",x="N SNPs in adaptive index")+ scale_color_manual(values=c("red","blue"),labels=c("Bleaching (MIG)","Mortality")) + ylim(c(0,0.002))
+```
+
+#Run the global model with q=0.01
+#Save the model outputs 
+```{r}
+type="RDA"
+rda1=read.table(paste0(path,"RDA_results/RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,".txt"),header=T) %>% mutate(Group=Group,GQ=GQ,type=type,relat=r)
+rda1=rda1 %>% mutate(locus_short=sub("\\:","_",sub("\\[Aspat.*","",locus)))
+
+target_q=0.01
+core_snps=read.table("C:/Users/Hugo/Documents/Data/3rd_manuscript_data/GEA_predictions/core_snps_GrouP1_GQ15_q0.01.txt",header=T)
+
+genotype_outliers=genotype[,core_snps$locus_short]
+
+#Perform LD clumping on the most significant SNPs to remove redundant information
+outliers=rda1 %>% subset(locus_short %in% core_snps$locus_short) %>% mutate(pos=as.numeric(sub(".*\\:","",sub("\\[.*","",locus))),chr=sub("\\:.*","",locus))
+  
+index_snps=clump_snps(genotype_outliers,outliers,0.5,250)
+index_genotype=genotype_outliers[,index_snps]
+  
+#Find the presumably heat-adapted genotype at these index SNPs 
+vars=c("SST_AR_5km","MMM_5km","DHW_avg_5km","kurtosis_5km")
+  
+adapted_genotype=find_adaptive_allele(index_genotype,env,vars)
+  
+#USe the scoring of these adaptive alleles to compute individual heat adaptive score 
+indiv_scores=compute_score(index_genotype,adapted_genotype)
+  
+pheno_index=indiv_scores %>% merge(mortality_data,by="wgsID_short") %>% mutate(Mortality=if_else(Phenotype==2,"Dead","Alive"),Mortality_Binary=if_else(Phenotype==2,1,0))
+  
+pheno_index=pheno_index %>% merge(metadata %>% dplyr::select(wgsID_short,locationID)) %>% merge(thermal_summary %>% dplyr::select(locality,SST_peak,DHW_peak) %>% distinct(locality,.keep_all = T),by.x="locationID",by.y="locality")
+  
+#Model wit only the adaptive index
+model_base=glm(Mortality_Binary ~ SST_peak, data = pheno_index, family = binomial)
+  
+model2=glm(Mortality_Binary ~ SST_peak+Adaptive_index, data = pheno_index, family = binomial)
+p2=summary(model2)$coefficients["Adaptive_index", "Pr(>|z|)"]
+
+observed_OR=exp(summary(model2)$coefficients["Adaptive_index", "Estimate"])
+
+sink(paste0(path,"GEA_predictions/","Full_model_summary_Mortality.txt"))   # redirect output
+summary(model2)
+sink() 
+
+coef_table <- summary(model2)$coefficients
+write.csv(coef_table, paste0(path,"GEA_predictions/","Full_model_coefficients_Mortality.csv"), row.names = TRUE,quote=F)
+
+#Compare both models with delta AIC
+deltaAIC <-AIC(model_base)-AIC(model2)
+
+#Bleaching model 
+pheno_index=indiv_scores %>% merge(bleaching_data,by="wgsID_short")
+test3=lm(Phenotype~Adaptive_index,data=pheno_index)
+p3=summary(test3)$coefficients["Adaptive_index", "Pr(>|t|)"]
+
+observed_cor=cor(pheno_index$Adaptive_index,pheno_index$Phenotype)
+
+sink(paste0(path,"GEA_predictions/","Full_model_summary_Bleaching.txt"))   # redirect output
+summary(test3)
+sink() 
+
+coef_table <- summary(test3)$coefficients
+write.csv(coef_table, paste0(path,"GEA_predictions/","Full_model_coefficients_Bleaching.csv"), row.names = TRUE,quote=F)
+```
+
+#Use a linear mixed models with random effect by sites to test whether the model has predictive power within sites 
+```{r}
+library(lme4)
+
+pheno_index=indiv_scores %>% merge(mortality_data,by="wgsID_short") %>% mutate(Mortality=if_else(Phenotype==2,"Dead","Alive"),Mortality_Binary=if_else(Phenotype==2,1,0))
+pheno_index=pheno_index %>% merge(metadata %>% dplyr::select(wgsID_short,locationID)) %>% merge(thermal_summary %>% dplyr::select(locality,SST_peak,DHW_peak) %>% distinct(locality,.keep_all = T),by.x="locationID",by.y="locality")
+
+#The model is not significant within sites 
+glme <- glmer(Mortality_Binary ~ Adaptive_index + (1 | locationID),
+              data = pheno_index,
+              family = binomial)
+
+sink(paste0(path,"GEA_predictions/","Mixed_model_summary_Mortality.txt"))   # redirect output
+summary(glme)
+sink() 
+
+confint(glme,parm="beta_", method="Wald")
+confint(glme,parm="beta_", method="boot")
+
+pheno_index=indiv_scores %>% merge(bleaching_data,by="wgsID_short") %>% mutate(locality=sub("-.*","",wgsID_short))
+lme <- lmer(Phenotype~Adaptive_index + (1|locality), data=pheno_index)
+
+sink(paste0(path,"GEA_predictions/","Mixed_model_summary_Bleaching.txt"))   # redirect output
+summary(lme)
+sink() 
+
+confint(lme, parm="beta_", method="Wald")
+c=confint(lme, parm="beta_", method="profile")
+#The model is still significant within sites 
+#Export to csv
+sum=data.frame(summary(lme)$coefficients)
+c=data.frame(c)
+colnames(c)=c("2.5%","97.5%")
+sum[,1:3]=format(sum[,1:3],digits=3)
+sum=cbind(sum,format(c,digits=3))
+write.csv(sum,paste0(path,"GEA_predictions/","Full_mixed_model_coefficients_Bleaching.csv"))
+```
+
+#Plot results 
+```{r}
+#Plot bleaching model result
+pheno_index=indiv_scores %>% merge(bleaching_data,by="wgsID_short")
+
+scatterplot <- pheno_index %>%
+  ggplot(aes(x = Adaptive_index, y = Phenotype)) +
+  geom_point(size = 3, color = "black", alpha = 0.7) +      # scatter points
+  geom_smooth(method = "lm", se = TRUE, color = "#0571b0",size=2) +   # regression line with confidence interval
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(size = 30, color = "black"),
+    axis.text.y = element_text(size = 30, color = "black"),
+    axis.title.y = element_text(size = 40, color = "black"),
+    axis.title.y.right = element_text(margin = margin(t = 0, r = 0, b = 0, l = 10), size = 23, color = "black"),
+    axis.title.x = element_text(size = 40, color = "black"),
+    legend.text = element_text(size = 20),
+    legend.title = element_text(size = 20),
+    panel.background = element_rect(fill = "white"),
+    plot.margin = margin(t = 8, r = 4, b = 10, l = 4, unit = "pt"),
+    title = element_text(size = 21),
+    panel.border = element_rect(colour = "black", fill = NA, size = 0.5),
+    legend.key.width = unit(5, "mm"),
+    legend.key.height = unit(15, "mm"),
+    legend.position = "none",
+    strip.text = element_text(size = 25)
+  )+
+  stat_cor(method = "pearson", label.x = min(pheno_index$Adaptive_index), 
+           label.y = max(pheno_index$Phenotype)-5, size = 12) + labs(y="Bleaching (MIG)",x="Adaptive index")
+
+ggsave(scatterplot,filename=paste0(figpath,"RDA_GEA_predictions_Group1_global_MIG_core_snps.png"),width=10,height=8.5,dpi=320)
+
+#Plot mortality result 
+pheno_index=indiv_scores %>% merge(mortality_data,by="wgsID_short") %>% mutate(Mortality=if_else(Phenotype==2,"Dead","Alive"),Mortality_Binary=if_else(Phenotype==2,1,0))
+boxplot= pheno_index%>% ggplot(aes(x=Mortality,y=Adaptive_index)) + stat_boxplot(geom ='errorbar',width = 0.2,size=1) +geom_boxplot(colour="black",outlier.shape = NA,size=1)+ theme_classic() + theme(axis.text.x = element_text(size=20,color="black"),axis.text.y = element_text(size=20,color="black"),axis.title.y = element_text(size=23,color="black"),axis.title.y.right=element_text(margin=margin(t=0,r=0,b=0,l=10),size=23,color="black"),axis.title.x = element_text(size=23,color="black"),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),legend.position="none",strip.text = element_text(size = 25))+
+  geom_jitter(width = 0.15, alpha = 0.5, size = 5, color = "#0571b0") +
+  stat_compare_means(
+    method = "t.test",
+    comparisons = list(c("Alive", "Dead")),
+    label = "p.format",             # formats the p-value nicely
+    label.y = max(indiv_scores$Adaptive_index),
+    size = 8,
+    bracket.size = 1,
+    tip.length = 0.03
+  ) + labs(y="Adaptive index = N 'adaptive' alleles") +
+  coord_cartesian(clip = "off") + ylim(c(min(indiv_scores$Adaptive_index)-1,max(indiv_scores$Adaptive_index)+2))
+
+ggsave(boxplot,filename=paste0(figpath,"RDA_GEA_predictions_Group1_global_Mortality_boxplot_core_snps.png"),width=12,height=8.5,dpi=320)
+
+#Build and plot the results for the mortality
+pheno_index=indiv_scores %>% merge(mortality_data,by="wgsID_short") %>% mutate(Mortality=if_else(Phenotype==2,"Dead","Alive"),Mortality_Binary=if_else(Phenotype==2,1,0))
+pheno_index=pheno_index %>% merge(metadata %>% dplyr::select(wgsID_short,locationID)) %>% merge(thermal_summary %>% dplyr::select(locality,SST_peak,DHW_peak) %>% distinct(locality,.keep_all = T),by.x="locationID",by.y="locality")
+
+observations_quantiles=quantile(pheno_index$Adaptive_index, probs = c(0.05,0.5,0.95))
+
+newdat <- expand.grid(
+  SST_peak = seq(min(pheno_index$SST_peak), max(pheno_index$SST_peak), length.out = 100),
+  Adaptive_index = quantile(pheno_index$Adaptive_index, probs = c(0.10,0.5,0.90)) # low vs high
+)
+newdat$Adaptive_group[newdat$Adaptive_index==observations_quantiles[1]]="Low"
+newdat$Adaptive_group[newdat$Adaptive_index==observations_quantiles[2]]="Medium"
+newdat$Adaptive_group[newdat$Adaptive_index==observations_quantiles[3]]="High"
+
+#Categorize the observations in the quantiles
+pheno_index <- pheno_index %>%
+  mutate(Adaptive_group =if_else(Adaptive_index<quantile(pheno_index$Adaptive_index, probs = c(0.25)),"Low",if_else(Adaptive_index>quantile(pheno_index$Adaptive_index, probs = c(0.75)),"High","Medium")))
+
+# Predictions from model2
+pred <- predict(model2, newdata = newdat, type = "link",se.fit=T)
+newdat <- newdat %>%
+  mutate(
+    fit = pred$fit,
+    se.fit = pred$se.fit,
+    fit_lower = fit - 1.96 * se.fit,
+    fit_upper = fit + 1.96 * se.fit,
+    # transform back to probability scale
+    pred_prob = plogis(fit),
+    lower_prob = plogis(fit_lower),
+    upper_prob = plogis(fit_upper)
+  )
+
+#newdat$pred=predict(model2, newdata = newdat, type = "response")
+
+# Plot
+newdat$Adaptive_group=factor(newdat$Adaptive_group,levels=c("Low","Medium","High"))
+prediction_mortality_plot=ggplot(newdat, aes(x = SST_peak, y = pred_prob, color = Adaptive_group)) +
+  geom_jitter(data = pheno_index,
+            aes(x = SST_peak, y = Mortality_Binary, color = Adaptive_group),
+            width = 0.02, height = 0, alpha = 0.4,show.legend = F,size=4)+
+  geom_ribbon(aes(ymin = lower_prob, ymax = upper_prob, fill= Adaptive_group), 
+              alpha = 0.2, color = NA,show.legend=F)+
+  geom_line(size = 2) +
+  labs(y = "P(Mortality)",
+       x="Peak SST",
+       color = "Adaptive index percentile",
+       title = "") +
+  theme_minimal()+      # scatter points
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(size = 30, angle = 45, hjust = 0.95, color = "black"),
+    axis.text.y = element_text(size = 30, color = "black"),
+    axis.title.y = element_text(size = 40, color = "black",margin=margin(r=5)),
+    axis.title.y.right = element_text(margin = margin(t = 0, r = 0, b = 0, l = 10), size = 40, color = "black"),
+    axis.title.x = element_text(size = 40, color = "black"),
+    legend.text = element_text(size = 30),
+    legend.title = element_text(size = 30),
+    panel.background = element_rect(fill = "white"),
+    plot.margin = margin(t = 8, r = 4, b = 10, l = 4, unit = "pt"),
+    title = element_text(size = 21),
+    panel.border = element_rect(colour = "black", fill = NA, size = 0.5),
+    legend.key.width = unit(5, "mm"),
+    legend.key.height = unit(15, "mm"),
+    legend.position = "bottom",
+    strip.text = element_text(size = 25)
+  ) +scale_color_manual(values = c("Low" = "#4575b4", 
+                              "Medium" = "darkgrey", 
+                              "High" = "#d73027"),labels=c("Low" ="10th","Medium" = "50th","High"="90th"))+scale_fill_manual(values = c("Low" = "#4575b4", 
+                              "Medium" = "darkgrey", 
+                              "High" = "#d73027"),labels=c("Low" ="10th","Medium" = "50th","High"="90th"))+theme(
+  legend.key.width = unit(10, "mm"),        # wider legend lines
+  legend.key.height = unit(10, "mm"),       # adjust vertical size if needed
+  legend.spacing.x = unit(1, "cm"),         # more horizontal space between legend items
+  legend.text = element_text(size = 30),
+  legend.title = element_text(size = 30)
+)
+
+ggsave(prediction_mortality_plot,filename=paste0(figpath,"RDA_GEA_predictions_Mortality_core_snps_with_conf.png"),width=10,height=10,dpi=320)
+
+A5 <- quantile(pheno_index$Adaptive_index, 0.05)
+A95 <- quantile(pheno_index$Adaptive_index, 0.95)
+
+SST_mean = mean(pheno_index$SST_peak)
+
+logit_5  <- -137.92878 + 4.68156*SST_mean -0.18454*A5
+logit_95 <- -137.92878 + 4.68156*SST_mean -0.18454*A95
+
+p_5  <- exp(logit_5) / (1 + exp(logit_5))
+p_95 <- exp(logit_95) / (1 + exp(logit_95))
+
+100*(p_5 - p_95)/p_95 
+```
+
+#Test whether it holds, computing it from each rda with one reef removed 
+```{r}
+leave_one_out_files=list.files(paste0(path,"RDA_results/"),"RDA_leave_one_out",full.names=T)
+
+genotype2=genotype
+rownames(genotype2)=sub(".*Aspat-","",sub("_.*","",rownames(genotype2)))
+
+indiv_scores_leave_out=data.frame()
+for(i in 1:length(leave_one_out_files)){
+  reef_out=sub(".*_out_","",sub(".txt","",basename(leave_one_out_files[i])))
+  type="RDA"
+  rda1=read.table(leave_one_out_files[i],header=T) %>% mutate(Group=Group,GQ=GQ,type=type,relat=r)
+  rda1=rda1 %>% mutate(locus_short=sub("\\:","_",sub("\\[Aspat.*","",locus)))
+  
+  reef_out=if_else(reef_out=="NoName","No Name",reef_out)
+  reef_out=if_else(reef_out=="NorthDirection","North Direction",reef_out)
+  reef_out=if_else(reef_out=="FitzroyIsland","Fitzroy Island",reef_out)
+  reef_out=if_else(reef_out=="StCrispin","St Crispin",reef_out)
+  
+  indivs_out=metadata$wgsID_short[metadata$locationID==reef_out]
+  
+  genotype_outliers=genotype2[,core_snps$locus_short]
+  genotype_outliers=genotype_outliers[!rownames(genotype_outliers) %in% indivs_out,]
+
+  #Perform LD clumping on the most significant SNPs to remove redundant information
+  outliers=rda1 %>% subset(locus_short %in% core_snps$locus_short) %>% mutate(pos=as.numeric(sub(".*\\:","",sub("\\[.*","",locus))),chr=sub("\\:.*","",locus))
+  
+  index_snps=clump_snps(genotype_outliers,outliers,0.5,250)
+  index_genotype=genotype_outliers[,index_snps]
+  
+  #Find the presumably heat-adapted genotype at these index SNPs 
+  vars=c("SST_AR_5km","MMM_5km","DHW_avg_5km","kurtosis_5km")
+  
+  adapted_genotype=find_adaptive_allele(index_genotype,env,vars)
+  
+  #USe the scoring of these adaptive alleles to compute individual heat adaptive score 
+  unobserved_genotype=genotype2[rownames(genotype2) %in% indivs_out,index_snps]
+  indiv_scores=compute_score(unobserved_genotype,adapted_genotype)
+  
+  indiv_scores_leave_out=rbind(indiv_scores_leave_out,indiv_scores)
+  
+
+}
+
+#Test-again whether the adaptive score still predicts in-situ responses
+#Simple model with the adaptive index 
+  pheno_index=indiv_scores_leave_out %>% merge(mortality_data,by="wgsID_short") %>% mutate(Mortality=if_else(Phenotype==2,"Dead","Alive"),Mortality_Binary=if_else(Phenotype==2,1,0))
+  pheno_index=pheno_index %>% merge(metadata %>% dplyr::select(wgsID_short,locationID)) %>% merge(thermal_summary %>% dplyr::select(locality,SST_peak,DHW_peak) %>% distinct(locality,.keep_all = T),by.x="locationID",by.y="locality")
+  
+  model2_leave_out=glm(Mortality_Binary ~ SST_peak+Adaptive_index, data = pheno_index, family = binomial)
+  p2=summary(model2)$coefficients["Adaptive_index", "Pr(>|z|)"]
+  
+  #OR=0.88
+  beta=summary(model2)$coefficients["Adaptive_index", "Estimate"]
+  exp(beta)
+  
+  pheno_index=indiv_scores_leave_out %>% merge(bleaching_data,by="wgsID_short")
+  
+  #-0.206
+  cor(pheno_index$Adaptive_index,pheno_index$Phenotype)
+
+#The result still holds, although as expected we see a certain decline in the correlations and odd ratios / p.values 
+```
+
+#Test wether this result coud be obtained by chance
+#Compute a null distribution by subsampling the same amount of random loci 
+#Compare to a null distribution with the same number of snps 
+```{r}
+nsnps <-nrow(core_snps)
+
+df_null=data.frame()
+for(i in 1:200){
+  subset=sample(rda1$locus_short,nsnps)
+  genotype_outliers=genotype[,subset]
+
+  #Perform LD clumping on the most significant SNPs to remove redundant information
+  outliers=rda1 %>% subset(locus_short %in% subset) %>% mutate(pos=as.numeric(sub(".*\\:","",sub("\\[.*","",locus))),chr=sub("\\:.*","",locus))
+  
+  index_snps=clump_snps(genotype_outliers,outliers,0.5,250)
+  index_genotype=genotype_outliers[,index_snps]
+  
+  #Find the presumably heat-adapted genotype at these index SNPs 
+  vars=c("SST_AR_5km","MMM_5km","DHW_avg_5km","kurtosis_5km")
+  
+  adapted_genotype=find_adaptive_allele(index_genotype,env,vars)
+  
+  #USe the scoring of these adaptive alleles to compute individual heat adaptive score 
+  indiv_scores=compute_score(index_genotype,adapted_genotype)
+  
+  pheno_index=indiv_scores %>% merge(mortality_data,by="wgsID_short") %>% mutate(Mortality=if_else(Phenotype==2,"Dead","Alive"),Mortality_Binary=if_else(Phenotype==2,1,0))
+  pheno_index=pheno_index %>% merge(metadata %>% dplyr::select(wgsID_short,locationID)) %>% merge(thermal_summary %>% dplyr::select(locality,SST_peak,DHW_peak) %>% distinct(locality,.keep_all = T),by.x="locationID",by.y="locality")
+  
+  model2=glm(Mortality_Binary ~ SST_peak+Adaptive_index, data = pheno_index, family = binomial)
+  
+  #p-value for random SNPs
+  p2=summary(model2)$coefficients["Adaptive_index", "Pr(>|z|)"]
+  
+  #ODD ratio 
+  null_beta=summary(model2)$coefficients["Adaptive_index", "Estimate"]
+  null_OR=exp(null_beta)
+  
+  pheno_index=indiv_scores %>% merge(bleaching_data,by="wgsID_short")
+  test3=lm(Phenotype~Adaptive_index,data=pheno_index)
+  p3=summary(test3)$coefficients["Adaptive_index", "Pr(>|t|)"]
+  
+  cor_null=cor(pheno_index$Adaptive_index,pheno_index$Phenotype)
+  
+  df_null=rbind(df_null,data.frame(q.thresh=0.01,boot=i,pBleaching=p3,Pearson_cor=cor_null,pMortality=p2,OR_Mortality=null_OR,N_SNPs=length(core_snps$locus_short)))
+}
+
+saveRDS(df_null,paste0(path,"GEA_predictions/Group",Group,"_predictive_power_core_snps_null_distribution_random_snps.rds"))
+
+
+null_plot_bleaching= df_null %>% ggplot(aes(x=Pearson_cor)) + geom_histogram(binwidth = 0.03, fill = "grey70", color = "black") + geom_vline(color="red",xintercept=observed_cor,size=2) + theme_classic() + theme(axis.text.x = element_text(size=20,angle=45,hjust=0.95,color="black"),axis.text.y = element_text(size=20,color="black"),axis.title.y = element_text(size=23,color="black"),axis.title.y.right=element_text(margin=margin(t=0,r=0,b=0,l=10),size=23,color="black"),axis.title.x = element_text(size=23,color="black"),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),legend.position="none",strip.text = element_text(size = 25)) + labs(y="#",x=expression(Pearson~italic(R)))
+
+null_plot_mortality= df_null %>% ggplot(aes(x=OR_Mortality)) + geom_histogram(binwidth = 0.025, fill = "grey70", color = "black") + geom_vline(color="red",xintercept=observed_OR,size=2) + theme_classic() + theme(axis.text.x = element_text(size=20,angle=45,hjust=0.95,color="black"),axis.text.y = element_text(size=20,color="black"),axis.title.y = element_text(size=23,color="black"),axis.title.y.right=element_text(margin=margin(t=0,r=0,b=0,l=10),size=23,color="black"),axis.title.x = element_text(size=23,color="black"),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),legend.position="none",strip.text = element_text(size = 25)) + labs(y="#",x="Odd Ratio")
+
+both_plot=cowplot::ggdraw() +draw_plot(null_plot_bleaching,x=0,y=0,width=0.49,height=1) +draw_plot(null_plot_mortality,x=0.51,y=0,width=0.49,height=1)+
+  draw_plot_label(
+    label = c("a", "b"),
+    x = c(0, 0.5),  # label positions (relative to figure width)
+    y = c(1, 1),    # label positions (relative to figure height)
+    size = 30
+  ) + theme(plot.background = element_rect("white"))
+
+ggsave(both_plot,filename=paste0(figpath,"Observed_vs_null_adaptive_index_effect_random_snps.png"),width=22,height=10,dpi=500)
+```
+
+#It is possible that we introduce a bias by simply taking the SNPs that differentiate the reefs the most
+#To account for this effect, we compute the average Fst across all loci and create a null distribution taking random loci that are within the same bounds as the set of "core snps"
+```{r}
+fst_data=read.table(paste0(path,"Genotype_data/Fst_per_locus_Group1_GQ15.txt"),header=T)
+fst_data$meanFst=as.numeric(fst_data$meanFst)
+
+#Find the Fst values of the 'core' SNPs
+fst_core_snps=fst_data %>% subset(locus_short %in% core_snps$locus_short)
+
+min_core=min(fst_core_snps$meanFst)
+mean_core=mean(fst_core_snps$meanFst)
+max_core=max(fst_core_snps$meanFst)
+perc25=quantile(fst_core_snps$meanFst,probs=c(0.25))
+perc75=quantile(fst_core_snps$meanFst,probs=c(0.75))
+
+genome_average=mean(fst_data$meanFst,na.rm=T)
+
+Fst_plot= fst_data %>% ggplot(aes(x=meanFst)) + geom_histogram(binwidth = 0.001, fill = "grey70", color = "black") + geom_vline(color="red",xintercept=mean_core,size=2)+ geom_vline(color="black",xintercept=genome_average,size=1)+ geom_vline(color="red",xintercept=perc25,size=2,linetype="dashed")+ geom_vline(color="red",xintercept=perc75,size=2,linetype="dashed") + theme_classic() + theme(axis.text.x = element_text(size=20,angle=45,hjust=0.95,color="black"),axis.text.y = element_text(size=20,color="black"),axis.title.y = element_text(size=23,color="black"),axis.title.y.right=element_text(margin=margin(t=0,r=0,b=0,l=10),size=23,color="black"),axis.title.x = element_text(size=23,color="black"),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),legend.position="none",strip.text = element_text(size = 25)) + labs(y="#",x="Average pairwise Fst")
+
+ggsave(Fst_plot,filename=paste0(figpath,"Fst_distribution_Group1_core_snps.png"),width=14,height=8.5,dpi=320)
+
+
+#We will repeat the null distribution procedure picking random SNPs within this same Fst range to see whether they perform as well as the set of "core snps" identified 
+low_fst=quantile(fst_core_snps$meanFst,probs=c(0.25))
+high_fst=quantile(fst_core_snps$meanFst,probs=c(0.75))
+
+all_snps=fst_data %>% subset(meanFst>low_fst &meanFst<high_fst) %>% subset(!locus_short %in% core_snps$locus_short)
+
+nsnps=length(core_snps$locus_short)
+df_null=data.frame()
+for(i in 1:200){
+  subset=sample(all_snps$locus_short,nsnps)
+  genotype_outliers=genotype[,subset]
+
+  #Perform LD clumping on the most significant SNPs to remove redundant information
+  outliers=rda1 %>% subset(locus_short %in% subset) %>% mutate(pos=as.numeric(sub(".*\\:","",sub("\\[.*","",locus))),chr=sub("\\:.*","",locus))
+  
+  index_snps=clump_snps(genotype_outliers,outliers,0.5,250)
+  index_genotype=genotype_outliers[,index_snps]
+  
+  #Find the presumably heat-adapted genotype at these index SNPs 
+  vars=c("SST_AR_5km","MMM_5km","DHW_avg_5km","kurtosis_5km")
+  
+  adapted_genotype=find_adaptive_allele(index_genotype,env,vars)
+  
+  #USe the scoring of these adaptive alleles to compute individual heat adaptive score 
+  indiv_scores=compute_score(index_genotype,adapted_genotype)
+  
+  #Compute the p.values, and correlations 
+  
+  #With mortality 
+  pheno_index=indiv_scores %>% merge(mortality_data,by="wgsID_short") %>% mutate(Mortality=if_else(Phenotype==2,"Dead","Alive"),Mortality_Binary=if_else(Phenotype==2,1,0))
+  pheno_index=pheno_index %>% merge(metadata %>% dplyr::select(wgsID_short,locationID)) %>% merge(thermal_summary %>% dplyr::select(locality,SST_peak,DHW_peak) %>% distinct(locality,.keep_all = T),by.x="locationID",by.y="locality")
+  
+  model2=glm(Mortality_Binary ~ SST_peak+Adaptive_index, data = pheno_index, family = binomial)
+  
+  #p-value for random SNPs
+  p2=summary(model2)$coefficients["Adaptive_index", "Pr(>|z|)"]
+  
+  #ODD ratio 
+  null_beta=summary(model2)$coefficients["Adaptive_index", "Estimate"]
+  null_OR=exp(null_beta)
+  
+  pheno_index=indiv_scores %>% merge(bleaching_data,by="wgsID_short")
+  test3=lm(Phenotype~Adaptive_index,data=pheno_index)
+  p3=summary(test3)$coefficients["Adaptive_index", "Pr(>|t|)"]
+  
+  cor_null=cor(pheno_index$Adaptive_index,pheno_index$Phenotype)
+  
+  df_null=rbind(df_null,data.frame(q.thresh=0.01,boot=i,pBleaching=p3,Pearson_cor=cor_null,pMortality=p2,OR_Mortality=null_OR,N_SNPs=length(core_snps$locus_short)))
+}
+
+saveRDS(df_null,paste0(path,"GEA_predictions/Group",Group,"_predictive_power_core_snps_null_distribution_same_fst_snps.rds"))
+
+df_null=readRDS(paste0(path,"GEA_predictions/Group",Group,"_predictive_power_core_snps_null_distribution_same_fst_snps.rds"))
+
+#Plot the observed pearson correlation and Odd ratio compared to the null distribution 
+null_plot_bleaching= df_null %>% ggplot(aes(x=Pearson_cor)) + geom_histogram(binwidth = 0.03, fill = "grey70", color = "black",size=1) + geom_vline(color="red",xintercept=observed_cor,size=3) + theme_classic() + theme(axis.text.x = element_text(size=30,angle=45,hjust=0.95,color="black"),axis.text.y = element_text(size=30,color="black"),axis.title.y = element_text(size=40,color="black"),axis.title.y.right=element_text(margin=margin(t=0,r=0,b=0,l=10),size=23,color="black"),axis.title.x = element_text(size=40,color="black"),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),legend.position="none",strip.text = element_text(size = 25)) + labs(y="#",x=expression(Pearson~italic(R)))
+
+null_plot_mortality= df_null %>% ggplot(aes(x=OR_Mortality)) + geom_histogram(binwidth = 0.025, fill = "grey70", color = "black",size=1) + geom_vline(color="red",xintercept=observed_OR,size=3) + theme_classic() + theme(axis.text.x = element_text(size=30,angle=45,hjust=0.95,color="black"),axis.text.y = element_text(size=30,color="black"),axis.title.y = element_text(size=40,color="black"),axis.title.y.right=element_text(margin=margin(t=0,r=0,b=0,l=10),size=23,color="black"),axis.title.x = element_text(size=40,color="black"),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),legend.position="none",strip.text = element_text(size = 25)) + labs(y="#",x="Odd Ratio")
+
+both_plot=cowplot::ggdraw() +draw_plot(null_plot_bleaching,x=0,y=0,width=1,height=0.49) +draw_plot(null_plot_mortality,x=0,y=0.51,width=1,height=0.49)+
+  draw_plot_label(
+    label = c("", ""),
+    x = c(0, 0),  # label positions (relative to figure width)
+    y = c(1, 0.5),    # label positions (relative to figure height)
+    size = 30
+  ) + theme(plot.background = element_rect("white"))
+
+ggsave(both_plot,filename=paste0(figpath,"Observed_vs_null_adaptive_index_effect_same_Fst_random_SNPs_v2.png"),width=7,height=13,dpi=500)
+```
+
+#Finally we test whether this adaptive index brings additional predictive capacity 
+compared to symbionts, environmental predictors, etc... 
+#Finally test whether this adaptive index improves prediction of bleaching / mortality compared to models based on environmental predictors, symbionts, etc... 
+#Same as done for GWAS PRS and GEBV 
+#Do it with the one site leave one out approach 
+```{r}
+type="RDA"
+rda1=read.table(paste0(path,"RDA_results/RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,".txt"),header=T) %>% mutate(Group=Group,GQ=GQ,type=type,relat=r)
+rda1=rda1 %>% mutate(locus_short=sub("\\:","_",sub("\\[Aspat.*","",locus)))
+
+#Do the train/test approach with 80/20% of samples 
+indiv_scores_bootstrap=data.frame()
+for(i in 1:100){
+  #Take out 20% of samples in each round of validation 
+  indivs_out=sample(mortality_data$wgsID_short, floor(nrow(mortality_data)*0.2))
+  retained_indivs=mortality_data$wgsID_short[!mortality_data$wgsID_short %in% indivs_out]
+  
+  #First test while retaining all individuals in the computation of the adaptive genotype 
+  genotype_outliers=genotype2[,core_snps$locus_short]
+  genotype_outliers=genotype_outliers[!rownames(genotype_outliers) %in% indivs_out,]
+
+  #Perform LD clumping on the most significant SNPs to remove redundant information
+  outliers=rda1 %>% subset(locus_short %in% core_snps$locus_short) %>% mutate(pos=as.numeric(sub(".*\\:","",sub("\\[.*","",locus))),chr=sub("\\:.*","",locus))
+  
+  index_snps=clump_snps(genotype_outliers,outliers,0.5,250)
+  index_genotype=genotype_outliers[,index_snps]
+  
+  #Find the presumably heat-adapted genotype at these index SNPs 
+  vars=c("SST_AR_5km","MMM_5km","DHW_avg_5km","kurtosis_5km")
+  
+  adapted_genotype=find_adaptive_allele(index_genotype,env,vars)
+  
+  #USe the scoring of these adaptive alleles to compute individual heat adaptive score 
+  unobserved_genotype=genotype2[rownames(genotype2) %in% indivs_out,index_snps]
+  indiv_scores=compute_score(unobserved_genotype,adapted_genotype) %>% mutate(bootstrap=i)
+  
+  indiv_scores_bootstrap=rbind(indiv_scores_bootstrap,indiv_scores)
+}
+
+saveRDS(indiv_scores_bootstrap,paste0(path,"GEA_predictions/Group",Group,"_individual_scores_bootstrap_mortality_snps.rds"))
+
+pheno_index=indiv_scores_bootstrap %>% merge(mortality_data,by="wgsID_short") %>% mutate(Mortality=if_else(Phenotype==2,"Dead","Alive"),Mortality_Binary=if_else(Phenotype==2,1,0))%>% merge(metadata %>% dplyr::select(wgsID_short,locationID,Depth_corrected)) %>% merge(thermal_summary %>% dplyr::select(locality,SST_peak,DHW_peak) %>% distinct(locality,.keep_all = T),by.x="locationID",by.y="locality") %>% merge(env %>% dplyr::select(Kd490_median,Site.name,MMM_5km),by.x="locationID",by.y="Site.name")%>% merge(symbionts %>% dplyr::select(IID,Symb_PCo3,Symb_PCo4),by="IID")
+
+library(pROC)
+  
+accuracy_multimodel=data.frame()
+for(b in unique(pheno_index$bootstrap)){
+  sub=pheno_index %>% subset(bootstrap==b)
+  
+  model1=glm(Mortality_Binary ~ SST_peak+DHW_peak, data = sub, family = binomial)
+  auc1 <- auc(roc(sub$Mortality_Binary, predict(model1, type = "response")))
+  
+  model2=glm(Mortality_Binary ~ SST_peak+DHW_peak+Depth_corrected+Kd490_median+MMM_5km, data = sub, family = binomial)
+  auc2 <- auc(roc(sub$Mortality_Binary, predict(model2, type = "response")))
+  
+  model3=glm(Mortality_Binary ~ SST_peak+DHW_peak+Depth_corrected+Kd490_median+MMM_5km+Symb_PCo3+Symb_PCo4, data = sub, family = binomial)
+  auc3 <- auc(roc(sub$Mortality_Binary, predict(model3, type = "response")))
+  
+   model4=glm(Mortality_Binary ~ SST_peak+DHW_peak+Depth_corrected+Kd490_median+MMM_5km+Symb_PCo3+Symb_PCo4+Adaptive_index, data = sub, family = binomial)
+  auc4 <- auc(roc(sub$Mortality_Binary, predict(model4, type = "response")))
+  
+  accuracy_multimodel=rbind(accuracy_multimodel,data.frame(CV_set=b,AUC=c(auc1,auc2,auc3,auc4),Model=c("model1","model2","model3","model4")))
+}
+
+my_theme=theme_linedraw() +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 30,angle=45,hjust=0.95),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 35,margin=margin(t=0)),
+    axis.title.y = element_text(color = "black", size = 35, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "none",
+    legend.text=element_text(color = "black", size = 25,margin=margin(b=5,t=5)),
+    legend.title=element_text(color = "black", size = 30,margin=margin(b=10)))
+
+library(ggpubr)
+my_comparisons=list(c("model1", "model2"),c("model2","model3"),c("model3","model4"))
+mortality_prs_plot_multi <- accuracy_multimodel %>%
+  ggplot(aes(x = Model, y = AUC, fill = Model)) +
+  geom_line(aes(group = CV_set), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.95,1.01,1.05),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x = "", y = "AUC") +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0.5,1.1)) +scale_fill_manual(values = c("lightgrey","#6C8EBF", "#3E4F6E","#A67C52")) +
+  scale_x_discrete(labels = c("model1" = "peak SST\n& DHW", "model2" = "+Turbidity\n& Depth\n & MMM","model3"="+ Symbionts\nPCs","model4"="+Adaptive\nindex"))
+
+ggsave(mortality_prs_plot_multi,filename=paste0(figpath,"Mortality_Adaptive_index_plot_multimodel_glm.png"),width=12,height=10,dpi=500)
+
+#PRS boxplot mortality
+my_comparisons <- list(c("Alive", "Dead"))
+mortality_adapt_index_plot <- pheno_index %>%
+  ggplot(aes(x = Mortality, y = Adaptive_index, fill = Mortality)) +
+  geom_line(aes(group = bootstrap), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1)  +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",
+    label.y=max(pheno_index$Adaptive_index),
+    size = 8,
+    bracket.size = 1,
+    tip.length = 0.03
+  )  +
+  scale_fill_manual(values = c("lightgrey", "#3E4F6E")) +
+  labs(x = "", y = "Adaptive index") +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black",angle=0,hjust=0.5,vjust=0.5)) +ylim(c(min(pheno_index$Adaptive_index)-1,max(pheno_index$Adaptive_index)+2))
+
+ggsave(mortality_adapt_index_plot,filename=paste0(figpath,"Mortality_Adaptive_index_plot.png"),width=8,height=8,dpi=500)
+
+
+
+#Same thing for bleaching
+indiv_scores_bootstrap=data.frame()
+for(i in 1:100){
+  indivs_out=sample(bleaching_data$wgsID_short,20)
+  retained_indivs=bleaching_data$wgsID_short[!bleaching_data$wgsID_short %in% indivs_out]
+  
+  #First test while retaining all individuals in the computation of the adaptive genotype 
+  genotype_outliers=genotype2[,core_snps$locus_short]
+  genotype_outliers=genotype_outliers[!rownames(genotype_outliers) %in% indivs_out,]
+
+  #Perform LD clumping on the most significant SNPs to remove redundant information
+  outliers=rda1 %>% subset(locus_short %in% core_snps$locus_short) %>% mutate(pos=as.numeric(sub(".*\\:","",sub("\\[.*","",locus))),chr=sub("\\:.*","",locus))
+  
+  index_snps=clump_snps(genotype_outliers,outliers,0.5,250)
+  index_genotype=genotype_outliers[,index_snps]
+  
+  #Find the presumably heat-adapted genotype at these index SNPs 
+  vars=c("SST_AR_5km","MMM_5km","DHW_avg_5km","kurtosis_5km")
+  
+  adapted_genotype=find_adaptive_allele(index_genotype,env,vars)
+  
+  #USe the scoring of these adaptive alleles to compute individual heat adaptive score 
+  unobserved_genotype=genotype2[rownames(genotype2) %in% indivs_out,index_snps]
+  indiv_scores=compute_score(unobserved_genotype,adapted_genotype) %>% mutate(bootstrap=i)
+  
+  indiv_scores_bootstrap=rbind(indiv_scores_bootstrap,indiv_scores)
+  
+  #Second using only individuals in the mortality dataset to find the adapted genotype 
+  
+}
+
+saveRDS(indiv_scores_bootstrap,paste0(path,"GEA_predictions/Group",Group,"_individual_scores_bootstrap_bleaching_snps.rds"))
+
+bleaching_date_surveys=read.csv(paste0(path,"In_situ_bleaching_mortality_data/Bleaching_2025_aspat_curated.csv"),header=T) %>% merge(metadata %>% dplyr::select(wgsID_short,eventID,Depth_corrected),by.x="individualID",by.y="eventID") %>% dplyr::select(wgsID_short,dateSampled)
+
+pheno_index=indiv_scores_bootstrap %>% merge(bleaching_data,by="wgsID_short") %>% merge(metadata %>% dplyr::select(wgsID_short,locationID,Depth_corrected)) %>% merge(bleaching_date_surveys,by="wgsID_short") %>% mutate(location_date=paste0(locationID,"_",dateSampled)) %>% merge(thermal_summary %>% dplyr::select(locality,dateSampled,SST_peak_before_survey,DHW_peak_before_survey) %>% mutate(location_date=paste0(locality,"_",dateSampled)),by="location_date") %>% merge(env %>% dplyr::select(Kd490_median,Site.name,MMM_5km),by.x="locationID",by.y="Site.name")%>% merge(symbionts %>% dplyr::select(IID,Symb_PCo3,Symb_PCo4),by="IID")
+
+accuracy_multimodel=data.frame()
+for(b in unique(pheno_index$bootstrap)){
+  sub=pheno_index %>% subset(bootstrap==b)
+  
+  model1=lm(Phenotype ~ SST_peak_before_survey+DHW_peak_before_survey, data = sub)
+  r21 <- summary(model1)$adj.r.squared
+  r21_unadjust <- summary(model1)$r.squared
+  r1 <- cor(sub$Phenotype, fitted(model1))
+  
+  model2=lm(Phenotype ~ SST_peak_before_survey+DHW_peak_before_survey+Depth_corrected+Kd490_median+MMM_5km, data = sub)
+  r22 <- summary(model2)$adj.r.squared
+  r22_unadjust <- summary(model2)$r.squared
+  r2 <- cor(sub$Phenotype, fitted(model2))
+  
+  model3=lm(Phenotype ~ SST_peak_before_survey+DHW_peak_before_survey+Depth_corrected+Kd490_median+MMM_5km+Symb_PCo3+Symb_PCo4,data=sub)
+  r23 <- summary(model3)$adj.r.squared
+  r23_unadjust <- summary(model3)$r.squared
+  r3 <- cor(sub$Phenotype, fitted(model3))
+  
+   model4=lm(Phenotype ~ SST_peak_before_survey+DHW_peak_before_survey+Depth_corrected+Kd490_median+MMM_5km+Symb_PCo3+Symb_PCo4+Adaptive_index, data = sub)
+   r24 <- summary(model4)$adj.r.squared
+   r24_unadjust <- summary(model4)$r.squared
+  r4 <- cor(sub$Phenotype, fitted(model4))
+  
+  accuracy_multimodel=rbind(accuracy_multimodel,data.frame(CV_set=b,R2=c(r21,r22,r23,r24),R2_unadjust=c(r21_unadjust,r22_unadjust,r23_unadjust,r24_unadjust),R=c(r1,r2,r3,r4),Model=c("model1","model2","model3","model4")))
+}
+
+
+my_comparisons=list(c("model1", "model2"),c("model2","model3"),c("model3","model4"))
+bleaching_prs_plot_multi <- accuracy_multimodel %>%
+  ggplot(aes(x = Model, y = R, fill = Model)) +
+  geom_line(aes(group = CV_set), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.8,0.86,0.92),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x="",y = expression(Predictive~correlation~italic(R))) +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0,1)) +scale_fill_manual(values = c("lightgrey","#8DAA91", "#4E7B61","#2F4F4F")) +
+  scale_x_discrete(labels = c("model1" = "peak SST\n& DHW", "model2" = "+Turbidity\n& Depth\n & MMM","model3"="+ Symbionts\nPCs","model4"="+Index"))
+
+ggsave(bleaching_prs_plot_multi,filename=paste0(figpath,"Bleaching_Adaptive_index_plot.png"),width=12,height=10,dpi=500)
+
+#Same pot for r squared 
+my_comparisons=list(c("model1", "model2"),c("model2","model3"),c("model3","model4"))
+bleaching_prs_plot_multi <- accuracy_multimodel %>%
+  ggplot(aes(x = Model, y = R2_unadjust, fill = Model)) +
+  geom_line(aes(group = CV_set), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.8,0.86,0.92),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x="",y = expression(Predictive~variance~italic(R^2))) +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0,1)) +scale_fill_manual(values = c("lightgrey","#8DAA91", "#4E7B61","#2F4F4F")) +
+  scale_x_discrete(labels = c("model1" = "peak SST\n& DHW", "model2" = "+Turbidity\n& Depth\n & MMM","model3"="+ Symbionts\nPCs","model4"="+Adaptive\nIndex"))
+
+ggsave(bleaching_prs_plot_multi,filename=paste0(figpath,"Bleaching_Adaptive_index_plot_R2.png"),width=12,height=10,dpi=500)
+
+#Same without the symbionts as it may bias the results 
+
+accuracy_multimodel=data.frame()
+for(b in unique(pheno_index$bootstrap)){
+  sub=pheno_index %>% subset(bootstrap==b)
+  
+  model1=lm(Phenotype ~ SST_peak_before_survey+DHW_peak_before_survey, data = sub)
+  r21 <- summary(model1)$adj.r.squared
+  r21_unadjust <- summary(model1)$r.squared
+  r1 <- cor(sub$Phenotype, fitted(model1))
+  
+  model2=lm(Phenotype ~ SST_peak_before_survey+DHW_peak_before_survey+Depth_corrected+Kd490_median+MMM_5km, data = sub)
+  r22 <- summary(model2)$adj.r.squared
+  r22_unadjust <- summary(model2)$r.squared
+  r2 <- cor(sub$Phenotype, fitted(model2))
+  
+  model3=lm(Phenotype ~ SST_peak_before_survey+DHW_peak_before_survey+Depth_corrected+Kd490_median+MMM_5km+Adaptive_index,data=sub)
+  r23 <- summary(model3)$adj.r.squared
+  r23_unadjust <- summary(model3)$r.squared
+  r3 <- cor(sub$Phenotype, fitted(model3))
+  
+  accuracy_multimodel=rbind(accuracy_multimodel,data.frame(CV_set=b,R2=c(r21,r22,r23),R2_unadjust=c(r21_unadjust,r22_unadjust,r23_unadjust),R=c(r1,r2,r3),Model=c("model1","model2","model3")))
+}
+
+my_comparisons=list(c("model1", "model2"),c("model2","model3"))
+bleaching_prs_plot_multi <- accuracy_multimodel %>%
+  ggplot(aes(x = Model, y = R2_unadjust, fill = Model)) +
+  geom_line(aes(group = CV_set), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.8,0.86,0.92),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x="",y = expression(Predictive~variance~italic(R^2))) +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0,1)) +scale_fill_manual(values = c("lightgrey","#8DAA91", "#4E7B61","#2F4F4F")) +
+  scale_x_discrete(labels = c("model1" = "peak SST\n& DHW", "model2" = "+Turbidity\n& Depth\n & MMM","model3"="+Adaptive\nIndex"))
+
+ggsave(bleaching_prs_plot_multi,filename=paste0(figpath,"Bleaching_Adaptive_index_plot_R2_nosymb.png"),width=12,height=10,dpi=500)
+
+#Plot the correlation of Adaptive index with Phenotypes showing as quantiles 
+
+#For the train set
+bleaching_index_plot <- pheno_index %>%
+  mutate(
+    quartile = ntile(Phenotype, 4),           # divides into 4 quartiles
+    quartile = paste0("Q", quartile)          # label as Q1, Q2, Q3, Q4
+  )  %>%
+  ggplot(aes(x = as.factor(quartile), y = Adaptive_index, fill = as.factor(quartile))) +
+  geom_line(aes(group = bootstrap), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1)+
+  scale_fill_manual(values = colorRampPalette(c("lightgrey", "#A08B7C"))(4))  +
+  labs(x = "Bleaching (MIG)", y = "Adaptive index") +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black"))+
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = 0.7,
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  ) 
+
+ggsave(mortality_adapt_index_plot,filename=paste0(figpath,"Mortality_Adaptive_index_plot_allsamples_excluded.png"),width=8,height=8,dpi=500)
+
+
+```
+
+#Test using the same approach
+#But completely excluding individuals used in the mortality dataset 
+```{r}
+type="RDA"
+rda1=read.table(paste0(path,"RDA_results/RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,".txt"),header=T) %>% mutate(Group=Group,GQ=GQ,type=type,relat=r)
+rda1=rda1 %>% mutate(locus_short=sub("\\:","_",sub("\\[Aspat.*","",locus)))
+
+#Do the train/test approach with 80/20% of samples 
+indiv_scores_bootstrap=data.frame()
+for(i in 1:100){
+  #Take out 20% of samples in each round of validation 
+  indivs_out=sample(mortality_data$wgsID_short, floor(nrow(mortality_data)*0.2))
+
+  #First test while retaining all individuals in the computation of the adaptive genotype 
+  genotype_outliers=genotype2[,core_snps$locus_short]
+  genotype_outliers=genotype_outliers[!rownames(genotype_outliers) %in% mortality_data$wgsID_short,]
+
+  #Perform LD clumping on the most significant SNPs to remove redundant information
+  outliers=rda1 %>% subset(locus_short %in% core_snps$locus_short) %>% mutate(pos=as.numeric(sub(".*\\:","",sub("\\[.*","",locus))),chr=sub("\\:.*","",locus))
+  
+  index_snps=clump_snps(genotype_outliers,outliers,0.5,250)
+  index_genotype=genotype_outliers[,index_snps]
+  
+  #Find the presumably heat-adapted genotype at these index SNPs 
+  vars=c("SST_AR_5km","MMM_5km","DHW_avg_5km","kurtosis_5km")
+  
+  adapted_genotype=find_adaptive_allele(index_genotype,env,vars)
+  
+  #USe the scoring of these adaptive alleles to compute individual heat adaptive score 
+  unobserved_genotype=genotype2[rownames(genotype2) %in% indivs_out,index_snps]
+  indiv_scores=compute_score(unobserved_genotype,adapted_genotype) %>% mutate(bootstrap=i)
+  
+  indiv_scores_bootstrap=rbind(indiv_scores_bootstrap,indiv_scores)
+}
+
+saveRDS(indiv_scores_bootstrap,paste0(path,"GEA_predictions/Group",Group,"_individual_scores_bootstrap_mortality_snps_allmortality_samples_excluded.rds"))
+
+pheno_index=indiv_scores_bootstrap %>% merge(mortality_data,by="wgsID_short") %>% mutate(Mortality=if_else(Phenotype==2,"Dead","Alive"),Mortality_Binary=if_else(Phenotype==2,1,0))%>% merge(metadata %>% dplyr::select(wgsID_short,locationID,Depth_corrected)) %>% merge(thermal_summary %>% dplyr::select(locality,SST_peak,DHW_peak) %>% distinct(locality,.keep_all = T),by.x="locationID",by.y="locality") %>% merge(env %>% dplyr::select(Kd490_median,Site.name,MMM_5km),by.x="locationID",by.y="Site.name")%>% merge(symbionts %>% dplyr::select(IID,Symb_PCo3,Symb_PCo4),by="IID")
+
+library(pROC)
+  
+accuracy_multimodel=data.frame()
+for(b in unique(pheno_index$bootstrap)){
+  sub=pheno_index %>% subset(bootstrap==b)
+  
+  model1=glm(Mortality_Binary ~ SST_peak+DHW_peak, data = sub, family = binomial)
+  auc1 <- auc(roc(sub$Mortality_Binary, predict(model1, type = "response")))
+  
+  model2=glm(Mortality_Binary ~ SST_peak+DHW_peak+Depth_corrected+Kd490_median+MMM_5km, data = sub, family = binomial)
+  auc2 <- auc(roc(sub$Mortality_Binary, predict(model2, type = "response")))
+  
+  model3=glm(Mortality_Binary ~ SST_peak+DHW_peak+Depth_corrected+Kd490_median+MMM_5km+Symb_PCo3+Symb_PCo4, data = sub, family = binomial)
+  auc3 <- auc(roc(sub$Mortality_Binary, predict(model3, type = "response")))
+  
+   model4=glm(Mortality_Binary ~ SST_peak+DHW_peak+Depth_corrected+Kd490_median+MMM_5km+Symb_PCo3+Symb_PCo4+Adaptive_index, data = sub, family = binomial)
+  auc4 <- auc(roc(sub$Mortality_Binary, predict(model4, type = "response")))
+  
+  accuracy_multimodel=rbind(accuracy_multimodel,data.frame(CV_set=b,AUC=c(auc1,auc2,auc3,auc4),Model=c("model1","model2","model3","model4")))
+}
+
+my_theme=theme_linedraw() +
+  theme(
+    plot.background = element_rect(fill = "white", color = "transparent"),
+    panel.background = element_rect(fill = "white", color = "black", size = 1),
+    axis.text.x = element_text(color = "black", size = 30,angle=45,hjust=0.95),
+    axis.text.y = element_text(color = "black", size = 30),
+    axis.title.x = element_text(color = "black", size = 35,margin=margin(t=0)),
+    axis.title.y = element_text(color = "black", size = 35, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2),
+    strip.text = element_text(size = 25, color = "black"),
+    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.position = "none",
+    legend.text=element_text(color = "black", size = 25,margin=margin(b=5,t=5)),
+    legend.title=element_text(color = "black", size = 30,margin=margin(b=10)))
+
+library(ggpubr)
+my_comparisons=list(c("model1", "model2"),c("model2","model3"),c("model3","model4"))
+mortality_prs_plot_multi <- accuracy_multimodel %>%
+  ggplot(aes(x = Model, y = AUC, fill = Model)) +
+  geom_line(aes(group = CV_set), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.95,1.01,1.05),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x = "", y = "AUC") +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0.5,1.1)) +scale_fill_manual(values = c("lightgrey","#6C8EBF", "#3E4F6E","#A67C52")) +
+  scale_x_discrete(labels = c("model1" = "peak SST\n& DHW", "model2" = "+Turbidity\n& Depth\n & MMM","model3"="+ Symbionts\nPCs","model4"="+Adaptive\nindex"))
+
+ggsave(mortality_prs_plot_multi ,filename=paste0(figpath,"Mortality_Adaptive_index_plot_allsamples_excluded.png"),width=8,height=8,dpi=500)
+
+
+#Same thing for bleaching
+indiv_scores_bootstrap=data.frame()
+for(i in 1:100){
+  indivs_out=sample(bleaching_data$wgsID_short,20)
+  retained_indivs=bleaching_data$wgsID_short[!bleaching_data$wgsID_short %in% indivs_out]
+  
+  #First test while retaining all individuals in the computation of the adaptive genotype 
+  genotype_outliers=genotype2[,core_snps$locus_short]
+  genotype_outliers=genotype_outliers[!rownames(genotype_outliers) %in% bleaching_data$wgsID_short,]
+
+  #Perform LD clumping on the most significant SNPs to remove redundant information
+  outliers=rda1 %>% subset(locus_short %in% core_snps$locus_short) %>% mutate(pos=as.numeric(sub(".*\\:","",sub("\\[.*","",locus))),chr=sub("\\:.*","",locus))
+  
+  index_snps=clump_snps(genotype_outliers,outliers,0.5,250)
+  index_genotype=genotype_outliers[,index_snps]
+  
+  #Find the presumably heat-adapted genotype at these index SNPs 
+  vars=c("SST_AR_5km","MMM_5km","DHW_avg_5km","kurtosis_5km")
+  
+  adapted_genotype=find_adaptive_allele(index_genotype,env,vars)
+  
+  #USe the scoring of these adaptive alleles to compute individual heat adaptive score 
+  unobserved_genotype=genotype2[rownames(genotype2) %in% indivs_out,index_snps]
+  indiv_scores=compute_score(unobserved_genotype,adapted_genotype) %>% mutate(bootstrap=i)
+  
+  indiv_scores_bootstrap=rbind(indiv_scores_bootstrap,indiv_scores)
+  
+  #Second using only individuals in the mortality dataset to find the adapted genotype 
+  
+}
+
+saveRDS(indiv_scores_bootstrap,paste0(path,"GEA_predictions/Group",Group,"_individual_scores_bootstrap_bleaching_snps_allbleaching_samples_excluded.rds"))
+
+bleaching_date_surveys=read.csv(paste0(path,"In_situ_bleaching_mortality_data/Bleaching_2025_aspat_curated.csv"),header=T) %>% merge(metadata %>% dplyr::select(wgsID_short,eventID,Depth_corrected),by.x="individualID",by.y="eventID") %>% dplyr::select(wgsID_short,dateSampled)
+
+pheno_index=indiv_scores_bootstrap %>% merge(bleaching_data,by="wgsID_short") %>% merge(metadata %>% dplyr::select(wgsID_short,locationID,Depth_corrected)) %>% merge(bleaching_date_surveys,by="wgsID_short") %>% mutate(location_date=paste0(locationID,"_",dateSampled)) %>% merge(thermal_summary %>% dplyr::select(locality,dateSampled,SST_peak_before_survey,DHW_peak_before_survey) %>% mutate(location_date=paste0(locality,"_",dateSampled)),by="location_date") %>% merge(env %>% dplyr::select(Kd490_median,Site.name,MMM_5km),by.x="locationID",by.y="Site.name")%>% merge(symbionts %>% dplyr::select(IID,Symb_PCo3,Symb_PCo4),by="IID")
+
+accuracy_multimodel=data.frame()
+for(b in unique(pheno_index$bootstrap)){
+  sub=pheno_index %>% subset(bootstrap==b)
+  
+  model1=lm(Phenotype ~ SST_peak_before_survey+DHW_peak_before_survey, data = sub)
+  r21 <- summary(model1)$adj.r.squared
+  r21_unadjust <- summary(model1)$r.squared
+  r1 <- cor(sub$Phenotype, fitted(model1))
+  
+  model2=lm(Phenotype ~ SST_peak_before_survey+DHW_peak_before_survey+Depth_corrected+Kd490_median+MMM_5km, data = sub)
+  r22 <- summary(model2)$adj.r.squared
+  r22_unadjust <- summary(model2)$r.squared
+  r2 <- cor(sub$Phenotype, fitted(model2))
+  
+  model3=lm(Phenotype ~ SST_peak_before_survey+DHW_peak_before_survey+Depth_corrected+Kd490_median+MMM_5km+Symb_PCo3+Symb_PCo4,data=sub)
+  r23 <- summary(model3)$adj.r.squared
+  r23_unadjust <- summary(model3)$r.squared
+  r3 <- cor(sub$Phenotype, fitted(model3))
+  
+   model4=lm(Phenotype ~ SST_peak_before_survey+DHW_peak_before_survey+Depth_corrected+Kd490_median+MMM_5km+Symb_PCo3+Symb_PCo4+Adaptive_index, data = sub)
+   r24 <- summary(model4)$adj.r.squared
+   r24_unadjust <- summary(model4)$r.squared
+  r4 <- cor(sub$Phenotype, fitted(model4))
+  
+  accuracy_multimodel=rbind(accuracy_multimodel,data.frame(CV_set=b,R2=c(r21,r22,r23,r24),R2_unadjust=c(r21_unadjust,r22_unadjust,r23_unadjust,r24_unadjust),R=c(r1,r2,r3,r4),Model=c("model1","model2","model3","model4")))
+}
+
+#Same pot for r squared 
+my_comparisons=list(c("model1", "model2"),c("model2","model3"),c("model3","model4"))
+bleaching_prs_plot_multi <- accuracy_multimodel %>%
+  ggplot(aes(x = Model, y = R2_unadjust, fill = Model)) +
+  geom_line(aes(group = CV_set), color = "grey50", alpha = 0.3, size = 0.5)+
+  stat_boxplot(geom = 'errorbar', width = 0.3, size = 1) +
+  geom_boxplot(color = "black", outlier.shape = NA, size = 1) +
+  stat_compare_means(
+    method = "wilcox.test",
+    comparisons = my_comparisons,
+    label = "p.format",           # formats as scientific
+    label.y = c(0.8,0.86,0.92),
+    size=8,
+    bracket.size=1,
+    tip.length = 0.03,
+    aes(label = paste0("P < ", scales::scientific(..p.., digits = 2)))  # custom label
+  )  +
+  labs(x="",y = expression(Predictive~variance~italic(R^2))) +
+  my_theme +
+  theme(axis.text.x = element_text(size = 25, color = "black")) + ylim(c(0,1)) +scale_fill_manual(values = c("lightgrey","#8DAA91", "#4E7B61","#2F4F4F")) +
+  scale_x_discrete(labels = c("model1" = "peak SST\n& DHW", "model2" = "+Turbidity\n& Depth\n & MMM","model3"="+ Symbionts\nPCs","model4"="+Adaptive\nIndex"))
+
+ggsave(bleaching_prs_plot_multi,filename=paste0(figpath,"Bleaching_Adaptive_index_plot_R2_allbleaching_samples_excluded.png"),width=12,height=10,dpi=500)
+```
+
+#Test the effect of individual genotypes in the "core SNPs" dataset on bleaching and mortality 
+```{r}
+df_snp_effect=data.frame()
+for(i in 1:nrow(core_snps)){
+  genotype_data=genotype2[,core_snps$locus_short[i],drop=F]
+  genotype_data$wgsID_short=rownames(genotype_data)
+  genotype_data=genotype_data %>% gather(key = "SNP", value = "Genotype", starts_with("scaffold"))
+  
+  #Effect on mortality 
+  pheno_index=genotype_data %>% merge(mortality_data,by="wgsID_short") %>% mutate(Mortality=if_else(Phenotype==2,"Dead","Alive"),Mortality_Binary=if_else(Phenotype==2,1,0))
+  pheno_index=pheno_index %>% merge(metadata %>% dplyr::select(wgsID_short,locationID)) %>% merge(thermal_summary %>% dplyr::select(locality,SST_peak,DHW_peak) %>% distinct(locality,.keep_all = T),by.x="locationID",by.y="locality")
+  
+  model2=glm(Mortality_Binary ~ SST_peak+Genotype, data = pheno_index, family = binomial)
+  p2=summary(model2)$coefficients["Genotype", "Pr(>|z|)"]
+  
+  #Test effect on bleaching 
+  pheno_index=genotype_data %>% merge(bleaching_data,by="wgsID_short")
+  model3=lm(Phenotype~Genotype,data=pheno_index)
+  p3=summary(model3)$coefficients["Genotype", "Pr(>|t|)"]
+  
+  df_snp_effect=rbind(df_snp_effect,data.frame(locus_short=core_snps$locus_short[i],pBleaching=p3,pMortality=p2))
+}
+
+#Annotate these locus with proximal genes, only put annotation if there are intragenic 
+df_snp_effect$chr <- sub("^([^_]+_[^_]+)_.*", "\\1", df_snp_effect$locus_short)
+df_snp_effect$pos <- sub("^[^_]+_[^_]+_", "", df_snp_effect$locus_short)
+for(i in 1:nrow(df_snp_effect)){
+  close_genes=amil_v3 %>% filter(seqid==df_snp_effect$chr[i],end>df_snp_effect$pos[i],start<df_snp_effect$pos[i]) 
+  
+  if(nrow(close_genes)>0){
+    ir <- IRanges(start = close_genes$start, end = close_genes$end)
+    red <- reduce(ir, with.revmap = TRUE)
+    grp <- mcols(red)$revmap
+    priority <- ifelse(!is.na(close_genes$ID_V2), 1, 0)
+    keep <- sapply(grp, function(idx) {
+  idx[which.max(priority[idx] * 1e6 + width(ir[idx]))] 
+  # multiplying priority ensures it outweighs width
+})
+    #keep <- sapply(grp, function(idx) idx[which.max(width(ir[idx]))])
+    collapsed_genes <- close_genes[keep, ]
+    
+    gene_name=sub("_.*","",coalesce(collapsed_genes$helix_UniKB,collapsed_genes$mogsa_UniKB))
+  }else{
+      gene_name=NA
+    }
+  df_snp_effect$Gene_name[i]=gene_name
+}
+
+df_long <- df_snp_effect %>%
+  pivot_longer(cols = c("pBleaching","pMortality"),
+               names_to = "Trait",
+               values_to = "pvalue")
+
+df_long <- df_long %>%
+  mutate(sig = ifelse(pvalue < 0.05, "*", ""))
+
+df_labels <- df_long %>%
+  distinct(locus_short, Gene_name)
+
+heatmap=ggplot(df_long %>% mutate(locus_short=sub("scaffold_","chr_",locus_short)), aes(x = Trait, y = locus_short, fill = pvalue)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = sig), color = "black", size = 5) +   # add asterisks
+  scale_fill_viridis_c(name = "p-value\n of Association", option = "C", direction = -1) +
+  labs(x = "Trait", y = "Locus") +
+  theme_minimal(base_size = 12) +
+  theme(axis.text.x = element_text(size=20,color="black"),
+        axis.text.y = element_text(size = 9,color="black"), plot.background=element_rect(fill="white"),
+        legend.title=element_text(size = 20,color="black"),
+    axis.title.x = element_text(color = "black", size = 35,margin=margin(t=0)),
+    axis.title.y = element_text(color = "black", size = 35, margin = margin(r = 2)),
+    axis.ticks.length = unit(0.3, "cm"),
+    axis.ticks = element_line(size = 1.2)) + scale_x_discrete(labels=as_labeller(c("pBleaching"="Bleaching (MIG)","pMortality"="Mortality")),expand = c(0, 0))
+
+ggsave(heatmap,filename=paste0(figpath,"GEA_core_snps_effects_in_situ_phenotypes.png"),width=10,height=12,dpi=500)
+
+write.table(df_snp_effect,paste0(path,"GEA_predictions/core_snps_effect_in_situ_phenotypes.txt"),quote=F,row.names=F)
+```
+
+
+
+
+
+#1. Select SNPs with significant associations 
+```{r}
+type="RDA_MMMonly"
+rda1=read.table(paste0(path,"RDA_results/RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,".txt"),header=T) %>% mutate(Group=Group,GQ=GQ,type=type,relat=r)
+rda1=rda1 %>% mutate(locus_short=sub("\\:","_",sub("\\[Aspat.*","",locus)))
+
+
+
+#Select threshold
+target_q <- 0.01
+
+df_ppower=data.frame()
+for(target_q in seq(0.0001,0.05,length.out=20)){
+  genotype_outliers=genotype[,rda1$locus_short[rda1$q.values<target_q]]
+
+  #Perform LD clumping on the most significant SNPs to remove redundant information
+  outliers=rda1 %>% subset(q.values<target_q) %>% mutate(pos=as.numeric(sub(".*\\:","",sub("\\[.*","",locus))),chr=sub("\\:.*","",locus))
+  
+  index_snps=clump_snps(genotype_outliers,outliers,0.5,250)
+  index_genotype=genotype_outliers[,index_snps]
+  
+  #Find the presumably heat-adapted genotype at these index SNPs 
+  vars=c("SST_AR_5km","MMM_5km","DHW_avg_5km","kurtosis_5km")
+  
+  adapted_genotype=find_adaptive_allele(index_genotype,env,vars)
+  
+  #USe the scoring of these adaptive alleles to compute individual heat adaptive score 
+  indiv_scores=compute_score(index_genotype,adapted_genotype)
+  
+  #Test whether the index score is predictive of in-situ responses 
+  
+  #Simple model with the adaptive index 
+  pheno_index=indiv_scores %>% merge(mortality_data,by="wgsID_short") %>% mutate(Mortality=if_else(Phenotype==2,"Dead","Alive"),Mortality_Binary=if_else(Phenotype==2,1,0))
+  
+  model1=glm(Mortality_Binary ~ Adaptive_index, data = pheno_index, family = binomial)
+  p1=summary(model1)$coefficients["Adaptive_index", "Pr(>|z|)"]
+  
+  #Same model including the effect of the marine heatwave 
+  pheno_index=pheno_index %>% merge(metadata %>% dplyr::select(wgsID_short,locationID)) %>% merge(thermal_summary %>% dplyr::select(locality,SST_peak,DHW_peak) %>% distinct(locality,.keep_all = T),by.x="locationID",by.y="locality")
+  
+  #Model wit only the adaptive index
+  model_base=glm(Mortality_Binary ~ SST_peak, data = pheno_index, family = binomial)
+  
+  model2=glm(Mortality_Binary ~ SST_peak+Adaptive_index, data = pheno_index, family = binomial)
+  p2=summary(model2)$coefficients["Adaptive_index", "Pr(>|z|)"]
+  
+  #Compare both models with delta AIC
+  deltaAIC <-AIC(model_base)-AIC(model2)
+  
+  pheno_index=indiv_scores %>% merge(bleaching_data,by="wgsID_short")
+  test3=lm(Phenotype~Adaptive_index,data=pheno_index)
+  p3=summary(test3)$coefficients["Adaptive_index", "Pr(>|t|)"]
+  
+  #Compare to a model including site
+  pheno_index=pheno_index %>% mutate(locality=sub("-.*","",wgsID_short))
+  test4=lm(Phenotype~Adaptive_index+locality,data=pheno_index)
+  p4=summary(test4)$coefficients["Adaptive_index", "Pr(>|t|)"]
+  
+  #Considering an interaction term
+  test5=lm(Phenotype~Adaptive_index*locality,data=pheno_index)
+  coef_table <- summary(test5)$coefficients
+  interaction_rows <- grep("Adaptive_index:locality", rownames(coef_table))
+  interaction_pvals <- coef_table[interaction_rows, "Pr(>|t|)"]
+  min_interaction=min(interaction_pvals)
+  
+  df_ppower=rbind(df_ppower,data.frame(q.thresh=target_q,pMortality_index=p1,pMortality_index_SSTpeak=p2,delta_AIC=deltaAIC,pBleaching=p3,pBleachingg_interaction_min=min_interaction,N_SNPs=ncol(genotype_outliers)))
+}
+
+write.table(df_ppower,paste0(path,"GEA_predictions/Group",Group,"_predictive_power_RDA_",GQ,".txt"),quote=F,row.names=F)
+
+df_ppower=read.table(paste0(path,"GEA_predictions/Group",Group,"_predictive_power_RDA.txt"),header=T)
+```
+
+#Test whether using a set of core SNPs improves the correlation 
+```{r}
+ genotype_outliers=genotype[,core_snps$locus_short]
+
+  #Perform LD clumping on the most significant SNPs to remove redundant information
+  outliers=rda1 %>% subset(locus_short %in% core_snps$locus_short) %>% mutate(pos=as.numeric(sub(".*\\:","",sub("\\[.*","",locus))),chr=sub("\\:.*","",locus))
+  
+  index_snps=clump_snps(genotype_outliers,outliers,0.5,250)
+  index_genotype=genotype_outliers[,index_snps]
+  
+  #Find the presumably heat-adapted genotype at these index SNPs 
+  vars=c("SST_AR_5km","MMM_5km","DHW_avg_5km","kurtosis_5km")
+  
+  adapted_genotype=find_adaptive_allele(index_genotype,env,vars)
+  
+  #USe the scoring of these adaptive alleles to compute individual heat adaptive score 
+  indiv_scores=compute_score(index_genotype,adapted_genotype)
+  
+  #Test whether the index score is predictive of in-situ responses 
+  
+  #Simple model with the adaptive index 
+  pheno_index=indiv_scores %>% merge(mortality_data,by="wgsID_short") %>% mutate(Mortality=if_else(Phenotype==2,"Dead","Alive"),Mortality_Binary=if_else(Phenotype==2,1,0))
+  
+  model1=glm(Mortality_Binary ~ Adaptive_index, data = pheno_index, family = binomial)
+  p1=summary(model1)$coefficients["Adaptive_index", "Pr(>|z|)"]
+  
+  #Same model including the effect of the marine heatwave 
+  pheno_index=pheno_index %>% merge(metadata %>% dplyr::select(wgsID_short,locationID)) %>% merge(thermal_summary %>% dplyr::select(locality,SST_peak,DHW_peak) %>% distinct(locality,.keep_all = T),by.x="locationID",by.y="locality")
+  
+  #Model wit only the adaptive index
+  model_base=glm(Mortality_Binary ~ SST_peak, data = pheno_index, family = binomial)
+  
+  model2=glm(Mortality_Binary ~ SST_peak+Adaptive_index, data = pheno_index, family = binomial)
+  p2=summary(model2)$coefficients["Adaptive_index", "Pr(>|z|)"]
+  
+  observed_beta=summary(model2)$coefficients["Adaptive_index", "Estimate"]
+  observed_OR=exp(observed_beta)
+  
+  #Compare both models with delta AIC
+  deltaAIC <-AIC(model_base)-AIC(model2)
+  
+  pheno_index=indiv_scores %>% merge(bleaching_data,by="wgsID_short")
+  test3=lm(Phenotype~Adaptive_index,data=pheno_index)
+  p3=summary(test3)$coefficients["Adaptive_index", "Pr(>|t|)"]
+  
+  observed_cor=cor(pheno_index$Adaptive_index,pheno_index$Phenotype)
+  
+  #Compare to a model including site
+  pheno_index=pheno_index %>% mutate(locality=sub("-.*","",wgsID_short))
+  test4=lm(Phenotype~Adaptive_index+locality,data=pheno_index)
+  p4=summary(test4)$coefficients["Adaptive_index", "Pr(>|t|)"]
+  
+  #Considering an interaction term
+  test5=lm(Phenotype~Adaptive_index*locality,data=pheno_index)
+  coef_table <- summary(test5)$coefficients
+  interaction_rows <- grep("Adaptive_index:locality", rownames(coef_table))
+  interaction_pvals <- coef_table[interaction_rows, "Pr(>|t|)"]
+  min_interaction=min(interaction_pvals)
+```
+
+
+
+#Test whether this signal is just due to picking up the SNPs with the most differentiation across reefs
+#Or whether there is some functional support
+#By investigating SNPs with the same amount of Fst
+
+
+
+
+
+
+#A significant correlation is found for a q.value ~0.1
+
+#Plot the variation of the significance with p.value 
+```{r}
+significance_plot_bleaching= df_ppower %>% gather(pMortality_index_SSTpeak,pBleaching,key="Trait",value="p.value") %>% ggplot(aes(x=N_SNPs,y=p.value,color=Trait,group=Trait)) + geom_point(size=3,show.legend = F) + geom_hline(yintercept=0.05,size=1,linetype="dashed")+
+  geom_smooth(aes(color=Trait),method = "loess", se = TRUE, size = 1.5) + theme_classic() + theme(axis.text.x = element_text(size=20,angle=45,hjust=0.95,color="black"),axis.text.y = element_text(size=20,color="black"),axis.title.y = element_text(size=23,color="black"),axis.title.y.right=element_text(margin=margin(t=0,r=0,b=0,l=10),size=23,color="black"),axis.title.x = element_text(size=23,color="black"),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(10,"mm"),legend.key.height=unit(15,"mm"),legend.position=c(0.7,0.7),strip.text = element_text(size = 25)) + labs(y="p-value of association with in-situ responses",x="N SNPs in adaptive index") + xlim(c(0,1700)) + scale_color_manual(values=c("red","blue"),labels=c("Bleaching (MIG)","Mortality"))
+
+ggsave(significance_plot_bleaching,filename=paste0(figpath,"RDA_GEA_predictions_Group1_significance_threshold.png"),width=14,height=8.5,dpi=320)
+```
+
+
+
+
+
+#Do GEA markers predict acute traits ? 
+```{r}
+df_ppower=data.frame()
+for(target_q in seq(0.0001,0.05,length.out=20)){
+  genotype_outliers=genotype[,rda1$locus_short[rda1$q.values<target_q]]
+
+  #Perform LD clumping on the most significant SNPs to remove redundant information
+  outliers=rda1 %>% subset(q.values<target_q) %>% mutate(pos=as.numeric(sub(".*\\:","",sub("\\[.*","",locus))),chr=sub("\\:.*","",locus))
+  
+  index_snps=clump_snps(genotype_outliers,outliers,0.5,250)
+  index_genotype=genotype_outliers[,index_snps]
+  
+  #Find the presumably heat-adapted genotype at these index SNPs 
+  vars=c("SST_AR_5km","MMM_5km","DHW_avg_5km","kurtosis_5km")
+  
+  adapted_genotype=find_adaptive_allele(index_genotype,env,vars)
+  
+  #USe the scoring of these adaptive alleles to compute individual heat adaptive score 
+  indiv_scores=compute_score(index_genotype,adapted_genotype)
+  
+  #Test whether the index score is predictive of in-situ responses 
+  
+  #Simple model with the adaptive index 
+  pheno_index=indiv_scores %>% merge(chl_ED50_group1,by="wgsID_short") %>% mutate(locality=sub("-.*","",wgsID_short))
+  
+  model1=lm(Phenotype~Adaptive_index,data=pheno_index)
+  p1=summary(model1)$coefficients["Adaptive_index", "Pr(>|t|)"]
+  
+  #Considering an interaction term
+  model2=lm(Phenotype~Adaptive_index*locality,data=pheno_index)
+  coef_table <- summary(model2)$coefficients
+  interaction_rows <- grep("Adaptive_index:locality", rownames(coef_table))
+  interaction_pvals <- coef_table[interaction_rows, "Pr(>|t|)"]
+  min_interaction=min(interaction_pvals)
+  
+  df_ppower=rbind(df_ppower,data.frame(q.thresh=target_q,PChl_ED50=p1,pChl_ED50_interaction_min=min_interaction,N_SNPs=ncol(genotype_outliers)))
+}
+
+write.table(df_ppower,paste0(path,"GEA_predictions/Group",Group,"_predictive_power_RDA_Chl_ED50.txt"),quote=F,row.names=F)
+```
+
+#Test whether GEA markers found in Group3 have predictive power for the Group3
+```{r}
+GQ=15
+r=0.2
+bleaching_nc=read.table(paste0(path,"Phenotype_data/Nat_bleaching_NC4.txt"), quote = "\"",header=T)
+
+genotype=fread(paste0(path,"Genotype_data/aspat_clean_all_chr_SNP_filtered_2_GQ",GQ,"_0mis_imputed_maf0.05_maxgeno95_Group3","_relat",r,".raw"))
+genotype=data.frame(genotype)
+rownames(genotype)=genotype$IID
+genotype$wgsID_short=sub(".*Aspat-","",sub("_.*","",genotype$IID))
+genotype=genotype %>% dplyr::select(-c("FID","IID","PAT","MAT","SEX","PHENOTYPE"))
+colnames(genotype)=sub("\\.","_",sub(".Aspat.*","",colnames(genotype)))
+
+Group="3"
+type="RDA_MMMonly"
+rda1=read.table(paste0(path,"RDA_results/RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,".txt"),header=T) %>% mutate(Group=Group,GQ=GQ,type=type,relat=r)
+rda1=rda1 %>% mutate(locus_short=sub("\\:","_",sub("\\[Aspat.*","",locus)))
+
+#Select threshold
+target_q <- 0.01
+
+df_ppower=data.frame()
+for(target_q in seq(0.0005,0.05,length.out=10)){
+  genotype_outliers=genotype[,rda1$locus_short[rda1$q.values<target_q]]
+
+  #Perform LD clumping on the most significant SNPs to remove redundant information
+  outliers=rda1 %>% subset(q.values<target_q) %>% mutate(pos=as.numeric(sub(".*\\:","",sub("\\[.*","",locus))),chr=sub("\\:.*","",locus))
+  
+  index_snps=clump_snps(genotype_outliers,outliers,0.5,250)
+  index_genotype=genotype_outliers[,index_snps]
+  
+  #Find the presumably heat-adapted genotype at these index SNPs 
+  vars=c("SST_AR_5km","MMM_5km","DHW_avg_5km")
+  
+  adapted_genotype=find_adaptive_allele(index_genotype,env,vars)
+  
+  #USe the scoring of these adaptive alleles to compute individual heat adaptive score 
+  indiv_scores=compute_score(index_genotype,adapted_genotype)
+  
+  #Assess potential effect on in-situ bleaching and or mortality phenotypes
+  pheno_index=indiv_scores %>% merge(bleaching_nc,by="wgsID_short")
+  
+  test1=lm(meanChla~Adaptive_index,data=pheno_index)
+  p1=summary(test1)$coefficients["Adaptive_index", "Pr(>|t|)"]
+  
+  test2=lm(bleaching.score~Adaptive_index,data=pheno_index)
+  p2=summary(test2)$coefficients["Adaptive_index", "Pr(>|t|)"]
+  
+  df_ppower=rbind(df_ppower,data.frame(q.thresh=target_q,pChla=p1,pBleaching=p2,N_SNPs=ncol(genotype_outliers)))
+}
+
+write.table(df_ppower,paste0(path,"GEA_predictions/Group",Group,"_predictive_power_RDA.txt"),quote=F,row.names=F)
+```
+
+
+#Make figures summary 
+```{r}
+nsnps <-df_ppower$N_SNPs[df_ppower$pBleaching==min(df_ppower$pBleaching)]
+target_q=df_ppower$q.thresh[df_ppower$pBleaching==min(df_ppower$pBleaching)]
+
+#Get the index from the strongest association 
+genotype_outliers=genotype[,rda1$locus_short[rda1$q.values<target_q]]
+
+#Perform LD clumping on the most significant SNPs to remove redundant information
+outliers=rda1 %>% subset(q.values<target_q) %>% mutate(pos=as.numeric(sub(".*\\:","",sub("\\[.*","",locus))),chr=sub("\\:.*","",locus))
+  
+index_snps=clump_snps(genotype_outliers,outliers,0.5,250)
+index_genotype=genotype_outliers[,index_snps]
+  
+#Find the presumably heat-adapted genotype at these index SNPs 
+vars=c("SST_AR_5km","MMM_5km","DHW_avg_5km","kurtosis_5km")
+  
+adapted_genotype=find_adaptive_allele(index_genotype,env,vars)
+  
+#USe the scoring of these adaptive alleles to compute individual heat adaptive score 
+indiv_scores=compute_score(index_genotype,adapted_genotype)
+
+pheno_index=indiv_scores %>% merge(bleaching_data,by="wgsID_short")
+cor2_data=cor(pheno_index$Adaptive_index,pheno_index$Phenotype,method="pearson")
+
+
+pheno_index=indiv_scores %>% merge(mortality_data,by="wgsID_short") %>% mutate(Mortality=if_else(Phenotype==2,"Dead","Alive"))
+pheno_index$Mortality=factor(pheno_index$Mortality)
+
+boxplot= pheno_index%>% ggplot(aes(x=Mortality,y=Adaptive_index)) + stat_boxplot(geom ='errorbar',width = 0.5,size=1) +geom_boxplot(colour="black",outlier.shape = NA,size=1)+ theme_classic() + theme(axis.text.x = element_text(size=20,angle=45,hjust=0.95,color="black"),axis.text.y = element_text(size=20,color="black"),axis.title.y = element_text(size=23,color="black"),axis.title.y.right=element_text(margin=margin(t=0,r=0,b=0,l=10),size=23,color="black"),axis.title.x = element_text(size=23,color="black"),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),legend.position="none",strip.text = element_text(size = 25))+
+  geom_jitter(width = 0.15, alpha = 0.5, size = 2, color = "#0571b0") +
+  stat_compare_means(
+    method = "t.test",
+    comparisons = list(c("Alive", "Dead")),
+    label = "p.format",             # formats the p-value nicely
+    label.y = max(indiv_scores$Adaptive_index) + 3,
+    size = 8,
+    bracket.size = 1,
+    tip.length = 0.03
+  ) + labs(y="Number of 'heat-adapted' alleles") +
+  coord_cartesian(clip = "off")
+
+print(boxplot)
+
+#Check correlation with bleaching
+pheno_index=indiv_scores %>% merge(bleaching_data,by="wgsID_short")
+
+scatterplot <- pheno_index %>%
+  ggplot(aes(x = Adaptive_index, y = Phenotype)) +
+  geom_point(size = 3, color = "black", alpha = 0.7) +      # scatter points
+  geom_smooth(method = "lm", se = TRUE, color = "#0571b0") +   # regression line with confidence interval
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(size = 20, angle = 45, hjust = 0.95, color = "black"),
+    axis.text.y = element_text(size = 20, color = "black"),
+    axis.title.y = element_text(size = 23, color = "black"),
+    axis.title.y.right = element_text(margin = margin(t = 0, r = 0, b = 0, l = 10), size = 23, color = "black"),
+    axis.title.x = element_text(size = 23, color = "black"),
+    legend.text = element_text(size = 20),
+    legend.title = element_text(size = 20),
+    panel.background = element_rect(fill = "white"),
+    plot.margin = margin(t = 8, r = 4, b = 10, l = 4, unit = "pt"),
+    title = element_text(size = 21),
+    panel.border = element_rect(colour = "black", fill = NA, size = 0.5),
+    legend.key.width = unit(5, "mm"),
+    legend.key.height = unit(15, "mm"),
+    legend.position = "none",
+    strip.text = element_text(size = 25)
+  )+
+  stat_cor(method = "pearson", label.x = min(pheno_index$Adaptive_index), 
+           label.y = max(pheno_index$Phenotype), size = 6) + labs(y="Bleaching extent (MIG)")
+
+ggsave(scatterplot,filename=paste0(figpath,"RDA_GEA_predictions_Group1_global_MIG_core_snps.png"),width=14,height=8.5,dpi=320)
+
+#Plot for Martin
+martin_nona_scatterplot=pheno_index %>% mutate(locality=sub("-.*","",wgsID_short)) %>% subset(locality %in% c("MART","NONA")) %>%
+  ggplot(aes(x = Adaptive_index, y = Phenotype))+ facet_wrap(~locality) +
+  geom_point(size = 3, color = "black", alpha = 0.7) +      # scatter points
+  geom_smooth(method = "lm", se = TRUE, color = "#0571b0") +   # regression line with confidence interval
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(size = 20, angle = 45, hjust = 0.95, color = "black"),
+    axis.text.y = element_text(size = 20, color = "black"),
+    axis.title.y = element_text(size = 23, color = "black"),
+    axis.title.y.right = element_text(margin = margin(t = 0, r = 0, b = 0, l = 10), size = 23, color = "black"),
+    axis.title.x = element_text(size = 23, color = "black"),
+    legend.text = element_text(size = 20),
+    legend.title = element_text(size = 20),
+    panel.background = element_rect(fill = "white"),
+    plot.margin = margin(t = 8, r = 4, b = 10, l = 4, unit = "pt"),
+    title = element_text(size = 21),
+    panel.border = element_rect(colour = "black", fill = NA, size = 0.5),
+    legend.key.width = unit(5, "mm"),
+    legend.key.height = unit(15, "mm"),
+    legend.position = "none",
+    strip.text = element_text(size = 25)
+  )+
+  stat_cor(method = "pearson", label.x.npc="left", 
+           label.y = max(pheno_index$Phenotype), size = 6) + labs(y="Bleaching extent (MIG)") 
+
+ggsave(martin_nona_scatterplot,filename=paste0(figpath,"RDA_GEA_predictions_Group1_Martin_reef_MIG.png"),width=14,height=8.5,dpi=320)
+
+print(scatterplot)
+
+scatterplot <- pheno_index %>% mutate(locality=sub("-.*","",wgsID_short)) %>%
+  ggplot(aes(x = Adaptive_index, y = Phenotype,color=locality,group=locality)) +
+  geom_point(size = 3, alpha = 0.7) +      # scatter points
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(size = 20, angle = 45, hjust = 0.95, color = "black"),
+    axis.text.y = element_text(size = 20, color = "black"),
+    axis.title.y = element_text(size = 23, color = "black"),
+    axis.title.y.right = element_text(margin = margin(t = 0, r = 0, b = 0, l = 10), size = 23, color = "black"),
+    axis.title.x = element_text(size = 23, color = "black"),
+    legend.text = element_text(size = 20),
+    legend.title = element_text(size = 20),
+    panel.background = element_rect(fill = "white"),
+    plot.margin = margin(t = 8, r = 4, b = 10, l = 4, unit = "pt"),
+    title = element_text(size = 21),
+    panel.border = element_rect(colour = "black", fill = NA, size = 0.5),
+    legend.key.width = unit(5, "mm"),
+    legend.key.height = unit(15, "mm"),
+    legend.position = "right",
+    strip.text = element_text(size = 25)
+  )+
+  stat_cor(
+    show.legend = F,
+    method = "pearson",
+    label.x.npc = "left",
+    label.y.npc = "top",
+    size = 5,
+    digits = 3,
+    aes(label = paste(
+      "Pearson",
+      ..r.label..,  # correlation coefficient
+      ..p.label..,  # p-value
+      sep = "~`,`~"
+    ))
+  )  + 
+  geom_smooth(method='lm', formula= y~x,size=1.5,se=FALSE)  + labs(y="Bleaching extent (MIG)")
+
+
+```
+
+#Make plot for mortality 
+```{r}
+nsnps <-df_ppower$N_SNPs[df_ppower$pBleaching==min(df_ppower$pBleaching)]
+target_q=0.01
+
+#Get the index from the strongest association 
+genotype_outliers=genotype[,rda1$locus_short[rda1$q.values<target_q]]
+
+#Perform LD clumping on the most significant SNPs to remove redundant information
+outliers=rda1 %>% subset(q.values<target_q) %>% mutate(pos=as.numeric(sub(".*\\:","",sub("\\[.*","",locus))),chr=sub("\\:.*","",locus))
+  
+index_snps=clump_snps(genotype_outliers,outliers,0.5,250)
+index_genotype=genotype_outliers[,index_snps]
+  
+#Find the presumably heat-adapted genotype at these index SNPs 
+vars=c("SST_AR_5km","MMM_5km","DHW_avg_5km","kurtosis_5km")
+  
+adapted_genotype=find_adaptive_allele(index_genotype,env,vars)
+  
+#USe the scoring of these adaptive alleles to compute individual heat adaptive score 
+indiv_scores=compute_score(index_genotype,adapted_genotype)
+
+pheno_index=indiv_scores %>% merge(mortality_data,by="wgsID_short") %>% mutate(Mortality=if_else(Phenotype==2,"Dead","Alive"),Mortality_Binary=if_else(Phenotype==2,1,0))
+
+pheno_index=pheno_index %>% merge(metadata %>% dplyr::select(wgsID_short,locationID)) %>% merge(thermal_summary %>% dplyr::select(locality,SST_peak,DHW_peak) %>% distinct(locality,.keep_all = T),by.x="locationID",by.y="locality")
+  
+#Model wit only the adaptive index
+model_base=glm(Mortality_Binary ~ SST_peak, data = pheno_index, family = binomial)
+  
+model2=glm(Mortality_Binary ~ SST_peak+Adaptive_index, data = pheno_index, family = binomial)
+p2=summary(model2)$coefficients["Adaptive_index", "Pr(>|z|)"]
+
+observations_quantiles=quantile(pheno_index$Adaptive_index, probs = c(0.05,0.5,0.95))
+
+newdat <- expand.grid(
+  SST_peak = seq(min(pheno_index$SST_peak), max(pheno_index$SST_peak), length.out = 100),
+  Adaptive_index = quantile(pheno_index$Adaptive_index, probs = c(0.05,0.5,0.95)) # low vs high
+)
+newdat$Adaptive_group[newdat$Adaptive_index==observations_quantiles[1]]="Low"
+newdat$Adaptive_group[newdat$Adaptive_index==observations_quantiles[2]]="Medium"
+newdat$Adaptive_group[newdat$Adaptive_index==observations_quantiles[3]]="High"
+
+#Categorize the observations in the quantiles
+pheno_index <- pheno_index %>%
+  mutate(Adaptive_group =if_else(Adaptive_index<quantile(pheno_index$Adaptive_index, probs = c(0.25)),"Low",if_else(Adaptive_index>quantile(pheno_index$Adaptive_index, probs = c(0.75)),"High","Medium")))
+
+# Predictions from model2
+pred <- predict(model2, newdata = newdat, type = "link",se.fit=T)
+newdat <- newdat %>%
+  mutate(
+    fit = pred$fit,
+    se.fit = pred$se.fit,
+    fit_lower = fit - 1.96 * se.fit,
+    fit_upper = fit + 1.96 * se.fit,
+    # transform back to probability scale
+    pred_prob = plogis(fit),
+    lower_prob = plogis(fit_lower),
+    upper_prob = plogis(fit_upper)
+  )
+
+newdat$pred=predict(model2, newdata = newdat, type = "response")
+
+# Plot
+newdat$Adaptive_group=factor(newdat$Adaptive_group,levels=c("Low","Medium","High"))
+prediction_mortality_plot=ggplot(newdat, aes(x = SST_peak, y = pred_prob, color = Adaptive_group)) +
+  geom_jitter(data = pheno_index,
+            aes(x = SST_peak, y = Mortality_Binary, color = Adaptive_group),
+            width = 0.1, height = 0, alpha = 0.4,show.legend = F,size=3)+
+  geom_ribbon(aes(ymin = lower_prob, ymax = upper_prob, fill= Adaptive_group), 
+              alpha = 0.2, color = NA,show.legend=F)+
+  geom_line(size = 2) +
+  labs(y = "Predicted P(Mortality)",
+       x="Peak SST",
+       color = "Adaptive index",
+       title = "") +
+  theme_minimal()+      # scatter points
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(size = 20, angle = 45, hjust = 0.95, color = "black"),
+    axis.text.y = element_text(size = 20, color = "black"),
+    axis.title.y = element_text(size = 23, color = "black",margin=margin(r=5)),
+    axis.title.y.right = element_text(margin = margin(t = 0, r = 0, b = 0, l = 10), size = 23, color = "black"),
+    axis.title.x = element_text(size = 23, color = "black"),
+    legend.text = element_text(size = 20),
+    legend.title = element_text(size = 20),
+    panel.background = element_rect(fill = "white"),
+    plot.margin = margin(t = 8, r = 4, b = 10, l = 4, unit = "pt"),
+    title = element_text(size = 21),
+    panel.border = element_rect(colour = "black", fill = NA, size = 0.5),
+    legend.key.width = unit(5, "mm"),
+    legend.key.height = unit(15, "mm"),
+    legend.position = "right",
+    strip.text = element_text(size = 25)
+  ) +scale_color_manual(values = c("Low" = "#4575b4", 
+                              "Medium" = "darkgrey", 
+                              "High" = "#d73027"),labels=c("Low" ="5th percentile","Medium" = "50th percentile","High"="95th percentile "))+scale_fill_manual(values = c("Low" = "#4575b4", 
+                              "Medium" = "darkgrey", 
+                              "High" = "#d73027"),labels=c("Low" ="5th percentile","Medium" = "50th percentile","High"="95th percentile "))
+
+ggsave(prediction_mortality_plot,filename=paste0(figpath,"RDA_GEA_predictions_Mortality_withconf.png"),width=14,height=8.5,dpi=320)
+
+#Same without confidence intervals 
+prediction_mortality_plot=ggplot(newdat, aes(x = SST_peak, y = pred_prob, color = Adaptive_group)) +
+  geom_jitter(data = pheno_index,
+            aes(x = SST_peak, y = Mortality_Binary, color = Adaptive_group),
+            width = 0.1, height = 0, alpha = 0.4,show.legend = F,size=3)+
+  geom_line(size = 2) +
+  labs(y = "Predicted P(Mortality)",
+       x="Peak SST",
+       color = "Adaptive index",
+       title = "") +
+  theme_minimal()+      # scatter points
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(size = 20, angle = 45, hjust = 0.95, color = "black"),
+    axis.text.y = element_text(size = 20, color = "black"),
+    axis.title.y = element_text(size = 23, color = "black",margin=margin(r=5)),
+    axis.title.y.right = element_text(margin = margin(t = 0, r = 0, b = 0, l = 10), size = 23, color = "black"),
+    axis.title.x = element_text(size = 23, color = "black"),
+    legend.text = element_text(size = 20),
+    legend.title = element_text(size = 20),
+    panel.background = element_rect(fill = "white"),
+    plot.margin = margin(t = 8, r = 4, b = 10, l = 4, unit = "pt"),
+    title = element_text(size = 21),
+    panel.border = element_rect(colour = "black", fill = NA, size = 0.5),
+    legend.key.width = unit(5, "mm"),
+    legend.key.height = unit(15, "mm"),
+    legend.position = "right",
+    strip.text = element_text(size = 25)
+  ) +scale_color_manual(values = c("Low" = "#4575b4", 
+                              "Medium" = "darkgrey", 
+                              "High" = "#d73027"),labels=c("Low" ="5th percentile","Medium" = "50th percentile","High"="95th percentile "))+scale_fill_manual(values = c("Low" = "#4575b4", 
+                              "Medium" = "darkgrey", 
+                              "High" = "#d73027"),labels=c("Low" ="5th percentile","Medium" = "50th percentile","High"="95th percentile "))
+
+ggsave(prediction_mortality_plot,filename=paste0(figpath,"RDA_GEA_predictions_Mortality_noconf_core_snps.png"),width=14,height=8.5,dpi=320)
+
+A5 <- quantile(pheno_index$Adaptive_index, 0.05)
+A95 <- quantile(pheno_index$Adaptive_index, 0.95)
+
+SST_mean = mean(pheno_index$SST_peak)
+
+logit_5  <- -144.23191 + 4.93864*SST_mean - 0.03388*A5
+logit_95 <- -144.23191 + 4.93864*SST_mean - 0.03388*A95
+
+p_5  <- exp(logit_5) / (1 + exp(logit_5))
+p_95 <- exp(logit_95) / (1 + exp(logit_95))
+
+100*(p_5 - p_95)/p_95 
+```
+
+#Compare this model to a null model where SNP are randomly sampled 
+#TO confirm the trend 
+```{r}
+nsnps <-df_ppower$N_SNPs[df_ppower$pBleaching==min(df_ppower$pBleaching)]
+target_q=0.01
+
+#Get the index from the strongest association 
+genotype_outliers=genotype[,rda1$locus_short[rda1$q.values<target_q]]
+
+#Perform LD clumping on the most significant SNPs to remove redundant information
+outliers=rda1 %>% subset(q.values<target_q) %>% mutate(pos=as.numeric(sub(".*\\:","",sub("\\[.*","",locus))),chr=sub("\\:.*","",locus))
+  
+index_snps=clump_snps(genotype_outliers,outliers,0.5,250)
+index_genotype=genotype_outliers[,index_snps]
+  
+#Find the presumably heat-adapted genotype at these index SNPs 
+vars=c("SST_AR_5km","MMM_5km","DHW_avg_5km","kurtosis_5km")
+  
+adapted_genotype=find_adaptive_allele(index_genotype,env,vars)
+  
+#USe the scoring of these adaptive alleles to compute individual heat adaptive score 
+indiv_scores=compute_score(index_genotype,adapted_genotype)
+
+pheno_index=indiv_scores %>% merge(mortality_data,by="wgsID_short") %>% mutate(Mortality=if_else(Phenotype==2,"Dead","Alive"),Mortality_Binary=if_else(Phenotype==2,1,0))
+
+pheno_index=pheno_index %>% merge(metadata %>% dplyr::select(wgsID_short,locationID)) %>% merge(thermal_summary %>% dplyr::select(locality,SST_peak,DHW_peak) %>% distinct(locality,.keep_all = T),by.x="locationID",by.y="locality")
+  
+#Model wit only the adaptive index
+model_base=glm(Mortality_Binary ~ SST_peak, data = pheno_index, family = binomial)
+  
+model2=glm(Mortality_Binary ~ SST_peak+Adaptive_index, data = pheno_index, family = binomial)
+p2=summary(model2)$coefficients["Adaptive_index", "Pr(>|z|)"]
+
+observed_beta=summary(model2)$coefficients["Adaptive_index", "Estimate"]
+observed_OR=exp(observed_beta)
+
+
+target_q=0.01
+nsnps=sum(rda1$q.values<target_q)
+
+df_null=data.frame()
+for(i in 1:100){
+  
+  #Remove significant SNPs from the list of random SNPs 
+  subset=sample(rda1$locus_short[rda1$q.values>target_q],nsnps)
+  genotype_outliers=genotype[,subset]
+
+  #Perform LD clumping on the most significant SNPs to remove redundant information
+  outliers=rda1 %>% subset(locus_short %in% subset) %>% mutate(pos=as.numeric(sub(".*\\:","",sub("\\[.*","",locus))),chr=sub("\\:.*","",locus))
+  
+  index_snps=clump_snps(genotype_outliers,outliers,0.5,250)
+  index_genotype=genotype_outliers[,index_snps]
+  
+  #Find the presumably heat-adapted genotype at these index SNPs 
+  vars=c("SST_AR_5km","MMM_5km","DHW_avg_5km","kurtosis_5km")
+  
+  adapted_genotype=find_adaptive_allele(index_genotype,env,vars)
+  
+  #USe the scoring of these adaptive alleles to compute individual heat adaptive score 
+  indiv_scores=compute_score(index_genotype,adapted_genotype)
+  
+  pheno_index=indiv_scores %>% merge(mortality_data,by="wgsID_short") %>% mutate(Mortality=if_else(Phenotype==2,"Dead","Alive"),Mortality_Binary=if_else(Phenotype==2,1,0))
+  
+  pheno_index=pheno_index %>% merge(metadata %>% dplyr::select(wgsID_short,locationID)) %>% merge(thermal_summary %>% dplyr::select(locality,SST_peak,DHW_peak) %>% distinct(locality,.keep_all = T),by.x="locationID",by.y="locality")
+  
+  model2=glm(Mortality_Binary ~ SST_peak+Adaptive_index, data = pheno_index, family = binomial)
+  p2=summary(model2)$coefficients["Adaptive_index", "Pr(>|z|)"]
+  beta2=summary(model2)$coefficients["Adaptive_index", "Estimate"]
+  
+  df_null=rbind(df_null,data.frame(q.thresh=target_q,boot=i,pMortality=p2,beta=beta2,OR=exp(beta2),N_SNPs=ncol(genotype_outliers)))
+}
+
+saveRDS(df_null,paste0(path,"GEA_predictions/Group",Group,"_predictive_power_RDA_Mortality_null_distribution.rds"))
+
+null_plot= df_null %>% ggplot(aes(x=OR)) + geom_histogram(binwidth = 0.01, fill = "grey70", color = "black") + geom_vline(color="red",xintercept=observed_OR,size=2) + theme_classic() + theme(axis.text.x = element_text(size=20,angle=45,hjust=0.95,color="black"),axis.text.y = element_text(size=20,color="black"),axis.title.y = element_text(size=23,color="black"),axis.title.y.right=element_text(margin=margin(t=0,r=0,b=0,l=10),size=23,color="black"),axis.title.x = element_text(size=23,color="black"),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),legend.position="none",strip.text = element_text(size = 25)) + labs(y="#",x="Odd Ratio")
+
+ggsave(null_plot,filename=paste0(figpath,"RDA_GEA_predictions_Group1_global_Mortality_null_distribution.png"),width=14,height=8.5,dpi=320)
+
+#Empirical p.value
+sum(df_null$OR<observed_OR)/100
+```
+
+#Create a null distribution by using the method of Hancock et al 2011
+#In each boostrap, the position of all SNPs are shifted by a random number between 1 and the number of SNPs in the 
+```{r}
+target_q=0.01
+outlier_locus=rda1$locus_short[rda1$q.values<target_q]
+n=nrow(rda1)
+
+df_null=data.frame()
+for(i in 1:100){
+  #Pick a random number between 1 and the number of SNPs in the dataset
+  shift=sample(1:nrow(rda1)-1,1)
+  
+  subset=c()
+  for(j in 1:length(outlier_locus)){
+    original_position=which(rda1$locus_short==outlier_locus[j])
+    #Find row of the SNP in the table, while ensuring it stays within the number of row in the dataset 
+    new_position <- ((original_position + shift - 1) %% n) + 1
+    random_locus <- rda1$locus_short[new_position]
+    subset=c(subset,random_locus)
+  }
+  
+  
+  #Shift the position of locus by this number 
+  genotype_outliers=genotype[,subset]
+
+  #Perform LD clumping on the most significant SNPs to remove redundant information
+  outliers=rda1 %>% subset(locus_short %in% subset) %>% mutate(pos=as.numeric(sub(".*\\:","",sub("\\[.*","",locus))),chr=sub("\\:.*","",locus))
+  
+  index_snps=clump_snps(genotype_outliers,outliers,0.5,250)
+  index_genotype=genotype_outliers[,index_snps]
+  
+  #Find the presumably heat-adapted genotype at these index SNPs 
+  vars=c("SST_AR_5km","MMM_5km","DHW_avg_5km","kurtosis_5km")
+  
+  adapted_genotype=find_adaptive_allele(index_genotype,env,vars)
+  
+  #USe the scoring of these adaptive alleles to compute individual heat adaptive score 
+  indiv_scores=compute_score(index_genotype,adapted_genotype)
+  
+  pheno_index=indiv_scores %>% merge(mortality_data,by="wgsID_short") %>% mutate(Mortality=if_else(Phenotype==2,"Dead","Alive"),Mortality_Binary=if_else(Phenotype==2,1,0))
+  
+  pheno_index=pheno_index %>% merge(metadata %>% dplyr::select(wgsID_short,locationID)) %>% merge(thermal_summary %>% dplyr::select(locality,SST_peak,DHW_peak) %>% distinct(locality,.keep_all = T),by.x="locationID",by.y="locality")
+  
+  model2=glm(Mortality_Binary ~ SST_peak+Adaptive_index, data = pheno_index, family = binomial)
+  p2=summary(model2)$coefficients["Adaptive_index", "Pr(>|z|)"]
+  beta2=summary(model2)$coefficients["Adaptive_index", "Estimate"]
+  
+  df_null=rbind(df_null,data.frame(q.thresh=target_q,boot=i,pMortality=p2,beta=beta2,OR=exp(beta2),N_SNPs=ncol(genotype_outliers)))
+}
+
+saveRDS(df_null,paste0(path,"GEA_predictions/Group",Group,"_predictive_power_RDA_Mortality_null_distribution_Hancock.rds"))
+
+null_plot= df_null %>% ggplot(aes(x=OR)) + geom_histogram(binwidth = 0.01, fill = "grey70", color = "black") + geom_vline(color="red",xintercept=observed_OR,size=2) + theme_classic() + theme(axis.text.x = element_text(size=20,angle=45,hjust=0.95,color="black"),axis.text.y = element_text(size=20,color="black"),axis.title.y = element_text(size=23,color="black"),axis.title.y.right=element_text(margin=margin(t=0,r=0,b=0,l=10),size=23,color="black"),axis.title.x = element_text(size=23,color="black"),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),legend.position="none",strip.text = element_text(size = 25)) + labs(y="#",x=expression(Pearson~italic(R)))
+
+ggsave(null_plot,filename=paste0(figpath,"RDA_GEA_predictions_Group1_global_Mortality_null_distribution_Hancock.png"),width=14,height=8.5,dpi=320)
+```
+
+#Confirm accuracy when re-running a GEA with these individuals removed
+#Removing all individuals -> no accuracy 
+```{r}
+target_q=df_ppower$q.thresh[df_ppower$pBleaching==min(df_ppower$pBleaching)]
+
+Group="1"
+df_bootstrap=data.frame()
+for(K in 1:10){
+  type="RDA"
+  rda2=read.table(paste0(path,"RDA_results/Boostraps/RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,"_survey_mortality_excluded_boot",K,".txt"),header=T) %>% mutate(Group=Group,GQ=GQ,type=type,relat=r)
+  rda2=rda2 %>% mutate(locus_short=sub("\\:","_",sub("\\[Aspat.*","",locus)))
+  
+  indivs_excluded=read.table(paste0(path,"RDA_results/Boostraps/RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,"_sample_list_boot",K,"_10fold.txt"),header=T)
+  
+  
+  
+  
+}
+
+
+target_q=0.01
+
+#Get the index from the strongest association 
+genotype_outliers=genotype[,rda2$locus_short[rda2$q.values<target_q]]
+
+#Remove individuals from the mortality dataset in the inference of adaptive alleles
+genotype_outliers=genotype_outliers[!rownames(genotype_outliers) %in% mortality_data$IID,]
+
+#Perform LD clumping on the most significant SNPs to remove redundant information
+outliers=rda2 %>% subset(q.values<target_q) %>% mutate(pos=as.numeric(sub(".*\\:","",sub("\\[.*","",locus))),chr=sub("\\:.*","",locus))
+  
+index_snps=clump_snps(genotype_outliers,outliers,0.5,250)
+index_genotype=genotype_outliers[,index_snps]
+  
+#Find the presumably heat-adapted genotype at these index SNPs 
+vars=c("SST_AR_5km","MMM_5km","DHW_avg_5km","kurtosis_5km")
+  
+adapted_genotype=find_adaptive_allele(index_genotype,env,vars)
+  
+#USe the scoring of these adaptive alleles to compute individual heat adaptive score 
+
+#Now use the adaptive alleles to compute predict the adaptive score of unused individuals in the RDA
+unobserved_genotype=genotype[rownames(genotype) %in% mortality_data$IID,index_snps]
+
+indiv_scores=compute_score(unobserved_genotype,adapted_genotype)
+
+#Test whether these scores still have power 
+pheno_index=indiv_scores %>% merge(mortality_data,by="wgsID_short") %>% mutate(Mortality=if_else(Phenotype==2,"Dead","Alive"),Mortality_Binary=if_else(Phenotype==2,1,0))
+
+pheno_index=pheno_index %>% merge(metadata %>% dplyr::select(wgsID_short,locationID)) %>% merge(thermal_summary %>% dplyr::select(locality,SST_peak,DHW_peak) %>% distinct(locality,.keep_all = T),by.x="locationID",by.y="locality")
+  
+#Model wit only the adaptive index
+model_base=glm(Mortality_Binary ~ SST_peak, data = pheno_index, family = binomial)
+  
+model2=glm(Mortality_Binary ~ SST_peak+Adaptive_index, data = pheno_index, family = binomial)
+p2=summary(model2)$coefficients["Adaptive_index", "Pr(>|z|)"]
+
+#Now there is no predictive power, test for bleaching
+pheno_index=indiv_scores %>% merge(bleaching_data,by="wgsID_short") %>% mutate(locality=sub("-.*","",wgsID_short))
+
+model1=lm(Phenotype ~ Adaptive_index, data = pheno_index)
+summary(model1)
+
+model2=lm(Phenotype ~ Adaptive_index*locality, data = pheno_index)
+summary(model2)
+
+#Try for other q.values 
+target_q <- 0.01
+
+df_ppower=data.frame()
+for(target_q in seq(0.0005,0.05,length.out=10)){
+  genotype_outliers=genotype[,rda2$locus_short[rda2$q.values<target_q]]
+
+  #Remove individuals from the mortality dataset in the inference of adaptive alleles
+  genotype_outliers=genotype_outliers[!rownames(genotype_outliers) %in% mortality_data$IID,]
+  
+  #Perform LD clumping on the most significant SNPs to remove redundant information
+  outliers=rda2 %>% subset(q.values<target_q) %>% mutate(pos=as.numeric(sub(".*\\:","",sub("\\[.*","",locus))),chr=sub("\\:.*","",locus))
+    
+  index_snps=clump_snps(genotype_outliers,outliers,0.5,250)
+  index_genotype=genotype_outliers[,index_snps]
+    
+  #Find the presumably heat-adapted genotype at these index SNPs 
+  vars=c("SST_AR_5km","MMM_5km","DHW_avg_5km","kurtosis_5km")
+    
+  adapted_genotype=find_adaptive_allele(index_genotype,env,vars)
+    
+  #USe the scoring of these adaptive alleles to compute individual heat adaptive score 
+  
+  #Now use the adaptive alleles to compute predict the adaptive score of unused individuals in the RDA
+  unobserved_genotype=genotype[rownames(genotype) %in% mortality_data$IID,index_snps]
+  
+  indiv_scores=compute_score(unobserved_genotype,adapted_genotype)
+  
+  #Test whether these scores still have power 
+  pheno_index=indiv_scores %>% merge(mortality_data,by="wgsID_short") %>% mutate(Mortality=if_else(Phenotype==2,"Dead","Alive"),Mortality_Binary=if_else(Phenotype==2,1,0))
+  
+  pheno_index=pheno_index %>% merge(metadata %>% dplyr::select(wgsID_short,locationID)) %>% merge(thermal_summary %>% dplyr::select(locality,SST_peak,DHW_peak) %>% distinct(locality,.keep_all = T),by.x="locationID",by.y="locality")
+    
+  #Model wit only the adaptive index
+  model_base=glm(Mortality_Binary ~ SST_peak, data = pheno_index, family = binomial)
+    
+  model2=glm(Mortality_Binary ~ SST_peak+Adaptive_index, data = pheno_index, family = binomial)
+  p2=summary(model2)$coefficients["Adaptive_index", "Pr(>|z|)"]
+  
+  #Now there is no predictive power, test for bleaching
+  pheno_index=indiv_scores %>% merge(bleaching_data,by="wgsID_short") %>% mutate(locality=sub("-.*","",wgsID_short))
+  
+  model1=lm(Phenotype ~ Adaptive_index, data = pheno_index)
+  p1=summary(model1)$coefficients["Adaptive_index", "Pr(>|t|)"]
+  
+  df_ppower=rbind(df_ppower,data.frame(q.thresh=target_q,pMortality=p2,pBleaching=p1,N_SNPs=ncol(genotype_outliers)))
+}
+
+write.table(df_ppower,paste0(path,"GEA_predictions/Group",Group,"_predictive_power_RDA_removal_mortalitydata.txt"),quote=F,row.names=F)
+
+significance_plot_bleaching= df_ppower %>% gather(pMortality,pBleaching,key="Trait",value="p.value") %>% ggplot(aes(x=N_SNPs,y=p.value,color=Trait,group=Trait)) + geom_point(size=3,show.legend = F) + geom_hline(yintercept=0.05,size=1,linetype="dashed")+
+  geom_smooth(aes(color=Trait),method = "loess", se = TRUE, size = 1.5) + theme_classic() + theme(axis.text.x = element_text(size=20,angle=45,hjust=0.95,color="black"),axis.text.y = element_text(size=20,color="black"),axis.title.y = element_text(size=23,color="black"),axis.title.y.right=element_text(margin=margin(t=0,r=0,b=0,l=10),size=23,color="black"),axis.title.x = element_text(size=23,color="black"),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(10,"mm"),legend.key.height=unit(15,"mm"),legend.position=c(0.7,0.7),strip.text = element_text(size = 25)) + labs(y="p-value of association with in-situ responses",x="N SNPs in adaptive index") + xlim(c(0,1700)) + scale_color_manual(values=c("red","blue"),labels=c("Bleaching (MIG)","Mortality"))
+
+ggsave(significance_plot_bleaching,filename=paste0(figpath,"RDA_GEA_predictions_Group1_significance_threshold_wmortality_samples_excluded.png"),width=14,height=8.5,dpi=320)
+```
+
+#Confirm accuracy when re-running a GEA with these individuals removed
+#Using K-fold cross validation 
+```{r}
+target_q=df_ppower$q.thresh[df_ppower$pBleaching==min(df_ppower$pBleaching)]
+
+
+Group="1"
+indiv_scores_bootstrap=data.frame()
+for(K in 1:10){
+  type="RDA"
+  rda2=read.table(paste0(path,"RDA_results/Boostraps/RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,"_survey_mortality_excluded_boot",K,".txt"),header=T) %>% mutate(Group=Group,GQ=GQ,type=type,relat=r)
+  rda2=rda2 %>% mutate(locus_short=sub("\\:","_",sub("\\[Aspat.*","",locus)))
+  
+  indivs_excluded=read.table(paste0(path,"RDA_results/Boostraps/RDA_locus_pvalues_Group",Group,"_GQ",GQ,"_relat",r,"_",type,"_sample_list_boot",K,"_10fold.txt"),header=T) %>% merge(mortality_data %>% dplyr::select(wgsID_short,IID),by="wgsID_short")
+  
+  #Get the index from the strongest association 
+  genotype_outliers=genotype[,rda2$locus_short[rda2$q.values<target_q]]
+  
+  #Mask individuals used in the Kfold cross validation 
+  genotype_outliers=genotype_outliers[!rownames(genotype_outliers) %in% indivs_excluded$IID,]
+  
+  #Perform LD clumping on the most significant SNPs to remove redundant information
+  outliers=rda2 %>% subset(q.values<target_q) %>% mutate(pos=as.numeric(sub(".*\\:","",sub("\\[.*","",locus))),chr=sub("\\:.*","",locus))
+    
+  index_snps=clump_snps(genotype_outliers,outliers,0.5,250)
+  index_genotype=genotype_outliers[,index_snps]
+    
+  #Find the presumably heat-adapted genotype at these index SNPs 
+  vars=c("SST_AR_5km","MMM_5km","DHW_avg_5km","kurtosis_5km")
+    
+  adapted_genotype=find_adaptive_allele(index_genotype,env,vars)
+    
+  #USe the scoring of these adaptive alleles to compute individual heat adaptive score 
+  
+  #Now use the adaptive alleles to compute predict the adaptive score of unused individuals in the RDA
+  unobserved_genotype=genotype[rownames(genotype) %in% indivs_excluded$IID,index_snps]
+  
+  indiv_scores=compute_score(unobserved_genotype,adapted_genotype)
+  indiv_scores_bootstrap=rbind(indiv_scores_bootstrap,indiv_scores)
+}
+
+write.table(indiv_scores_bootstrap,paste0(path,"GEA_predictions/boostrap_individual_scores.txt"),quote=F,row.names=F)
+
+a=indiv_scores_bootstrap
+b=indiv_scores %>% subset(wgsID_short %in% a$wgsID_short)
+a=data.frame(a)
+b=data.frame(b)
+rownames(b)=b$wgsID_short
+b=b[a$wgsID_short,]
+
+#Test whether these scores still have power 
+pheno_index=indiv_scores_bootstrap %>% merge(mortality_data,by="wgsID_short") %>% mutate(Mortality=if_else(Phenotype==2,"Dead","Alive"),Mortality_Binary=if_else(Phenotype==2,1,0))
+  
+pheno_index=pheno_index %>% merge(metadata %>% dplyr::select(wgsID_short,locationID)) %>% merge(thermal_summary %>% dplyr::select(locality,SST_peak,DHW_peak) %>% distinct(locality,.keep_all = T),by.x="locationID",by.y="locality")
+    
+#Model wit only the adaptive index
+model_base=glm(Mortality_Binary ~ SST_peak, data = pheno_index, family = binomial)
+    
+model2=glm(Mortality_Binary ~ SST_peak+Adaptive_index, data = pheno_index, family = binomial)
+p2=summary(model2)$coefficients["Adaptive_index", "Pr(>|z|)"]
+  
+#Now there is no predictive power, test for bleaching
+pheno_index=indiv_scores_bootstrap  %>% merge(bleaching_data,by="wgsID_short") %>% mutate(locality=sub("-.*","",wgsID_short))
+  
+model1=lm(Phenotype ~ Adaptive_index, data = pheno_index)
+summary(model1)
+  
+model2=lm(Phenotype ~ Adaptive_index*locality, data = pheno_index)
+summary(model2)
+```
+
+
+#Check whether there are sites within which the adaptive index as some accuracy for mortality
+```{r}
+
+```
+
+#Compare to a model with sites 
+```{r}
+nsnps <-df_ppower$N_SNPs[df_ppower$pBleaching==min(df_ppower$pBleaching)]
+target_q=0.01
+
+#Get the index from the strongest association 
+genotype_outliers=genotype[,rda1$locus_short[rda1$q.values<target_q]]
+
+#Perform LD clumping on the most significant SNPs to remove redundant information
+outliers=rda1 %>% subset(q.values<target_q) %>% mutate(pos=as.numeric(sub(".*\\:","",sub("\\[.*","",locus))),chr=sub("\\:.*","",locus))
+  
+index_snps=clump_snps(genotype_outliers,outliers,0.5,250)
+index_genotype=genotype_outliers[,index_snps]
+  
+#Find the presumably heat-adapted genotype at these index SNPs 
+vars=c("SST_AR_5km","MMM_5km","DHW_avg_5km","kurtosis_5km")
+  
+adapted_genotype=find_adaptive_allele(index_genotype,env,vars)
+  
+#USe the scoring of these adaptive alleles to compute individual heat adaptive score 
+indiv_scores=compute_score(index_genotype,adapted_genotype)
+
+pheno_index=indiv_scores %>% merge(mortality_data,by="wgsID_short") %>% mutate(Mortality=if_else(Phenotype==2,"Dead","Alive"),Mortality_Binary=if_else(Phenotype==2,1,0))
+
+pheno_index=pheno_index %>% merge(metadata %>% dplyr::select(wgsID_short,locationID)) %>% merge(thermal_summary %>% dplyr::select(locality,SST_peak,DHW_peak) %>% distinct(locality,.keep_all = T),by.x="locationID",by.y="locality")
+  
+#Model wit only the adaptive index
+model_base=glm(Mortality_Binary ~ locationID, data = pheno_index, family = binomial)
+
+model2=glm(Mortality_Binary ~ locationID*Adaptive_index, data = pheno_index, family = binomial)
+p2=summary(model2)$coefficients["Adaptive_index", "Pr(>|z|)"]
+```
+
+
+#Try doing the RDA while removing those 200 individuals. 
+#Build a model site + adaptive index and see if adaptive index still has power. 
+#RE-regarder hancock pour la null distirbuton
+#Try to see whether the global RDA model works better rda1
+```{r}
+
+```
+
+
+#Output tables of models summary 
+```{r}
+
+```
+
+
+#Test whether this adaptive index can explain more than just the differences due to differences in heat exposure across sites
+```{r}
+thermal_summary=read.csv(paste0(path,"In_situ_bleaching_mortality_data/Coralwatch_2023_2024_bleaching_summary.csv"),header=T)
+
+genotype_pheno=genotype_pheno %>% merge(thermal_summary %>% dplyr::select(locality,SST_peak,DHW_peak) %>% distinct(locality,.keep_all = T),by.x="locationID",by.y="locality")
+
+genotype_pheno=genotype_pheno %>% mutate(Phenotype_binary=if_else(Phenotype==2,1,0))
+model1=glm(Phenotype_binary ~ SST_peak+DHW_peak, data = genotype_pheno, family = binomial)
+pred_probs <- predict(model1, type = "response")
+roc_obj <- roc(genotype_pheno$Phenotype_binary, pred_probs)
+auc1=auc(roc_obj)
+  
+model2=glm(Phenotype_binary ~ SST_peak+DHW_peak+N_adaptive, data = genotype_pheno, family = binomial)
+pred_probs <- predict(model2, type = "response")
+roc_obj <- roc(genotype_pheno$Phenotype_binary, pred_probs)
+auc2=auc(roc_obj)
+
+AIC1 <- AIC(model1)
+AIC2 <- AIC(model2)
+delta_AIC <- AIC2 - AIC1
+
+#Plot ROC curve 
+library(pROC)
+
+pred1 <- predict(model1, type = "response")
+pred2 <- predict(model2, type = "response")
+
+roc1 <- roc(genotype_pheno$Phenotype_binary, pred1)
+roc2 <- roc(genotype_pheno$Phenotype_binary, pred2)
+
+plot(roc1, col = "#92c5de", lwd = 2, main = "ROC Curve Comparison")
+lines(roc2, col = "#0571b0", lwd = 2)
+legend("bottomright", legend = c(paste0("SST+DHW, AUC=", round(auc(roc1),3)),
+                                 paste0("SST+DHW+N_adaptive, AUC=", round(auc(roc2),3))),
+       col = c("#92c5de", "#0571b0"), lwd = 2)
+
+#Plot confusion matrix 
+genotype_pheno <- genotype_pheno %>%
+  mutate(
+    pred_class1 = ifelse(pred1 > 0.56, 1, 0),
+    pred_class2 = ifelse(pred2 > 0.56, 1, 0)
+  )
+
+# Confusion table for plotting
+library(tidyr)
+conf_long <- bind_rows(
+  as.data.frame(table(Observed = genotype_pheno$Phenotype_binary, Predicted = genotype_pheno$pred_class1)) %>% mutate(Model = "Model1"),
+  as.data.frame(table(Observed = genotype_pheno$Phenotype_binary, Predicted = genotype_pheno$pred_class2)) %>% mutate(Model = "Model2")
+)
+
+ggplot(conf_long, aes(x = factor(Observed), y = factor(Predicted), fill = Freq)) +
+  geom_tile(color = "black") +
+  geom_text(aes(label = Freq), size = 5) +
+  facet_wrap(~Model) +
+  scale_fill_gradient(low = "white", high = "#0571b0") +
+  labs(x = "Observed", y = "Predicted", title = "Confusion Matrix") +
+  theme_classic(base_size = 16)
+```
+
+#Check within these SNPs if any have a particularily high capacity at discriminating mortality category 
+```{r}
+genotype_pheno2=genotype_outliers %>% subset(wgsID_short %in% mortality_data$wgsID_short) %>% merge(mortality_data %>% dplyr::select(Phenotype,wgsID_short),by="wgsID_short") %>% mutate(Mortality=if_else(Phenotype==2,"Dead","Alive"))
+
+for(s in unique(genotype_pheno2$SNP)){
+  plot=genotype_pheno2 %>% subset(SNP==s) %>% ggplot(aes(x = factor(Genotype), fill = factor(Mortality))) +
+  geom_bar(position = "fill") +
+  scale_fill_manual(values = c("#92c5de", "#0571b0"), name = "Mortality") +
+  scale_y_continuous(labels = scales::percent_format()) +
+  labs(x = "Genotype", y = "% Mortality",title=s) +
+  theme_classic(base_size = 16)
+  print(plot)
+}
+
+snp_of_interest <- "scaffold_3_24653347"
+
+genotype_pheno2=genotype_pheno2 %>% subset(SNP==snp_of_interest) %>% merge(thermal_summary %>% dplyr::select(locality,SST_peak,DHW_peak) %>% distinct(locality,.keep_all = T),by.x="locationID",by.y="locality")
+
+#Rather than the adaptive score build model only on this SNP
+genotype_pheno2=genotype_pheno2 %>% mutate(Phenotype_binary=if_else(Phenotype==2,1,0))
+model1=glm(Phenotype_binary ~ SST_peak+DHW_peak, data = genotype_pheno2, family = binomial)
+pred_probs <- predict(model1, type = "response")
+roc_obj <- roc(genotype_pheno2$Phenotype_binary, pred_probs)
+auc1=auc(roc_obj)
+  
+model2=glm(Phenotype_binary ~ SST_peak+DHW_peak+Genotype, data = genotype_pheno2, family = binomial)
+pred_probs <- predict(model2, type = "response")
+roc_obj <- roc(genotype_pheno2$Phenotype_binary, pred_probs)
+auc2=auc(roc_obj)
+
+AIC1 <- AIC(model1)
+AIC2 <- AIC(model2)
+delta_AIC <- AIC2 - AIC1
+
+```
+
+#Output model summary 
+```{r}
+
+```
+
+#Investigate within these GEA markers which one have the largest effects on bleaching & mortality respectively 
+```{r}
+#Save list of samples in this dataset to run a GEA without them
+write.csv(mortality_data %>% dplyr::select(wgsID_short),paste0(path,"GEA_predictions/Mortality_Group1_samples_list.txt"),quote=F,row.names=F)
+
+mortality_data %>% mutate(locality=sub("-.*","",wgsID_short)) %>% group_by(locality) %>% dplyr::summarize(N=n_distinct(IID))
+```
+
+#Check the results when indiviudals are removed from the GEA
+#First look at correlation between teir p.values 
+
+#Same approach for bleaching
+```{r}
+genotype_pheno=genotype_outliers %>% subset(wgsID_short %in% bleaching_data$wgsID_short) %>% mutate(SNP_genotype=paste0(SNP,"_",Genotype)) %>% merge(adapted_genotype %>% dplyr::select(SNP_genotype,Adaptive)) %>% group_by(wgsID_short) %>% dplyr::summarize(N_adaptive=sum(Adaptive=="Y"))
+
+#genotype_pheno=genotype_outliers %>% subset(wgsID_short %in% mortality_data$wgsID_short) %>% mutate(SNP_genotype=paste0(SNP,"_",Genotype)) %>% merge(adapted_genotype %>% dplyr::select(SNP_genotype,Adaptive_value)) %>% group_by(wgsID_short) %>% dplyr::summarize(N_adaptive=sum(Adaptive_value))
+
+genotype_pheno=genotype_pheno %>% merge(bleaching_data %>% dplyr::select(Phenotype,wgsID_short),by="wgsID_short") 
+
+genotype_pheno=genotype_pheno %>% merge(metadata %>% dplyr::select(wgsID_short,locationID),by="wgsID_short")
+```
+
+#Visualize whether individuals that are dead have less adaptive alleles on average 
+```{r}
+library(ggplot2)
+library(dplyr)
+
+
+scatterplot <- genotype_pheno %>%
+  ggplot(aes(x = N_adaptive, y = Phenotype)) +
+  geom_point(size = 3, color = "black", alpha = 0.7) +      # scatter points
+  geom_smooth(method = "lm", se = TRUE, color = "#0571b0") +   # regression line with confidence interval
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(size = 20, angle = 45, hjust = 0.95, color = "black"),
+    axis.text.y = element_text(size = 20, color = "black"),
+    axis.title.y = element_text(size = 23, color = "black"),
+    axis.title.y.right = element_text(margin = margin(t = 0, r = 0, b = 0, l = 10), size = 23, color = "black"),
+    axis.title.x = element_text(size = 23, color = "black"),
+    legend.text = element_text(size = 20),
+    legend.title = element_text(size = 20),
+    panel.background = element_rect(fill = "white"),
+    plot.margin = margin(t = 8, r = 4, b = 10, l = 4, unit = "pt"),
+    title = element_text(size = 21),
+    panel.border = element_rect(colour = "black", fill = NA, size = 0.5),
+    legend.key.width = unit(5, "mm"),
+    legend.key.height = unit(15, "mm"),
+    legend.position = "none",
+    strip.text = element_text(size = 25)
+  )+
+  stat_cor(method = "pearson", label.x = min(genotype_pheno$N_adaptive), 
+           label.y = max(genotype_pheno$Phenotype), size = 6)
+
+scatterplot
+```
+
+#Same within sites 
+```{r}
+library(ggplot2)
+library(dplyr)
+
+for(s in unique(genotype_pheno$locationID)){
+  scatterplot <- genotype_pheno %>%
+    subset(locationID==s) %>%
+  ggplot(aes(x = N_adaptive, y = Phenotype)) +
+  geom_point(size = 3, color = "black", alpha = 0.7) +      # scatter points
+  geom_smooth(method = "lm", se = TRUE, color = "#0571b0") +   # regression line with confidence interval
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(size = 20, angle = 45, hjust = 0.95, color = "black"),
+    axis.text.y = element_text(size = 20, color = "black"),
+    axis.title.y = element_text(size = 23, color = "black"),
+    axis.title.y.right = element_text(margin = margin(t = 0, r = 0, b = 0, l = 10), size = 23, color = "black"),
+    axis.title.x = element_text(size = 23, color = "black"),
+    legend.text = element_text(size = 20),
+    legend.title = element_text(size = 20),
+    panel.background = element_rect(fill = "white"),
+    plot.margin = margin(t = 8, r = 4, b = 10, l = 4, unit = "pt"),
+    title = element_text(size = 21),
+    panel.border = element_rect(colour = "black", fill = NA, size = 0.5),
+    legend.key.width = unit(5, "mm"),
+    legend.key.height = unit(15, "mm"),
+    legend.position = "none",
+    strip.text = element_text(size = 25)
+  )+
+  stat_cor(method = "pearson", label.x = min(genotype_pheno$N_adaptive), 
+           label.y = max(genotype_pheno$Phenotype), size = 6)
+
+  print(scatterplot)
+}
+
+```
+
+
+
+#Do the same thing by site (for the few sites that have contrasted mortality)
+```{r}
+
+sites=c("Chicken","Pelorus","Kelso","St Crispin","No Name")
+
+for(s in sites){
+  genotype_pheno_sub=genotype_pheno %>% subset(locationID==s)
+  
+  print(nrow(genotype_pheno_sub))
+  
+  boxplot=genotype_pheno_sub %>% ggplot(aes(x=Mortality,y=N_adaptive)) + stat_boxplot(geom ='errorbar',width = 0.5,size=1) +geom_boxplot(colour="black",outlier.shape = NA,size=1)+ theme_classic() + theme(axis.text.x = element_text(size=20,angle=45,hjust=0.95,color="black"),axis.text.y = element_text(size=20,color="black"),axis.title.y = element_text(size=23,color="black"),axis.title.y.right=element_text(margin=margin(t=0,r=0,b=0,l=10),size=23,color="black"),axis.title.x = element_text(size=23,color="black"),legend.text=element_text(size=20),legend.title=element_text(size=20),panel.background =element_rect(fill="white"),plot.margin=margin(t=8,r=4,b=10,l=4,unit="pt"),title=element_text(size=21),panel.border=element_rect(colour="black",fill=NA,size=0.5),legend.key.width = unit(5,"mm"),legend.key.height=unit(15,"mm"),legend.position="none",strip.text = element_text(size = 25))+
+  geom_jitter(width = 0.15, alpha = 0.5, size = 2, color = "#0571b0") +
+  stat_compare_means(
+    method = "t.test",
+    comparisons = list(c("Alive", "Dead")),
+    label = "p.format",             # formats the p-value nicely
+    label.y = max(genotype_pheno$N_adaptive) + 3,
+    size = 8,
+    bracket.size = 1,
+    tip.length = 0.03
+  ) + ylim(c(min(genotype_pheno$N_adaptive) - 6,max(genotype_pheno$N_adaptive) + 6)) + labs(y="Number of 'heat-adapted' alleles",title=s)
+  
+  print(boxplot)
+}
+```
+
+
+```{r}
+
+#Define FWER
+target_p <-0.05
+
+
+rda_model=readRDS(paste0(path,"RDA_results/RDA_finalmodel_Group",Group,"_GQ",GQ,"_relat",r,"_",type,".rds"))
+locus_scores <- vegan::scores(rda_model, choices=c(1:2), display="species", scaling="none")
+locus_scores=data.frame(locus_scores)
+locus_scores$locus_short=sub("\\:","_",sub("\\[Aspat.*","",rownames(locus_scores)))
+locus_scores=locus_scores %>% subset(locus_short %in% rda$locus_short)
+
+#Categorize alleles as adaptive or not 
+
+
+genotype_candidate=genotype[,c("wgsID_short",rda$locus_short), drop = FALSE]
+
+geno_signed <- sweep(genotype_candidate[,2:ncol(genotype_candidate)], 2, sign(locus_scores$RDA1), `*`)
+
+individual_scores <- (rowSums(geno_signed==1)+2*rowSums(geno_signed==2))/ (2*ncol(geno_signed))
+
+individual_scores=data.frame(wgsID_short=genotype_candidate$wgsID_short,score=individual_scores)
+```
+
+
+
+
+
+
+```{r}
+my_theme <- theme_minimal(base_size = 14) +
+  theme(
+    axis.text.x = element_text(size = 20,color="black"),
+    axis.text.y = element_text(size = 20,color="black"),
+    legend.text=element_text(color = "black", size = 20),
+    legend.title=element_text(color = "black", size = 25),
+    axis.title.x = element_text(color = "black", size = 25),
+    axis.title.y = element_text(color = "black", size = 25),panel.background = element_rect(color="black",size=0.5))
+
+ED50_cor=chl_ED50_group1 %>% merge(individual_scores,by="wgsID_short") %>% ggplot(aes(x=score,y=Phenotype)) + geom_point(size=2)  +
+  geom_smooth(method = "lm", se = TRUE, color = "blue")+
+  stat_poly_eq(aes(label = paste(..eq.label.., ..rr.label.., ..p.value.label.., sep = "~~~")), formula = y ~ x, parse = TRUE,label.x ="left",label.y = "top",size=5)+ theme_linedraw()+my_theme+labs(y="Chl ED50",x="Adaptive score")
+
+MIG_cor=bleaching_data %>% merge(individual_scores,by="wgsID_short") %>% ggplot(aes(x=score,y=Phenotype)) + geom_point(size=2)  +
+  geom_smooth(method = "lm", se = TRUE, color = "blue")+
+  stat_poly_eq(aes(label = paste(..eq.label.., ..rr.label.., ..p.value.label.., sep = "~~~")), formula = y ~ x, parse = TRUE,label.x ="left",label.y = "top",size=5)+ theme_linedraw()+my_theme+labs(y="MIG",x="Adaptive score")
+
+Mortality_cor=mortality_data %>% merge(individual_scores,by="wgsID_short") %>% ggplot(aes(x=factor(Phenotype),y=score)) + geom_boxplot(size=1)+my_theme+labs(y="Mortality",x="Adaptive score")
+```
+

@@ -68,45 +68,51 @@ rm $PBS_NODEFILE
 ########### 1. Filtration of SNP following imputation ###############
 ################################################################################
 
-#INDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
-#OUTDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Postfilter_data/"
+INDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Prefilter_data/"
+OUTDIR="/nvme/disk0/lecellier_data/WGS_GBR_NC_data/Assoc_studies_clean_data/Postfilter_data/"
+
+G=${SLURM_ARRAY_TASK_ID}
+
+BASE="aspat_clean"
+
+GQ=15
+MISS=30
+FILT="_DP3_allrelated"
+
+IMPUTED_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_imputed.vcf.gz"
+
+IMPUTED_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_beagle_imputed.vcf.gz"
+
+#1.1 Filtration of related individuals and sites with MAF<0.05
+KEEP_SAMPLES="${INDIR}${BASE}_filtered_2_relat0.2_Group${G}.filelist.txt"
+
+#Convert txt files of samples ID to plink format 
+awk '{for(i=1; i<=NF; i++) $i="0\t"$i}1' "${KEEP_SAMPLES}" > "${KEEP_SAMPLES/filelist/plinkformat.filelist}"
+
+NEW_FILT="_relat0.2"
+FILTERED_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${NEW_FILT}_Group${G}_imputed"
+FILTERED_MAF_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${NEW_FILT}_Group${G}_imputed_maf0.05"
+
+FILTERED_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${NEW_FILT}_Group${G}_sp_bg_imputed"
+FILTERED_MAF_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${NEW_FILT}_Group${G}_sp_bg_imputed_maf0.05"
+FILTERED_MAF_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${NEW_FILT}_Group${G}_sp_bg_imputed_nomaf"
+
+##Remove related individuals
+plink --vcf "${IMPUTED_VCF}" --allow-extra-chr --keep "${KEEP_SAMPLES/filelist/plinkformat.filelist}" --out "${FILTERED_VCF}" --const-fid --keep-allele-order --recode vcf-iid bgz --set-missing-var-ids @:#[Aspat] 
+
+#Safe alternative to preserve phasing
+#bcftools view \
+#    -S "${KEEP_SAMPLES}" \
+#    -i 'MAF>0.05' \
+#    -Oz -o "${FILTERED_MAF_VCF}.vcf.gz" \
+#    "$IMPUTED_VCF"
+
+bcftools view \
+    -S "${KEEP_SAMPLES}" \
+    -Oz -o "${FILTERED_MAF_VCF}.vcf.gz" \
+    "$IMPUTED_VCF"
+
 #
-#G=${SLURM_ARRAY_TASK_ID}
-#
-#BASE="aspat_clean"
-#
-#GQ=20
-#MISS=30
-#FILT="_DP3_allrelated"
-#
-#IMPUTED_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_imputed.vcf.gz"
-#
-#IMPUTED_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_shapeit5_phased_beagle_imputed.vcf.gz"
-#
-##1.1 Filtration of related individuals and sites with MAF<0.05
-#KEEP_SAMPLES="${INDIR}${BASE}_filtered_2_relat0.2_Group${G}.filelist.txt"
-#
-##Convert txt files of samples ID to plink format 
-#awk '{for(i=1; i<=NF; i++) $i="0\t"$i}1' "${KEEP_SAMPLES}" > "${KEEP_SAMPLES/filelist/plinkformat.filelist}"
-#
-#NEW_FILT="_relat0.2"
-#FILTERED_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${NEW_FILT}_Group${G}_imputed"
-#FILTERED_MAF_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${NEW_FILT}_Group${G}_imputed_maf0.05"
-#
-#FILTERED_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${NEW_FILT}_Group${G}_sp_bg_imputed"
-#FILTERED_MAF_VCF="${OUTDIR}${BASE}_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${NEW_FILT}_Group${G}_sp_bg_imputed_maf0.05"
-#
-###Remove related individuals
-#plink --vcf "${IMPUTED_VCF}" --allow-extra-chr --keep "${KEEP_SAMPLES/filelist/plinkformat.filelist}" --out "${FILTERED_VCF}" --const-fid --keep-allele-order --recode vcf-iid bgz --set-missing-var-ids @:#[Aspat] 
-#
-##Safe alternative to preserve phasing
-##bcftools view \
-##    -S "${KEEP_SAMPLES}" \
-##    -i 'MAF>0.05' \
-##    -Oz -o "${FILTERED_MAF_VCF}.vcf.gz" \
-##    "$IMPUTED_VCF"
-#
-##
 ##rm "${FILTERED_VCF}.log"
 ##rm "${FILTERED_VCF}.nosex"
 #

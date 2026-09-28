@@ -17,6 +17,7 @@ library(tidyr)
 library(ggpubr)
 library(ggpmisc)
 library(data.table)
+library(patchwork)
 ```
 
 #Script to plot the distriution of genome scan statistics along the genome
@@ -41,7 +42,7 @@ chr_size$cumsize_prev=c(0,chr_size$cumsize[1:13])
 
 #1.1 Read data 
 ```{r}
-SIZE="100"
+SIZE="400"
 maf="nomaf"
 
 h12=list.files(path=path,pattern=paste0(SIZE,"SNP_hap_stats_tagged.txt"),full.names=T) %>% lapply(function(x) fread(x,header=T,sep="\t",col.names=c("chr","start","end","nSNPs","ppos","nhaps","uhaps","h12","h2h1")) %>% mutate(Group=sub(".*relat0.2_","",sub("_sp_bg.*","",basename(x))))) %>% bind_rows()
@@ -58,6 +59,8 @@ h12=h12 %>% mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>%
 
 #2.2 Plot statistic
 ```{r}
+
+
 chr_colors <- rep(c("grey60", "lightgrey"), length.out = length(unique(chr_size$chr_num)))
 chr_colors=c(chr_colors,"orange","red","darkred")
 names(chr_colors)=seq(1,17)
@@ -65,50 +68,121 @@ names(chr_colors)=seq(1,17)
 
 #See Salmon 2021 for classification of outliers 
 
+
+```
+
+#Load picmin results to overlay with plot 
+```{r}
+picmin_h12=read.table(paste0(outpath,"h12_GQ",GQ,"_",size,"bp_alpha",alpha_a,"PicMin_results.txt"),header=T)
+
+size=10000
+windows_bed=read.table(paste0(meta_path,"Ref_genomes/Amil_scaffolds_final_v3_windows_",size,"bp.bed"),col.names=c("chr","start","end","gene"))
+
+picmin_h12=picmin_h12 %>%
+  merge(windows_bed,by.x="window",by.y="gene") %>% 
+  mutate(chr_num=as.numeric(sub("scaffold_","",chr))) %>%
+        arrange(chr_num,end) %>%
+        left_join(chr_size, by = "chr_num") %>%
+        mutate(
+          cumpos =end+cumsize_prev) %>%
+        ungroup() %>%
+  filter(q<0.005)
+  
+```
+
+
+#Create a stacked version of the plot 
+```{r}
+#Load Picmin results
+outpath="/home/hdenis/Github/Aspat_Assoc_studies/results/genomic_repeatability/"
+alpha_a=1
+size="10000"
+GQ="15"
+
+
+group_colors=c("#724b5e","#ed6b5e","#bfbff1","#feaf88")
+names(group_colors)=c("Group1","Group2","Group3","Group4")
+
+
 plot_list=list()
 for(G in unique(h12$Group)){
   
   h12_sub=h12 %>% filter(Group==G)
   
-  max_y <- max(abs(h12_sub$h12), na.rm = TRUE) + 0.05
-  
-  perc99=quantile(abs(h12_sub$h12),probs=0.9999,na.rm=T)
-  
-  h12_sub$chr_num[abs(h12_sub$h12)>perc99]=17
+  # max_y <- max(abs(h12_sub$h12), na.rm = TRUE) + 0.05
+  # 
+  # perc99=quantile(abs(h12_sub$h12),probs=0.9999,na.rm=T)
+  # 
+  # h12_sub$chr_num[abs(h12_sub$h12)>perc99]=17
   
   #Make Manhatan plot and save
-  manhattan_plot=h12_sub %>%  ggplot(aes(y=abs(h12),x=cumpos,color=factor(chr_num)))  + 
+  line_plot=h12_sub %>%  ggplot(aes(y=abs(h12),x=cumpos,color=Group))  + 
     theme_classic() +
-    geom_point(alpha = 0.8, size = 4,show.legend = F)+
-    geom_hline(yintercept = perc99, linetype = "dashed", color = "black",linewidth=1) +
-    scale_color_manual(values = chr_colors) +
+   # geom_vline(aes(xintercept=cumpos),color="grey",data=picmin_h12)+
+    geom_line(alpha = 1, linewidth = 1,show.legend = F)+
+    scale_color_manual(values = group_colors) +
     scale_x_continuous(breaks=chr_size$mid_point,labels=chr_size$chr_num,expand=c(0.01,0)) +
+    facet_grid(
+    . ~ chr_num,
+    scales = "free_x",
+    space = "free_x",
+    switch = "x"
+)+
   theme(
     plot.background = element_rect(fill = "white", color = "transparent"),
     panel.background = element_rect(fill = "white", size = 1),
-    panel.grid.major.x=element_blank(),
-    panel.grid.minor.x = element_blank(),
-    axis.text.x = element_text(color = "black", size = 35),
+    panel.grid = element_blank(),
+    axis.text.x = element_blank(),
+    axis.ticks.x = element_blank(),
     axis.text.y = element_text(color = "black", size = 30),
     axis.title.x = element_text(color = "black", size = 40),
     axis.title.y = element_text(color = "black", size = 40, margin = margin(r = 2)),
-    axis.line=element_line(size=1,color="black"),
+    axis.line.y=element_blank(),
+    axis.line.x=element_blank(),
     axis.ticks.length = unit(0.2, "cm"),
-    axis.ticks = element_line(size = 1.5,color="black"),
+    axis.ticks = element_blank(),
     legend.position = "none",
     legend.text = element_text(color = "black", size = 20),
-    legend.title = element_text(color = "black", size = 25, margin = margin(b = 20)),
-    strip.background = element_rect(fill = "white", color = "black", size = 1.5),
+    legend.title = element_text(color = "black", size = 25),
+    strip.background = element_blank(),
     strip.text = element_text(size = 25, color = "black")
-  ) + labs(x="Chromosome #",y = "h12",title="") +theme(legend.position="none",plot.background = element_rect(fill="white",color="transparent")) + scale_y_continuous(expand=c(0,0),limits = c(0,max_y))+ 
-  theme(plot.margin = margin(t = 0, r = 5, b = 0, l = 5, unit = "pt"))
+  ) + labs(x="",y = "h12",title="")
   
-  ggsave(manhattan_plot,filename=paste0(figpath,"h12_manhatan_plot_window_",SIZE,"SNP_",maf,"_",G,".png"),width=20,height=6,dpi=320)
+  plot_list[[G]]=line_plot
 
   }
 
+combined_plot=cowplot::ggdraw() +
+  draw_plot(plot_list[[1]],x=0,y=0.75,width=1,height=0.3) +
+  draw_plot(plot_list[[2]],x=0,y=0.5,width=1,height=0.3)+
+  draw_plot(plot_list[[3]],x=0,y=0.25,width=1,height=0.3)+
+  draw_plot(plot_list[[4]],x=0,y=0,width=1,height=0.3)+ 
+  theme(plot.background = element_rect("white"),
+        plot.margin=margin(t=50,unit="pt"))
 
+ggsave(
+    filename = paste0(
+        figpath,
+        "h12_barplot_plot_window_",
+        SIZE,
+        "SNP_",
+        maf,
+        ".png"
+    ),
+    plot = combined_plot,
+    width = 20,
+    height = 12,
+    dpi = 320
+)
 ```
+
+#Coordinate of top peak 
+```{r}
+h12 %>% filter(chr=="scaffold_2" & h12>0.25)
+
+gtf_genes %>% filter(chr=="scaffold_2" & end>36005864 & start<36042527)
+```
+
 
 #2. nSL statistic
 

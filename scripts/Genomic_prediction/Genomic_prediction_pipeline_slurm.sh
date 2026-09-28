@@ -25,7 +25,7 @@
 #SBATCH --ntasks-per-node=1     # use 1 for single and multi core jobs
 #SBATCH --cpus-per-task=1		# number of cores per job
 
-#SBATCH --array=1-20%2	# job array 1-6%2      
+#SBATCH --array=1-20%10	# job array 1-6%2      
 
 ### Ressources
 
@@ -125,7 +125,7 @@ rm $PBS_NODEFILE
 ########### 2. Perform Genomic prediction using BGLR for binary traits         ################
 ###############################################################################################
 
-
+#
 #REFDIR="/home/hdenis/Github/Aspat_Assoc_studies/data/Ref_genomes/"
 #REF="Amil_scaffolds_final_v3"
 #
@@ -137,7 +137,7 @@ rm $PBS_NODEFILE
 #INDEX=${SLURM_ARRAY_TASK_ID}
 #
 #MISS=30
-#GQ=20
+#GQ=15
 #FILT="_relat0.2"
 #
 #TRAIT="In_situ_mortality"
@@ -146,10 +146,10 @@ rm $PBS_NODEFILE
 #INPUT_FILE_HWE="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_hwe1e10_${TRAIT}_${METRIC}"
 #
 ##1. Convert bim,fam,bed files to raw format to import in R 
-#plink --bfile "${INDIR}${INPUT_FILE_HWE}" --allow-extra-chr --recode A --const-fid --out "${INDIR}${INPUT_FILE_HWE}"
-#
-#rm "${INDIR}${INPUT_FILE_HWE}.nosex"
-#rm "${INDIR}${INPUT_FILE_HWE}.log"
+##plink --bfile "${INDIR}${INPUT_FILE_HWE}" --allow-extra-chr --recode A --const-fid --out "${INDIR}${INPUT_FILE_HWE}"
+##
+##rm "${INDIR}${INPUT_FILE_HWE}.nosex"
+##rm "${INDIR}${INPUT_FILE_HWE}.log"
 #
 ##2. Perform prediction using rrBLUP
 #K=5 #Number of K-fold cross validation 
@@ -167,9 +167,9 @@ rm $PBS_NODEFILE
 ##Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/BGLR.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',model='$MODEL',covar='$COVAR'))"
 #
 ##2.3 Fit models including only fixed effect covariates of increasing complexity
-#MODEL="env"
-#COVAR="locationID"
-#Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/BGLR.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',model='$MODEL',covar='$COVAR'))"
+##MODEL="env"
+##COVAR="locationID"
+##Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/BGLR.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',model='$MODEL',covar='$COVAR'))"
 #
 ##2.4 Fit full covariate model + GEBV
 #MODEL="geno_covar"
@@ -401,7 +401,7 @@ rm $PBS_NODEFILE
 #
 ##4.2 Determine a set of core GEA-associated SNPs
 #FDR=0.01 #Significance threshold to select significant SNPs 
-#NREEF=11 #Percentage of leave-one-out models in which the SNPs need to be significant 
+#NREEF=12 #Percentage of leave-one-out models in which the SNPs need to be significant 
 #
 #Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/GEA_markers.Rmd', params = list(fdr = '${FDR}',nreef='${NREEF}'))"
 #
@@ -432,29 +432,29 @@ rm $PBS_NODEFILE
 
 #4.3.1 Set most significant hits as fixed effects
 
-K=5
-G=1
-MISS=30
-GQ=15
-FILT="_relat0.2"
-
-TRAIT="Chlorophyll"
-METRIC="ED25_raw"
-
-TRAIT="In_situ_MIG"
-METRIC="raw"
-
-TRAIT_METRIC="${TRAIT}_${METRIC}"
-
-INDEX=${SLURM_ARRAY_TASK_ID}
-
-FDR=0.01
-NREEF=11
-
+#K=5
+#G=1
+#MISS=30
+#GQ=15
+#FILT="_relat0.2"
+#
+#TRAIT="Chlorophyll"
+#METRIC="ED25_raw"
+#
+#TRAIT="In_situ_MIG"
+#METRIC="raw"
+#
+#TRAIT_METRIC="${TRAIT}_${METRIC}"
+#
+#INDEX=${SLURM_ARRAY_TASK_ID}
+#
+#FDR=0.01
+#NREEF=12
+#
 #MODEL="gea_fixed"
 #COVAR=""
 #Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/rrBLUP_GEA.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',fdr='$FDR',model='$MODEL',covar='$COVAR'))"
-
+#
 #MODEL="gea_fixed_multivariate"
 #
 #if [ "$TRAIT_METRIC" == "Chlorophyll_ED25_raw" ]; then
@@ -464,26 +464,26 @@ NREEF=11
 #fi
 #
 #Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/rrBLUP_GEA.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',fdr='$FDR',model='$MODEL',covar='$COVAR'))"
-
-#4.3.2 Only use most significant GEA hits in the random matrix 
-MODEL="gea_random"
-COVAR=""
-Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/rrBLUP_GEA.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',fdr='$FDR',nreef='$NREEF',model='$MODEL',covar='$COVAR'))"
-
-MODEL="gea_random_multivariate"
-
-if [ "$TRAIT_METRIC" == "Chlorophyll_ED25_raw" ]; then
-  COVAR="Env_PC1+Env_PC2+Depth_corrected+DHW_collection+Symb_PCo2+Symb_PCo3"
-elif [ "$TRAIT_METRIC" == "In_situ_MIG_raw" ]; then
-  COVAR="SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"
-fi
-
-Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/rrBLUP_GEA.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',fdr='$FDR',nreef='$NREEF',model='$MODEL',covar='$COVAR'))"
-
-
-##NOTE : for this approach, important to contrast this to a matrix of random SNPs sharing similar MAF/Fst across reefs
 #
-##NOTE, an alternative would be to include the complete SNP matrix and weight SNPs according to their GEA score but need to find an appropriate way of doing it 
+##4.3.2 Only use most significant GEA hits in the random matrix 
+#MODEL="gea_random"
+#COVAR=""
+#Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/rrBLUP_GEA.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',fdr='$FDR',nreef='$NREEF',model='$MODEL',covar='$COVAR'))"
+#
+#MODEL="gea_random_multivariate"
+#
+#if [ "$TRAIT_METRIC" == "Chlorophyll_ED25_raw" ]; then
+#  COVAR="Env_PC1+Env_PC2+Depth_corrected+DHW_collection+Symb_PCo2+Symb_PCo3"
+#elif [ "$TRAIT_METRIC" == "In_situ_MIG_raw" ]; then
+#  COVAR="SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"
+#fi
+#
+#Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/rrBLUP_GEA.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',fdr='$FDR',nreef='$NREEF',model='$MODEL',covar='$COVAR'))"
+
+
+#NOTE : for this approach, important to contrast this to a matrix of random SNPs sharing similar MAF/Fst across reefs
+
+#NOTE, an alternative would be to include the complete SNP matrix and weight SNPs according to their GEA score but need to find an appropriate way of doing it 
 
 
 ###############################################################################################
@@ -491,58 +491,58 @@ Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/G
 ###############################################################################################
 
 
-#REFDIR="/home/hdenis/Github/Aspat_Assoc_studies/data/Ref_genomes/"
-#REF="Amil_scaffolds_final_v3"
+REFDIR="/home/hdenis/Github/Aspat_Assoc_studies/data/Ref_genomes/"
+REF="Amil_scaffolds_final_v3"
+
+INDIR="/nvme/bio/data_hdenis/Genomic_prediction/Geno_pheno_data/"
+OUTDIR="/home/hdenis/Github/Aspat_Assoc_studies/results/gwas/"
+COVAR_DIR="/home/hdenis/Github/Aspat_Assoc_studies/data/GWAS_covariates/"
+
+G=1
+INDEX=${SLURM_ARRAY_TASK_ID}
+
+MISS=30
+GQ=15
+FILT="_relat0.2"
+
+TRAIT="In_situ_mortality"
+METRIC="binary"
+
+INPUT_FILE_HWE="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_hwe1e10_${TRAIT}_${METRIC}"
+
+#1. Convert bim,fam,bed files to raw format to import in R 
+#plink --bfile "${INDIR}${INPUT_FILE_HWE}" --allow-extra-chr --recode A --const-fid --out "${INDIR}${INPUT_FILE_HWE}"
 #
-#INDIR="/nvme/bio/data_hdenis/Genomic_prediction/Geno_pheno_data/"
-#OUTDIR="/home/hdenis/Github/Aspat_Assoc_studies/results/gwas/"
-#COVAR_DIR="/home/hdenis/Github/Aspat_Assoc_studies/data/GWAS_covariates/"
-#
-#G=1
-#INDEX=${SLURM_ARRAY_TASK_ID}
-#
-#MISS=30
-#GQ=15
-#FILT="_relat0.2"
-#
-#TRAIT="In_situ_mortality"
-#METRIC="binary"
-#
-#INPUT_FILE_HWE="aspat_clean_all_chr_SNP_GQ${GQ}_${MISS}mis_imiss${FILT}_Group${G}_sp_bg_imputed_maf0.05_gf95_hwe1e10_${TRAIT}_${METRIC}"
-#
-##1. Convert bim,fam,bed files to raw format to import in R 
-##plink --bfile "${INDIR}${INPUT_FILE_HWE}" --allow-extra-chr --recode A --const-fid --out "${INDIR}${INPUT_FILE_HWE}"
-##
-##rm "${INDIR}${INPUT_FILE_HWE}.nosex"
-##rm "${INDIR}${INPUT_FILE_HWE}.log"
-#
-##2. Perform prediction using BGLR
-#K=5 #Number of K-fold cross validation 
-#
-#FDR=0.01
-#
-#TRAIT_METRIC="${TRAIT}_${METRIC}"
-#
-##MODEL="gea_fixed"
-##COVAR=""
-##Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/BGLR_GEA.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',model='$MODEL',fdr='$FDR',covar='$COVAR'))"
-##
-##MODEL="gea_fixed_multivariate"
-##COVAR="SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"
-##Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/BGLR_GEA.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',model='$MODEL',fdr='$FDR',covar='$COVAR'))"
-#
-#
-##4.3.2 Only use most significant GEA hits in the random matrix 
-#MODEL="gea_random"
+#rm "${INDIR}${INPUT_FILE_HWE}.nosex"
+#rm "${INDIR}${INPUT_FILE_HWE}.log"
+
+#2. Perform prediction using BGLR
+K=5 #Number of K-fold cross validation 
+
+FDR=0.01
+
+TRAIT_METRIC="${TRAIT}_${METRIC}"
+
+#MODEL="gea_fixed"
 #COVAR=""
 #Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/BGLR_GEA.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',model='$MODEL',fdr='$FDR',covar='$COVAR'))"
 #
-#MODEL="gea_random_multivariate"
-#COVAR="SST_peak_before_survey+DHW_peak_before_survey+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"
+#MODEL="gea_fixed_multivariate"
+#COVAR="SST_peak+DHW_peak+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"
 #Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/BGLR_GEA.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',model='$MODEL',fdr='$FDR',covar='$COVAR'))"
-#
-#
-#
+
+
+#4.3.2 Only use most significant GEA hits in the random matrix 
+MODEL="gea_random"
+COVAR=""
+Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/BGLR_GEA.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',model='$MODEL',fdr='$FDR',covar='$COVAR'))"
+
+MODEL="gea_random_multivariate"
+COVAR="SST_peak+DHW_peak+Env_PC1+Env_PC2+Depth_corrected+Symb_PCo2+Symb_PCo3"
+Rscript -e "rmarkdown::render('/home/hdenis/Github/Aspat_Assoc_studies/scripts/Genomic_prediction/BGLR_GEA.Rmd', params = list(trait_metric = '$TRAIT_METRIC',GQ='$GQ', index= '$INDEX',fold='$K',Group='Group$G',model='$MODEL',fdr='$FDR',covar='$COVAR'))"
+
+
+
 
 
 
